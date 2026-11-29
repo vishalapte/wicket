@@ -1,17 +1,16 @@
-"""The rules `shared/COMMITS.md` states about a commit and the version it moves.
+"""The rules `shared/COMMITS.md` states about a commit and the version home.
 
 Four readers apply them: the commit-msg gates (`check_commit_message.py`,
-`check_version_bump.py`), the landing step that assigns a number (`bump_version.py`), and
-the library's audit of the log (`racecar.package` commit history).
+`check_version_bump.py`), the release step (`bump_version.py --release`), and the
+library's audit of the log (`racecar.package` commit history).
 
-  `BUMP_BY_TYPE`    conventional type -> "major" | "minor" | "patch" | "none"
+  `TYPES`           the conventional types COMMITS.md allows
   `SUBJECT_RE`      `<type>(<scope>)!: <description>`, the description starting non-blank
+  `RELEASE_RE`      the subject of a release commit, `chore(release): X.Y.Z`
   `SKIP_PREFIXES`   subjects git wrote or rebase consumes, which no rule here grades
   `strip_noise`     a message as git stores it: comments and the scissors tail removed
   `parse_type`      (type or None, breaking) from a whole message
-  `bump_for`        the bump a type calls for, with the pre-1.0 rule when the version is known
-  `next_version`    a version advanced by one bump level
-  `classify_delta`  the step between two versions, or why it is not a valid one
+  `release_of`      the version a release commit's subject names, or None
   `semver_key`      `X.Y.Z` as an orderable tuple
   `version_home`    where a repo keeps its version, and the value there
   `version_from`    the version held in one version home's text
@@ -27,24 +26,24 @@ import re
 import tomllib
 from pathlib import Path
 
-# A type absent from this map is not a conventional type, and its bump is undefined rather
-# than "none": a caller that must tell the two apart tests membership before asking.
-BUMP_BY_TYPE = {
-    "feat": "minor",
-    "fix": "patch",
-    "perf": "patch",
-    "docs": "none",
-    "style": "none",
-    "refactor": "none",
-    "test": "none",
-    "build": "none",
-    "ci": "none",
-    "chore": "none",
-    "revert": "none",
-}
+TYPES = (
+    "feat",
+    "fix",
+    "perf",
+    "docs",
+    "style",
+    "refactor",
+    "test",
+    "build",
+    "ci",
+    "chore",
+    "revert",
+)
 
 SUBJECT_RE = re.compile(r"^(?P<type>[a-z]+)(?P<scope>\([^)]*\))?(?P<bang>!)?: \S")
 BREAKING_RE = re.compile(r"^BREAKING[ -]CHANGE:", re.MULTILINE)
+# The one subject that may move the version home (COMMITS.md "Releases").
+RELEASE_RE = re.compile(r"^chore\(release\): (?P<version>\d+\.\d+\.\d+)$")
 SKIP_PREFIXES = ("merge ", "revert ", "fixup!", "squash!", "amend!")
 
 _SCISSORS = "# ------------------------ >8"
@@ -80,60 +79,11 @@ def parse_type(message: str) -> tuple[str | None, bool]:
     return match.group("type"), breaking or bool(match.group("bang"))
 
 
-def bump_for(
-    commit_type: str | None, breaking: bool, current: str | None = None
-) -> str:
-    """The bump a commit calls for: "major", "minor", "patch" or "none".
-
-    A breaking change is major, except below 1.0.0, where a 0.x line has promised no
-    stability and going to 1.0.0 is a deliberate owner decision: there it is minor. The
-    rule needs the version it applies to, so without `current` a break reads as major.
-    """
-    if breaking:
-        key = semver_key(current) if current is not None else None
-        return "minor" if key is not None and key[0] == 0 else "major"
-    if commit_type is None:
-        return "none"
-    return BUMP_BY_TYPE.get(commit_type, "none")
-
-
-def next_version(current: str, level: str) -> str | None:
-    """`current` advanced by `level`, or None when `current` is not `X.Y.Z`.
-
-    `level` "none" (or anything that is not a bump) leaves the version where it is.
-    """
-    key = semver_key(current)
-    if key is None:
-        return None
-    major, minor, patch = key
-    if level == "major":
-        return f"{major + 1}.0.0"
-    if level == "minor":
-        return f"{major}.{minor + 1}.0"
-    if level == "patch":
-        return f"{major}.{minor}.{patch + 1}"
-    return current
-
-
-def classify_delta(old: str, new: str) -> str:
-    """Name the step from `old` to `new`: "none", "patch", "minor", "major", or why not.
-
-    Compared structurally, never as a component-wise delta: a minor bump resets patch to
-    zero, so `0.60.2 -> 0.61.0` has a patch delta of -2 and a tuple comparison calls a
-    valid bump invalid.
-    """
-    if old == new:
-        return "none"
-    o, n = semver_key(old), semver_key(new)
-    if o is None or n is None:
-        return f"unparseable {old}->{new}"
-    if n == (o[0], o[1], o[2] + 1):
-        return "patch"
-    if n == (o[0], o[1] + 1, 0):
-        return "minor"
-    if n == (o[0] + 1, 0, 0):
-        return "major"
-    return f"invalid {old}->{new}"
+def release_of(message: str) -> str | None:
+    """The version a release commit's subject names, or None when it is not one."""
+    subject = next((line for line in message.splitlines() if line.strip()), "")
+    match = RELEASE_RE.match(subject.strip())
+    return match.group("version") if match else None
 
 
 def semver_key(version: str) -> tuple[int, int, int] | None:

@@ -2,11 +2,10 @@
 
 It covers what per-message hooks cannot see:
 
-  1. Replayed commits. Git runs no commit-msg hook on a rebase `pick`.
-  2. Cross-commit rules: every released version has exactly one changelog section, and
-     the brief's generated stamp travels with the version home.
-  3. Merge commits, which every message check skips. `audit_merge` checks that a merge of
-     two bumping branches advances past both.
+  1. Replayed commits. Git runs no commit-msg hook on a rebase `pick`, so a commit that
+     moved the version home outside a release commit is found here.
+  2. Cross-commit rules: every released version has a changelog section, and the brief's
+     generated stamp travels with the version home.
 
 Scope is bounded by --since (default: the commit that introduced this repo's
 `.pre-commit-config.yaml`). Widen it with `--since <ref>` or `--all`.
@@ -39,8 +38,6 @@ from lib.shared import _commits, _markdown
 from lib.shared._constants import RELEASE_RE, RELEASE_TITLE_RE
 
 SUBJECT_MAX = 72
-
-_FOOTER_RE = re.compile(r"^Bump version to (\d+\.\d+\.\d+)\.$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -77,57 +74,6 @@ def version_at(rev: str, root: Path | None = None) -> str | None:
         if version is not None:
             return str(version)
     return None
-
-
-def parents_of(sha: str, root: Path | None = None) -> list[str]:
-    """The parent SHAs of `sha`, in order. Two or more means a merge."""
-    return (_git("log", "-1", "--format=%P", sha, root=root) or "").split()
-
-
-def audit_merge(sha: str, root: Path | None = None) -> list[Finding]:
-    """The one COMMITS.md finding that only a MERGE commit can carry.
-
-    When two or more parents each moved the version off the merge-base, the merge must land
-    strictly above all of them. Equal to the highest means a bump was dropped: both sides
-    wrote the same string, so git merged the version home without a conflict.
-    commit-merge/SKILL.md "advance the base once per bumping commit, in integration order";
-    scripts/bump_version.py carries it out.
-    """
-    parents = parents_of(sha, root)
-    if len(parents) < 2:
-        return []
-
-    base = (_git("merge-base", "--octopus", *parents, root=root) or "").strip()
-    merged = version_at(sha, root)
-    base_version = version_at(base, root) if base else None
-    if merged is None or base_version is None:
-        return []  # no version home on one side: nothing to compare
-
-    bumped = {}
-    for parent in parents:
-        value = version_at(parent, root)
-        if value is not None and value != base_version:
-            bumped[parent[:7]] = value
-    if len(bumped) < 2:
-        return []  # at most one side bumped: no collision, nothing to advance past
-
-    merged_key = _commits.semver_key(merged)
-    keys = [
-        k for k in (_commits.semver_key(v) for v in bumped.values()) if k is not None
-    ]
-    if merged_key is None or not keys or merged_key > max(keys):
-        return []
-
-    sides = ", ".join(f"{p} -> {v}" for p, v in sorted(bumped.items()))
-    return [
-        Finding(
-            sha[:7],
-            "merge-discarded-bump",
-            (_git("log", "-1", "--format=%s", sha, root=root) or "").strip(),
-            f"{len(bumped)} parents bumped from {base_version} ({sides}), but the merge "
-            f"is {merged} — it must advance past both, or a bump is lost",
-        )
-    ]
 
 
 def sections_at(rev: str, root: Path | None = None) -> dict[str, str]:
@@ -180,8 +126,6 @@ def audit_commit(sha: str, root: Path | None = None) -> list[Finding]:
     """Every COMMITS.md finding attributable to one commit."""
     body = _git("log", "-1", "--format=%B", sha, root=root) or ""
     subject = body.splitlines()[0] if body.splitlines() else ""
-    # Author date, never commit date: a rebase rewrites the commit date.
-    authored = (_git("log", "-1", "--format=%as", sha, root=root) or "").strip()
     short = sha[:7]
     out: list[Finding] = []
 
@@ -200,13 +144,13 @@ def audit_commit(sha: str, root: Path | None = None) -> list[Finding]:
         ]
 
     commit_type = match.group("type")
-    if commit_type not in _commits.BUMP_BY_TYPE:
+    if commit_type not in _commits.TYPES:
         out.append(
             Finding(
                 short,
                 "unknown-type",
                 subject,
-                f"`{commit_type}` is not a COMMITS.md type; its bump is undefined",
+                f"`{commit_type}` is not a COMMITS.md type",
             )
         )
         return out
@@ -222,83 +166,24 @@ def audit_commit(sha: str, root: Path | None = None) -> list[Finding]:
         )
 
     old, new = version_at(f"{sha}^", root), version_at(sha, root)
-    if old is None or new is None:
-        return out  # root commit, or no version home yet: nothing to compare
+    if old is None or new is None or old == new:
+        return out  # root commit, no version home yet, or the version did not move
 
-    breaking = bool(match.group("bang")) or bool(_commits.BREAKING_RE.search(body))
-    want = _commits.bump_for(commit_type, breaking, old)
-    got = _commits.classify_delta(old, new)
-
-    if got.startswith(("invalid", "unparseable")):
-        out.append(Finding(short, "invalid-increment", subject, got))
-    elif want != got:
-        label = "breaking" if breaking else f"`{commit_type}`"
+    named = _commits.release_of(body)
+    if named != new:
         out.append(
             Finding(
                 short,
-                "bump-mismatch",
+                "version-outside-release",
                 subject,
-                f"{label} maps to {want}, but the version went {got} ({old} -> {new})",
+                f"moved the version {old} -> {new}; only a release commit, "
+                f"`chore(release): {new}`, may move it",
             )
         )
-
-    footer = _FOOTER_RE.search(body)
-    if got != "none" and not got.startswith(("invalid", "unparseable")):
-        if footer is None:
-            out.append(
-                Finding(
-                    short,
-                    "missing-bump-footer",
-                    subject,
-                    f"bumped to {new} with no `Bump version to {new}.` line",
-                )
-            )
-        elif footer.group(1) != new:
-            out.append(
-                Finding(
-                    short,
-                    "wrong-bump-footer",
-                    subject,
-                    f"footer says {footer.group(1)}, version home says {new}",
-                )
-            )
-
-        # One changelog section per bump, opened by the bumping commit.
-        sections = sections_at(sha, root)
-        opened = set(sections) - set(sections_at(f"{sha}^", root))
-        if new not in opened:
-            out.append(
-                Finding(
-                    short,
-                    "no-changelog-section",
-                    subject,
-                    f"bumped to {new} but opened no `## {new} - DATE` section",
-                )
-            )
-        elif sections[new] != authored:
-            out.append(
-                Finding(
-                    short,
-                    "section-date-mismatch",
-                    subject,
-                    f"section dated {sections[new]}, authored {authored}",
-                )
-            )
-
-        out.extend(
-            Finding(short, "brief-stamp-lagged", subject, detail)
-            for detail in _lagged_brief(sha, new, root)
-        )
-    elif footer is not None:
-        out.append(
-            Finding(
-                short,
-                "footer-without-bump",
-                subject,
-                f"body claims a bump to {footer.group(1)}, version home unchanged",
-            )
-        )
-
+    out.extend(
+        Finding(short, "brief-stamp-lagged", subject, detail)
+        for detail in _lagged_brief(sha, new, root)
+    )
     return out
 
 
@@ -307,7 +192,6 @@ def audit_history(revs: list[str], root: Path | None = None) -> list[Finding]:
     findings: list[Finding] = []
     for sha in revs:
         findings += audit_commit(sha, root)
-        findings += audit_merge(sha, root)  # a no-op for everything with one parent
 
     # Whole-log: a released version with no section anywhere, which per-commit checking
     # cannot see.

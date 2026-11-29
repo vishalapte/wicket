@@ -11,7 +11,11 @@ from ._findings import Finding
 
 
 def check_changelog(root: Path) -> list[Finding]:
-    """Recommend CHANGELOG.md and verify it has a Keep a Changelog header."""
+    """Recommend CHANGELOG.md and verify its `## ` headings are release headings.
+
+    A changelog before its first release holds no `## ` heading; `bump_version.py --release`
+    writes the first. A legacy `## [Unreleased]` heading is still accepted.
+    """
     path = root / "CHANGELOG.md"
     if not path.exists():
         return [
@@ -26,18 +30,17 @@ def check_changelog(root: Path) -> list[Finding]:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
         return [Finding("Finding", "CHANGELOG.md", "encoding-error", str(exc))]
-    # A released entry (`## X.Y.Z - YYYY-MM-DD`) or the `## [Unreleased]` header a new
-    # changelog carries before its first release.
-    if not any(
+    headings = _markdown.parse(text).headings(2)
+    if headings and not any(
         h.title == UNRELEASED_TITLE or RELEASE_TITLE_RE.fullmatch(h.title)
-        for h in _markdown.parse(text).headings(2)
+        for h in headings
     ):
         return [
             Finding(
                 "Finding",
                 "CHANGELOG.md",
                 "header-format",
-                "no `## [Unreleased]` or `## X.Y.Z - YYYY-MM-DD` heading found (PACKAGING.md §8)",
+                "no `## X.Y.Z - YYYY-MM-DD` heading among its `## ` headings (PACKAGING.md §8)",
             )
         ]
     return []

@@ -38,7 +38,8 @@ non-git tree, every text file under the root minus hidden dirs.
 Output:
   - One line per finding: ``check_content_blind: <severity>: <message>``.
   - Summary: ``check_content_blind: OK`` (exit 0) or
-    ``check_content_blind: N errors`` (exit 1).
+    ``check_content_blind: N errors`` (exit 1). A rate's unit (``per £1``) is a
+    warning: it is printed and counted, and the run still exits 0.
 
 Usage:
     python3 <path-to>/check_content_blind.py [--root <path>]
@@ -92,9 +93,23 @@ LARGE_INTEGER = re.compile(r"(?<![\d.\w$§])\d{4,9}(?:\.\d+)?(?![\d\w])")
 
 # A currency symbol or code marks an amount on its own, and no exemption applies to it:
 # `$2,028` is money even though 2028 is a year.
+# A magnitude after a figure, abbreviated or spelled out. Longer words come first, so
+# `million` is read whole rather than as `m`.
+MAGNITUDE = r"(?:thousand|million|billion|trillion|lakhs?|crores?|cr|bn|mm|k|m|b)"
+
 CURRENCY_MARKED = re.compile(
-    r"[$£€¥₹]\s?\d[\d,_]*(?:\.\d+)?\s*(?:bn|mm|k|m|b)?"
+    r"[$£€¥₹]\s?\d[\d,_]*(?:\.\d+)?\s*" + MAGNITUDE + "?"
     r"|\d[\d,_]*(?:\.\d+)?\s?(?:USD|GBP|EUR|JPY|INR|CHF|CAD|AUD)\b",
+    re.IGNORECASE,
+)
+
+# A currency-marked `1` after `per`, `for each` or `/` is a rate's unit, not an amount:
+# `one tier point per £1`. It is flagged as a warning rather than failed, because only the
+# reader can tell it from a real `$1` price, and a bare `$1` stays an amount. A `1` followed
+# by a magnitude (`per $1 million`) or a space-grouped figure (`per £1 000`) is an amount.
+RATE_UNIT = re.compile(
+    r"(?:\bper|\bfor\s+each|/)\s*([$£€¥₹]\s?1)"
+    r"(?![\d.,_]|\s+\d|\s*" + MAGNITUDE + r"\b)",
     re.IGNORECASE,
 )
 
@@ -304,6 +319,11 @@ def unit_or_format(raw: str) -> bool:
     return set(frac) <= {"0"} or frac == DIGIT_RUN[len(whole) : len(whole) + len(frac)]
 
 
+def rate_units_in(line: str) -> list[str]:
+    """Return each currency-marked `1` in `line` that is a rate's unit (`per £1`)."""
+    return [m.group(1) for m in RATE_UNIT.finditer(unquoted(line))]
+
+
 def deal_figures_in(line: str, structural: frozenset[float]) -> list[str]:
     """Return the literals in `line` that look like a deal term, not a constant.
 
@@ -312,10 +332,11 @@ def deal_figures_in(line: str, structural: frozenset[float]) -> list[str]:
     2. Suffix, percent and digit-shape patterns are read only where the sentence says
        money (`MONEY_CONTEXT`).
 
-    Code spans are blanked in both, and `unit_or_format` literals are dropped.
+    Code spans are blanked in both, and `unit_or_format` literals are dropped. A rate's
+    unit (`per £1`) is not a deal term; `rate_units_in` reports it.
     """
     found: list[str] = []
-    subject = unquoted(line)
+    subject = RATE_UNIT.sub(lambda m: " " * len(m.group(0)), unquoted(line))
 
     def take(pattern: re.Pattern[str]) -> None:
         for match in pattern.finditer(subject):
@@ -565,13 +586,15 @@ def scan(
     identifiers: (
         tuple[bool, frozenset[str], frozenset[str], tuple[re.Pattern[str], ...]] | None
     ) = None,
-) -> list[str]:
-    """Return one `rel:lineno: value | line` line per finding, over both arms.
+) -> tuple[list[str], list[str]]:
+    """Return the errors and the warnings, one `rel:lineno: value | line` line each.
 
-    `structural` is None when the figure arm is off; `identifiers` is None when the
-    identifier arm is off.
+    The errors are both arms' findings; the warnings are the rates' units the figure arm
+    passed (`per £1`). `structural` is None when the figure arm is off; `identifiers` is
+    None when the identifier arm is off.
     """
     offenders: list[str] = []
+    flagged: list[str] = []
     # This file quotes the shapes it forbids, so it always exempts itself.
     self_path = Path(__file__).resolve()
     for path in published_files(root):
@@ -596,13 +619,18 @@ def scan(
                         f"deal-shaped figure in prose — {rel}:{lineno}: {figure}"
                         f"  |  {line.strip()[:80]}"
                     )
+                for unit in rate_units_in(line):
+                    flagged.append(
+                        f"currency-marked unit in prose, passed as a rate's unit — "
+                        f"{rel}:{lineno}: {unit}  |  {line.strip()[:80]}"
+                    )
             if identifiers is not None:
                 for name, value in identifiers_in(line, *identifiers):
                     offenders.append(
                         f"structured identifier in prose — {rel}:{lineno}: {value} "
                         f"reads as {_note_for(name)}  |  {line.strip()[:80]}"
                     )
-    return offenders
+    return offenders, flagged
 
 
 def _note_for(name: str) -> str:
@@ -703,11 +731,13 @@ def main(argv: list[str] | None = None) -> int:
             + " (see CONTENT_BLINDNESS.md)"
         )
 
-    offenders = scan(
+    offenders, flagged = scan(
         root, exempt, structural_set(policy) if opted_in else None, identifiers
     )
     for offender in offenders:
         f.error(offender)
+    for unit in flagged:
+        f.warning(unit)
     return emit(
         f,
         "check_content_blind",

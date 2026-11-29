@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""Commit-msg gate: a bumpable conventional-commit type must bump the version home.
+"""Commit-msg gate: only a release commit may move the version home.
 
-Enforces shared/COMMITS.md "Bump from commit type" at the `commit-msg` stage, where the
-message is available. It fails a commit whose type maps to a semver bump (feat/fix/perf,
-or a breaking change) when the version home is byte-identical between the index and HEAD.
-It does not validate the bump magnitude.
+Enforces shared/COMMITS.md "Releases" at the `commit-msg` stage, where the message is
+available. It fails a commit that moves the version home between HEAD and the index
+unless the subject is `chore(release): X.Y.Z` and X.Y.Z is the version the index holds.
+`bump_version.py --release X.Y.Z` writes such a commit's tree; the owner picks the number.
 
 The version home is resolved per COMMITS.md "Version home": the library pyproject's
 `[project].version` where a `[project]` table exists, else a root `VERSION` file.
 
-Non-bumpable types (docs, style, refactor, test, build, ci, chore, revert) pass
-without a bump. A message that is not a conventional commit (a merge commit, a
-revert summary git wrote) passes.
+A commit that leaves the version home alone passes, whatever its type. So does a message
+that is not a conventional commit (a merge commit, a revert summary git wrote), and a first
+commit, or one that introduces the version home.
 
 Usage (invoked by pre-commit at the commit-msg stage):
     python scripts/check_version_bump.py <commit-msg-file>
 
-Exit 0 when the rule holds (or does not apply), 1 on a violation, 2 on a
-configuration error (no resolvable version home).
+Exit 0 when the rule holds (or does not apply), 1 on a violation.
 
 Complexity: O(n), n = lines in the commit message
 """
@@ -25,23 +24,21 @@ Complexity: O(n), n = lines in the commit message
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import NamedTuple
 
 from lib.shared import _commits
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run `git -C <root> <args>`, bounded and never raising.
+def _git_show(root: Path, spec: str) -> str | None:
+    """Return `git show <spec>` content, or None when the object does not exist.
 
-    The one call site for the timeout. A timeout reports as `returncode=1`.
+    Bounded: a timeout reads as an absent object, which this gate passes.
     """
     try:
-        return subprocess.run(
-            ["git", "-C", str(root), *args],
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", spec],
             capture_output=True,
             text=True,
             check=False,
@@ -49,168 +46,37 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         )
     except subprocess.TimeoutExpired as exc:
         print(
-            f"check_version_bump: warning: git {' '.join(args)} timed out after "
-            f"10s ({exc}); treating it as failed",
+            f"check_version_bump: warning: git show {spec} timed out after 10s ({exc}); "
+            "treating it as absent",
             file=sys.stderr,
         )
-        return subprocess.CompletedProcess(exc.cmd, 1, stdout="", stderr=str(exc))
-
-
-def _git_show(root: Path, spec: str) -> str | None:
-    """Return `git show <spec>` content, or None when the object does not exist."""
-    result = _git(root, "show", spec)
+        return None
     return result.stdout if not result.returncode else None
 
 
-def version_unchanged(root: Path, home_path: str) -> bool:
-    """True when the version home is byte-identical between the index and HEAD.
+def moved(root: Path, home_path: str) -> tuple[str, str] | None:
+    """`(old, new)` when this commit moves the version home, else None.
 
-    An initial commit (no HEAD) or a version home absent at HEAD counts as changed:
-    a first commit cannot be required to bump a version that did not exist.
+    `old` is HEAD's value and `new` the index's (the working tree's when the index has no
+    entry). No HEAD, or a version home HEAD does not hold, is not a move: a first commit
+    cannot be said to move a version that did not exist.
     """
     old = _commits.version_from(_git_show(root, f"HEAD:{home_path}"), home_path)
     if old is None:
-        return False
+        return None
     new = _commits.version_from(_git_show(root, f":{home_path}"), home_path)
     if new is None:
+        path = root / home_path
         new = _commits.version_from(
-            (root / home_path).read_text(encoding="utf-8"), home_path
+            path.read_text(encoding="utf-8") if path.is_file() else None, home_path
         )
-    return old == new
-
-
-def _staged_tree_matches_head(root: Path) -> bool:
-    """True when the index is byte-identical to HEAD's tree — nothing new is staged."""
-    return not _git(root, "diff", "--cached", "--quiet", "HEAD").returncode
-
-
-def _head_carries_the_bump(root: Path, home_path: str) -> bool:
-    """True when HEAD's version differs from its parent's — HEAD is itself a bump.
-
-    No parent (HEAD is the root commit, or the version home first appears in HEAD)
-    returns False.
-    """
-    head_version = _commits.version_from(
-        _git_show(root, f"HEAD:{home_path}"), home_path
-    )
-    if head_version is None:
-        return False
-    parent_version = _commits.version_from(
-        _git_show(root, f"HEAD~1:{home_path}"), home_path
-    )
-    if parent_version is None:
-        return False
-    return head_version != parent_version
-
-
-def amend_preserving_bump(root: Path, home_path: str) -> bool:
-    """True when this replaces a commit that already carries the bump, so it stands.
-
-    Git tells a commit-msg hook nothing about amending, so an amend is recognised only
-    when nothing is staged versus HEAD (git refuses an empty normal commit) and HEAD's
-    version differs from its parent's.
-
-    Fail-closed: an amend that also stages content still fails; ``RACECAR_AMEND=1`` is
-    the explicit escape, and the failure message names it.
-    """
-    if os.environ.get("RACECAR_AMEND") == "1":
-        return True
-    if not _staged_tree_matches_head(root):
-        return False
-    return _head_carries_the_bump(root, home_path)
-
-
-# ---------------------------------------------------------------------------
-# Where a version may be decided
-# ---------------------------------------------------------------------------
-#
-# A version number may only be decided on the trunk, because a branch cannot know its
-# integration order. On the trunk a bumpable type must move the version home; off it the
-# version home must not move. `trunk_branch`/`current_branch`/`on_trunk` resolve the
-# trunk; `_gate_branch`/`_gate_trunk` enforce the two sides.
-
-
-def trunk_branch(root: Path) -> str:
-    """The branch a version number may be decided on.
-
-    In order: an explicit `RACECAR_TRUNK`, the remote's own default via `origin/HEAD`,
-    then whichever of `main` or `master` this repo has.
-    """
-    override = os.environ.get("RACECAR_TRUNK")
-    if override:
-        return override
-    result = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if not result.returncode and result.stdout.strip():
-        return result.stdout.strip().split("/", 1)[-1]
-    for candidate in ("main", "master"):
-        if not _git(root, "rev-parse", "--verify", "--quiet", candidate).returncode:
-            return candidate
-    return "main"
-
-
-def current_branch(root: Path) -> str | None:
-    """The checked-out branch, or None when HEAD is detached (which counts as off-trunk)."""
-    result = _git(root, "symbolic-ref", "--short", "--quiet", "HEAD")
-    name = result.stdout.strip()
-    return name or None
-
-
-def on_trunk(root: Path) -> bool:
-    """True when a commit here is also a landing, so a version number is knowable."""
-    return current_branch(root) == trunk_branch(root)
-
-
-class Home(NamedTuple):
-    """The version home and what the index did to it: one subject, so one argument."""
-
-    path: str
-    current: str
-    unchanged: bool
-
-
-class Classification(NamedTuple):
-    """What the message says it is: the conventional type, and what it maps to."""
-
-    commit_type: str | None
-    breaking: bool
-    bump: str
-
-
-def _gate_branch(root: Path, home: Home) -> int:
-    """Off the trunk: the version home must not move, whatever the commit's type."""
-    if home.unchanged:
-        return 0
-    print(
-        f"check_version_bump: {home.path} moves on '{current_branch(root)}', which is not "
-        f"the trunk ('{trunk_branch(root)}'). A branch cannot know the next version -- its "
-        f"inputs are the trunk's version and what lands before this, and neither is decided "
-        f"yet. Record the entry under '## [Unreleased]' and let the landing assign the "
-        f"number (scripts/bump_version.py --assign). Set RACECAR_TRUNK if this branch IS "
-        f"the trunk. See shared/COMMITS.md.",
-        file=sys.stderr,
-    )
-    return 1
-
-
-def _gate_trunk(root: Path, home: Home, what: Classification) -> int:
-    """On the trunk: a bumpable type must move the version home."""
-    if what.bump == "none" or not home.unchanged:
-        return 0
-    if amend_preserving_bump(root, home.path):
-        return 0  # amending a commit that already bumped; the bump is intact
-    label = "breaking change" if what.breaking else f"'{what.commit_type}'"
-    print(
-        f"check_version_bump: {label} maps to a {what.bump} bump, but {home.path} is "
-        f"unchanged versus HEAD (still {home.current}). Bump the version home or "
-        f"reclassify the commit. Amending a commit that already bumped, with content "
-        f"staged? RACECAR_AMEND=1 git commit --amend. See shared/COMMITS.md.",
-        file=sys.stderr,
-    )
-    return 1
+    if new is None or new == old:
+        return None
+    return old, new
 
 
 def main(argv: list[str]) -> int:
-    """Gate a commit message against the version-home rule; return an exit code."""
+    """Gate a commit message against the release-only version rule; return an exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("commit_msg_file", type=Path)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -219,25 +85,33 @@ def main(argv: list[str]) -> int:
     message = "\n".join(
         _commits.strip_noise(args.commit_msg_file.read_text(encoding="utf-8"))
     )
-    commit_type, breaking = _commits.parse_type(message)
-    bump = _commits.bump_for(commit_type, breaking)
+    subject = next((line for line in message.splitlines() if line.strip()), "")
+    if subject.lower().startswith(_commits.SKIP_PREFIXES):
+        return 0  # a merge or a revert git wrote: not a commit this rule grades
 
     home = _commits.version_home(args.root)
     if home is None:
-        if bump == "none":
-            return 0
-        print(
-            "check_version_bump: no version home found "
-            "(no [project].version and no VERSION file)",
-            file=sys.stderr,
-        )
-        return 2
-
-    home_path, current = home
-    state = Home(home_path, current, version_unchanged(args.root, home_path))
-    if not on_trunk(args.root):
-        return _gate_branch(args.root, state)
-    return _gate_trunk(args.root, state, Classification(commit_type, breaking, bump))
+        return 0  # no version home, so nothing can move it
+    home_path, _ = home
+    move = moved(args.root, home_path)
+    if move is None:
+        return 0
+    old, new = move
+    named = _commits.release_of(message)
+    if named == new:
+        return 0
+    if named is not None:
+        why = f"the subject names {named}, but the index puts {home_path} at {new}"
+    else:
+        why = "only a release commit may move it"
+    print(
+        f"check_version_bump: {home_path} moves {old} -> {new}, and {why}. A version "
+        f"moves only in a release commit, subject 'chore(release): X.Y.Z', which "
+        f"'bump_version.py --release X.Y.Z' prepares at the number the owner picks. "
+        f"Put {home_path} back to {old} for this commit. See shared/COMMITS.md 'Releases'.",
+        file=sys.stderr,
+    )
+    return 1
 
 
 if __name__ == "__main__":

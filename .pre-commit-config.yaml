@@ -102,7 +102,7 @@ repos:
         pass_filenames: false
         always_run: true
 
-      # The changelog is a record other tooling READS — the version-bump gate below and
+      # The changelog is a record other tooling READS — `bump_version.py --release` and
       # the brief both go by the version its headings state — so a malformed heading
       # silently changes what they read instead of failing. Shipped by default but
       # deliberately NOT in check_packaging's required-hook set (like gitleaks and
@@ -144,7 +144,7 @@ repos:
         stages: [commit-msg]
 
       - id: version-bump-gate
-        name: shared/COMMITS.md — a bumpable commit type must bump the version home
+        name: shared/COMMITS.md — only a release commit moves the version home
         entry: bash -c 'for d in $(make -s print-RACECAR_SCRIPT_DIRS); do f="$d/check_version_bump.py"; [ -f "$f" ] && exec "$(make -s print-RC_PYTHON)" "$f" "$@"; done; echo "cannot find check_version_bump.py" >&2; exit 1' --
         language: python
         stages: [commit-msg]

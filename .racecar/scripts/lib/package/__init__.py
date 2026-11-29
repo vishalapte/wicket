@@ -24,13 +24,12 @@ from __future__ import annotations
 
 from lib.package._commit_history import audit_history, resolve_revs
 from lib.package._error import FINDINGS, OK, UNMET, PackageError
-from lib.package._runbook import Bump, Commit, Plan, render
+from lib.package._runbook import Commit, Plan, render
 
 __all__ = [
     "FINDINGS",
     "OK",
     "UNMET",
-    "Bump",
     "Commit",
     "PackageError",
     "Plan",

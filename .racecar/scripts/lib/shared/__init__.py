@@ -10,7 +10,7 @@ does.
   `_readme_block`  splice a generated block between its markers, or leave the file alone
   `_slug`          the repo's own short name, and the brief that should carry it
   `_spec`          where a package keeps `surface.jsonl`, and its rows
-  `_commits`       COMMITS.md's rules: type to bump, the subject, the version home
+  `_commits`       COMMITS.md's rules: the types, the subject, a release, the version home
   `_agent_docs`    the filenames that carry agent instructions
   `_frontmatter`   the `---` block at the top of a markdown file, and what it declares
   `_markdown`      the one reader of a markdown file: frontmatter, code and text lines

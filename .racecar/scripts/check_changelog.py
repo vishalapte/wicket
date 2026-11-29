@@ -29,8 +29,8 @@ from lib.shared._root import find_repo_root
 def newest_changelog_version(changelog: str) -> str | None:
     """Return the version of the newest released CHANGELOG.md entry, or None.
 
-    A released entry is `## X.Y.Z - YYYY-MM-DD`; the `## [Unreleased]` placeholder a fresh
-    changelog may carry has no version, so it is not one.
+    A released entry is `## X.Y.Z - YYYY-MM-DD`; a legacy `## [Unreleased]` heading has no
+    version, so it is not one.
     """
     for heading in _markdown.parse(changelog).headings(2):
         if match := RELEASE_TITLE_RE.fullmatch(heading.title):
@@ -59,13 +59,13 @@ def declared_version(root: Path) -> str | None:
 def heading_problems(changelog: str) -> list[str]:
     """Return every structural fault in CHANGELOG.md's `## ` headings.
 
-    `newest_changelog_version` parses these headings, `/racecar-commit` appends one per bump,
-    and the brief cites them. Two faults:
+    `newest_changelog_version` parses these headings, `bump_version.py --release` writes one
+    per release, and the brief cites them. Two faults:
 
-    - Malformed: a `## ` line that is neither `[Unreleased]` nor `X.Y.Z - YYYY-MM-DD`. A
-      malformed release heading is invisible to the regex, so the version check would pass
-      on an older entry. This also catches a rename of `## [Unreleased]` applied to its
-      quotation in the intro prose, which strands the rest of that sentence as a `## ` line.
+    - Malformed: a `## ` line that is not `X.Y.Z - YYYY-MM-DD`. A malformed release heading
+      is invisible to the regex, so the version check would pass on an older entry. A legacy
+      `## [Unreleased]` heading is not a fault: racecar no longer writes one, and the next
+      `--release` folds its entries into the section it opens (COMMITS.md "Releases").
     - Duplicate: a version that appears twice.
     """
     problems: list[str] = []
@@ -77,7 +77,7 @@ def heading_problems(changelog: str) -> list[str]:
         if match is None:
             problems.append(
                 f"CHANGELOG.md:{lineno}: malformed heading `## {heading}` — "
-                "expected `## [Unreleased]` or `## X.Y.Z - YYYY-MM-DD`"
+                "expected `## X.Y.Z - YYYY-MM-DD`"
             )
             continue
         version = match.group(1)
@@ -119,8 +119,8 @@ def not_graded(
       - No CHANGELOG.md. The file is recommended, not required (PACKAGING.md section 8);
         check_packaging reports its absence.
       - No version home. check_packaging reports a missing `[project].version`.
-      - No released section yet. A repo before its first release carries only
-        `## [Unreleased]` (COMMITS.md "One changelog section per bump").
+      - No released section yet. A repo before its first release has none; the first
+        `bump_version.py --release` writes it (COMMITS.md "Releases").
 
     `heading_problems` still runs against whatever CHANGELOG.md exists; only the version
     comparison is skipped, and the skip is reported.
@@ -158,7 +158,7 @@ def problem(
     if top != version:
         return (
             f"the declared version is {version} but the newest CHANGELOG.md entry "
-            f"is {top}; add a {version} entry"
+            f"is {top}; a release writes both together (bump_version.py --release)"
         )
     return None
 

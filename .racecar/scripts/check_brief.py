@@ -2600,7 +2600,7 @@ def check_version_stamp(data: dict[str, Any], root: Path, f: Findings) -> None:
     """Fail when the brief's ``target.version`` has fallen behind the version home.
 
     Compares ``target.version`` (the described repo's version), never
-    ``generator.version`` (racecar's). Called only on the stamps a bump writes: a
+    ``generator.version`` (racecar's). Called only on the stamps a release writes: a
     generated inventory's and a two-file bundle's. A lag is an error. An authored member
     beside a generated inventory is never passed here.
     """

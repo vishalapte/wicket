@@ -8,8 +8,8 @@ Enforces shared/COMMITS.md "Format" (subject length) and "Body" (prose ceiling) 
   2. The body's prose is at most 12 non-blank lines. COMMITS.md asks for 5 and states
      both numbers. The count is lines, so it applies to prose and bullet bodies alike.
 
-Footers are excluded from the prose count: `Bump version to X.Y.Z.`, the
-`BREAKING CHANGE:` block, and the git trailers (`Co-Authored-By:`, `Signed-off-by:`,
+Footers are excluded from the prose count: the `BREAKING CHANGE:` block and the git
+trailers (`Co-Authored-By:`, `Signed-off-by:`,
 `Reviewed-by:`, ...).
 
 Comment lines (`#`), the `git commit --verbose` diff, and a `scissors` section are
@@ -36,10 +36,8 @@ SUBJECT_MAX = 72
 BODY_PROSE_MAX = 12
 
 
-#: Public because `bump_version.py` loads it to write the footer this reads.
 FOOTER_RE = re.compile(
-    r"^(BREAKING[ -]CHANGE:|Bump version to \d+\.\d+\.\d+\.$"
-    r"|[A-Za-z][A-Za-z-]*-by:|Refs:|Closes:|Fixes:)",
+    r"^(BREAKING[ -]CHANGE:|[A-Za-z][A-Za-z-]*-by:|Refs:|Closes:|Fixes:)",
 )
 
 
@@ -90,8 +88,8 @@ def check(text: str) -> list[str]:
             f"line {prose[BODY_PROSE_MAX][0]}: body runs {len(prose)} lines, "
             f"over the {BODY_PROSE_MAX} allowed (COMMITS.md Body, which asks for 5). "
             f"If this is an interface inventory, the commit is doing more than "
-            f"one thing — split it. If it is the change's narrative, its one "
-            f"home is CHANGELOG.md, not the commit body."
+            f"one thing — split it. If it is the change's narrative, keep the "
+            f"argument and cut the retelling (COMMITS.md Body)."
         )
     return problems
 
