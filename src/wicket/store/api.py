@@ -35,9 +35,14 @@ def _paths() -> tuple[Path, Path]:
 
 
 def _change(
-    store: str, from_: list[str] | None, to: list[str] | None, edit: Edit
+    store: str,
+    from_: list[str] | None,
+    to: list[str] | None,
+    edit: Edit,
+    apply: bool,
 ) -> tuple[Map, Map]:
-    """Apply ``edit`` to each file a flag names, check both, then write both or neither.
+    """Apply ``edit`` to each file a flag names, check both, then with ``apply`` write both
+    or neither. Without ``apply`` nothing is written.
 
     `--from` edits domain-routes.json and `--to` account-aliases.json. Each result is
     checked with its reader's own rule, so a domain or address already sent to another
@@ -58,24 +63,38 @@ def _change(
             accounts = edit(accounts, store, to)
             parse_account_aliases(accounts, accounts_path)
             changes[accounts_path] = accounts
-    write_maps(changes)
+    if apply:
+        write_maps(changes)
     return routes, accounts
 
 
 @refusals
 def create_store(
-    store: str, from_: list[str] | None = None, to: list[str] | None = None
+    store: str,
+    from_: list[str] | None = None,
+    to: list[str] | None = None,
+    apply: bool = False,
 ) -> CreateStore:
-    """Add sender domains and your addresses to a store."""
-    return row(store, *_change(store, from_, to, add_items))
+    """Add sender domains and your addresses to a store; written only with ``apply``."""
+    return {
+        **row(store, *_change(store, from_, to, add_items, apply)),
+        "dry_run": not apply,
+    }
 
 
 @refusals
 def delete_store(
-    store: str, from_: list[str] | None = None, to: list[str] | None = None
+    store: str,
+    from_: list[str] | None = None,
+    to: list[str] | None = None,
+    apply: bool = False,
 ) -> DeleteStore:
-    """Remove the named domains and addresses from a store; refuses when none are named."""
-    return row(store, *_change(store, from_, to, remove_items))
+    """Remove the named domains and addresses from a store; refuses when none are named.
+    Written only with ``apply``."""
+    return {
+        **row(store, *_change(store, from_, to, remove_items, apply)),
+        "dry_run": not apply,
+    }
 
 
 @refusals

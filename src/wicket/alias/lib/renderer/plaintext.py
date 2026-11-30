@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 
+from wicket.lib.apply import print_dry_run
+
 from ..results import CreateAlias, DeleteAlias, ListAlias, UpdateAlias
 
 logger = logging.getLogger(__name__)
@@ -21,11 +23,13 @@ def _entry(primary: str, domains: list[str]) -> None:
 def print_create(result: CreateAlias) -> None:
     """``alias create`` as text: the entry it added."""
     _entry(result["primary"], result["domains"])
+    print_dry_run(result)
 
 
 def print_delete(result: DeleteAlias) -> None:
     """``alias delete`` as text: what is left under the primary."""
     _entry(result["primary"], result["domains"])
+    print_dry_run(result)
 
 
 def print_list(result: ListAlias) -> None:
@@ -37,6 +41,7 @@ def print_list(result: ListAlias) -> None:
 def print_update(result: UpdateAlias) -> None:
     """``alias update`` as text: the entry after the change."""
     _entry(result["primary"], result["domains"])
+    print_dry_run(result)
 
 
 def error(message: str) -> None:

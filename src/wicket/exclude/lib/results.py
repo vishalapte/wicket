@@ -20,11 +20,19 @@ class ExcludeRow(TypedDict):
 
 
 class CreateExclude(ExcludeRow):
-    """What ``exclude create`` returns: the entry after the list was added."""
+    """What ``exclude create`` returns: the entry after the list was added.
+    With ``dry_run`` (no ``--apply``) nothing was written; the entry is what the file
+    would hold."""
+
+    dry_run: bool
 
 
 class DeleteExclude(ExcludeRow):
-    """What ``exclude delete`` returns: what is left in the entry (empty when it is gone)."""
+    """What ``exclude delete`` returns: what is left in the entry (empty when it is gone).
+    With ``dry_run`` (no ``--apply``) nothing was written; the entry is what the file
+    would hold."""
+
+    dry_run: bool
 
 
 class ListExclude(TypedDict):

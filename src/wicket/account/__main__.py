@@ -23,6 +23,7 @@ from wicket.account.lib import LinkRefused
 from wicket.account.lib.renderer import plaintext
 from wicket.env import configure_logging
 from wicket.errors import ApiError
+from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.error._packet import packet
 from wicket.lib.renderer import json as json_renderer
@@ -64,13 +65,17 @@ def _cmd_list(args: argparse.Namespace) -> int:
 def _cmd_create(args: argparse.Namespace) -> int:
     return _show(
         args,
-        lambda: api.create_account(args.name, args.config),
+        lambda: api.create_account(args.name, args.config, apply=args.apply),
         plaintext.print_create,
     )
 
 
 def _cmd_delete(args: argparse.Namespace) -> int:
-    return _show(args, lambda: api.delete_account(args.name), plaintext.print_delete)
+    return _show(
+        args,
+        lambda: api.delete_account(args.name, apply=args.apply),
+        plaintext.print_delete,
+    )
 
 
 def subcommands() -> list[tuple[str, str]]:
@@ -115,10 +120,12 @@ def parser() -> argparse.ArgumentParser:
         required=True,
         help="The folder holding imap.json; the account's imap.json links to it.",
     )
+    add_flags(p_create)
     p_create.set_defaults(func=_cmd_create)
 
     p_delete = sub.add_parser("delete")
     p_delete.add_argument("name", help="The account's name: its folder's name.")
+    add_flags(p_delete)
     p_delete.set_defaults(func=_cmd_delete)
 
     for verb_parser in sub.choices.values():

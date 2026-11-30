@@ -47,9 +47,9 @@ def list_account() -> ListAccount:
 
 
 @refusals
-def create_account(name: str, config: Path) -> CreateAccount:
+def create_account(name: str, config: Path, apply: bool = False) -> CreateAccount:
     """Make ~/.config/wicket/accounts/<name>/ and link its imap.json to
-    <config>/imap.json.
+    <config>/imap.json; written only with ``apply``.
 
     The same link already there changes nothing. A missing ``config`` folder and an
     ``imap.json`` naming another target are refused, and nothing is written. The target
@@ -62,19 +62,25 @@ def create_account(name: str, config: Path) -> CreateAccount:
     if link.is_symlink() or link.exists():
         current = _target(link)
         if current == str(target):
-            return {"name": name, "config": current, "changed": False}
+            return {
+                "name": name,
+                "config": current,
+                "changed": False,
+                "dry_run": not apply,
+            }
         raise LinkRefused(f"link exists with different target ({current})", "conflict")
     if not folder.exists():
         raise LinkRefused("--config path does not exist", "not_found")
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(target)
-    return {"name": name, "config": str(target), "changed": True}
+    if apply:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+    return {"name": name, "config": str(target), "changed": True, "dry_run": not apply}
 
 
 @refusals
-def delete_account(name: str) -> DeleteAccount:
+def delete_account(name: str, apply: bool = False) -> DeleteAccount:
     """Remove the imap.json link of ~/.config/wicket/accounts/<name>/; a real file is
-    renamed imap_YYYYMMDD_HHMM.json.
+    renamed imap_YYYYMMDD_HHMM.json. Written only with ``apply``.
 
     A link is removed, never what it points to. A real file is renamed (the local time
     of the delete) in the same folder, so the credential survives and the folder is no
@@ -84,17 +90,22 @@ def delete_account(name: str) -> DeleteAccount:
     env.set_process_account(name)
     link = _link(name)
     if link.is_symlink():
-        link.unlink()
-        return {"name": name, "changed": True}
+        if apply:
+            link.unlink()
+        return {"name": name, "changed": True, "dry_run": not apply}
     if not link.exists():
-        return {"name": name, "changed": False}
+        return {"name": name, "changed": False, "dry_run": not apply}
     kept = link.with_name(f"imap_{datetime.now():%Y%m%d_%H%M}.json")
+    if not apply:
+        if kept.exists() or kept.is_symlink():
+            raise LinkRefused(f"{kept.name} exists; nothing moved", "conflict")
+        return {"name": name, "changed": True, "dry_run": True}
     try:
         os.link(link, kept)  # never replaces a file already there, unlike a rename
     except FileExistsError as exc:
         raise LinkRefused(f"{kept.name} exists; nothing moved", "conflict") from exc
     link.unlink()
-    return {"name": name, "changed": True}
+    return {"name": name, "changed": True, "dry_run": False}
 
 
 # CLI spelling -> the function it binds. A verb spelled like a builtin (`list`) is a key

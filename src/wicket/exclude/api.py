@@ -54,21 +54,29 @@ def _check(mapping: Map, path: Path) -> None:
 
 
 @refusals
-def create_exclude(list_: str, mail_account: str | None = None) -> CreateExclude:
-    """Exclude a mailing list, for every account, or for --mail-account alone."""
+def create_exclude(
+    list_: str, mail_account: str | None = None, apply: bool = False
+) -> CreateExclude:
+    """Exclude a mailing list, for every account, or for --mail-account alone; written
+    only with ``apply``."""
     key, item = _key(mail_account), normalize_list_id(list_)
     with refusing():
-        after = edit(_path(), lambda m: add_items(m, key, [item]), _check)
-    return {"account": key, "lists": after[key]}
+        after = edit(_path(), lambda m: add_items(m, key, [item]), _check, apply=apply)
+    return {"account": key, "lists": after[key], "dry_run": not apply}
 
 
 @refusals
-def delete_exclude(list_: str, mail_account: str | None = None) -> DeleteExclude:
-    """Stop excluding a mailing list, for every account, or for --mail-account alone."""
+def delete_exclude(
+    list_: str, mail_account: str | None = None, apply: bool = False
+) -> DeleteExclude:
+    """Stop excluding a mailing list, for every account, or for --mail-account alone;
+    written only with ``apply``."""
     key, item = _key(mail_account), normalize_list_id(list_)
     with refusing():
-        after = edit(_path(), lambda m: remove_items(m, key, [item]), _check)
-    return {"account": key, "lists": after.get(key, [])}
+        after = edit(
+            _path(), lambda m: remove_items(m, key, [item]), _check, apply=apply
+        )
+    return {"account": key, "lists": after.get(key, []), "dry_run": not apply}
 
 
 @refusals

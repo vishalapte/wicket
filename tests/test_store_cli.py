@@ -65,11 +65,12 @@ def test_store_output_publishes_one_schema_per_verb() -> None:
 
 
 def test_create_adds_to_an_existing_store_in_both_files(root: Path) -> None:
-    result = api.create_store("travel", from_=["ba.com"], to=["ba@xcv.org"])
+    result = api.create_store("travel", from_=["ba.com"], to=["ba@xcv.org"], apply=True)
     assert result == {
         "store": "travel",
         "domains": ["aa.com", "ba.com"],
         "addresses": ["aa@xcv.org", "ba@xcv.org"],
+        "dry_run": False,
     }
     routes, accounts = _files(root)
     assert routes["travel"] == ["aa.com", "ba.com"]
@@ -80,7 +81,7 @@ def test_create_adds_to_an_existing_store_in_both_files(root: Path) -> None:
 
 def test_only_the_files_a_flag_names_are_written(root: Path) -> None:
     accounts_before = (root / "account-aliases.json").read_bytes()
-    api.create_store("shopping", from_=["llbean.com"])
+    api.create_store("shopping", from_=["llbean.com"], apply=True)
     assert (root / "account-aliases.json").read_bytes() == accounts_before
 
 
@@ -89,7 +90,7 @@ def test_a_domain_already_routed_elsewhere_refuses_and_writes_neither(
 ) -> None:
     before = _files(root)
     with pytest.raises(ApiError, match="aliased to both"):
-        api.create_store("shopping", from_=["aa.com"], to=["shop@xcv.org"])
+        api.create_store("shopping", from_=["aa.com"], to=["shop@xcv.org"], apply=True)
     assert _files(root) == before
 
 
@@ -98,13 +99,15 @@ def test_an_address_already_in_another_store_refuses_and_writes_neither(
 ) -> None:
     before = _files(root)
     with pytest.raises(ApiError, match="aliased to both"):
-        api.create_store("shopping", from_=["llbean.com"], to=["aa@xcv.org"])
+        api.create_store(
+            "shopping", from_=["llbean.com"], to=["aa@xcv.org"], apply=True
+        )
     assert _files(root) == before
 
 
 def test_an_explicit_domain_and_another_stores_wildcard_coexist(root: Path) -> None:
-    api.create_store("travel", from_=["*.delta.com"])
-    api.create_store("shopping", from_=["t.delta.com"])
+    api.create_store("travel", from_=["*.delta.com"], apply=True)
+    api.create_store("shopping", from_=["t.delta.com"], apply=True)
     routes = load_domain_routes(root / "domain-routes.json")
     assert (routes["*.delta.com"], routes["t.delta.com"]) == ("travel", "shopping")
 
@@ -119,15 +122,22 @@ def test_neither_from_nor_to_refuses(fn: Any, root: Path) -> None:
 
 def test_an_invalid_store_is_refused(root: Path) -> None:
     with pytest.raises(ApiError, match="invalid primary"):
-        api.create_store("Not A Store", from_=["x.com"])
+        api.create_store("Not A Store", from_=["x.com"], apply=True)
     assert "Not A Store" not in _files(root)[0]
 
 
 def test_delete_removes_and_skips_what_is_already_gone(root: Path) -> None:
-    result = api.delete_store("travel", from_=["aa.com", "gone.com"], to=["aa@xcv.org"])
-    assert result == {"store": "travel", "domains": [], "addresses": []}
+    result = api.delete_store(
+        "travel", from_=["aa.com", "gone.com"], to=["aa@xcv.org"], apply=True
+    )
+    assert result == {
+        "store": "travel",
+        "domains": [],
+        "addresses": [],
+        "dry_run": False,
+    }
     assert _files(root) == ({"shopping": ["ikea.com"]}, {})
-    api.delete_store("travel", from_=["aa.com"])  # a re-run changes nothing
+    api.delete_store("travel", from_=["aa.com"], apply=True)  # a re-run changes nothing
     assert _files(root) == ({"shopping": ["ikea.com"]}, {})
 
 
@@ -147,7 +157,7 @@ def test_the_account_aliases_file_override_is_honoured(
     custom = tmp_path / "elsewhere" / "aliases.json"
     custom.parent.mkdir()
     monkeypatch.setenv(env.ACCOUNT_ALIASES_ENV_VAR, str(custom))
-    api.create_store("travel", to=["ua@xcv.org"])
+    api.create_store("travel", to=["ua@xcv.org"], apply=True)
     assert json.loads(custom.read_text()) == {"travel": ["ua@xcv.org"]}
     assert _files(root)[1] == {"travel": ["aa@xcv.org"]}
 
@@ -157,6 +167,7 @@ def test_from_and_to_repeat_on_the_command_line(root: Path, run_cli: Any) -> Non
         cli.main,
         [
             "create",
+            "--apply",
             "--store",
             "shopping",
             "--from",
@@ -174,6 +185,6 @@ def test_from_and_to_repeat_on_the_command_line(root: Path, run_cli: Any) -> Non
 
 def test_a_refusal_prints_on_stderr_and_exits_2(root: Path, run_cli: Any) -> None:
     del root
-    code, out, err = run_cli(cli.main, ["delete", "--store", "travel"])
+    code, out, err = run_cli(cli.main, ["delete", "--apply", "--store", "travel"])
     assert (code, out) == (2, "")
     assert "at least one --from" in err

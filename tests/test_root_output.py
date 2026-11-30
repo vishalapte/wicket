@@ -912,6 +912,6 @@ def test_report_unknown_account(mail: Path, run: Run) -> None:
         f"unknown account 'nobody@example.com': it has no store under {mail} and is "
         "not listed in account-aliases.json.\n"
         "fix: Check the address. If it is another address of a known account, add it "
-        "with python -m wicket.store create --store ACCOUNT --to ADDRESS. If it is a new "
-        "mailbox, mkdir its store under the mail root first; wicket never creates one.\n",
+        "with python -m wicket.store create --store ACCOUNT --to ADDRESS --apply. If it "
+        "is a new mailbox, mkdir its store under the mail root first; wicket never creates one.\n",
     )

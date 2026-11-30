@@ -175,13 +175,13 @@ external_surface:
       exit: "0 ok, 2 on mismatch / absent root / no .eml"
     - verb: python -m wicket.alias
       module: wicket.alias.__main__
-      args: "{list,create,update,delete} [--primary --item --add --remove] [--json]; --item, --add, --remove repeat"
-      behavior: Edit domain-aliases.json, which domains are really another. No IMAP. Applies the edit in memory, checks it with domains.parse_domain_aliases, then replaces the file. Text output, JSON under --json.
+      args: "{list,create,update,delete} [--primary --item --add --remove] [--apply | --dry-run] [--json]; --item, --add, --remove repeat"
+      behavior: Edit domain-aliases.json, which domains are really another. No IMAP. Applies the edit in memory, checks it with domains.parse_domain_aliases, then replaces the file only with --apply; without it create/update/delete write nothing and say so (dry_run in --json). Text output, JSON under --json.
       exit: "0 ok, 2 on a refused edit / absent root"
     - verb: python -m wicket.store
       module: wicket.store.__main__
-      args: "{list,create,delete} [--store --from --to] [--json]; --from and --to repeat; create/delete need --store and one of --from/--to"
-      behavior: Edit which store mail goes to. --from a sender domain writes domain-routes.json, --to one of your addresses writes account-aliases.json, both or neither. No IMAP. A domain or address already sent to another store refuses the whole command.
+      args: "{list,create,delete} [--store --from --to] [--apply | --dry-run] [--json]; --from and --to repeat; create/delete need --store and one of --from/--to"
+      behavior: Edit which store mail goes to. --from a sender domain writes domain-routes.json, --to one of your addresses writes account-aliases.json, both or neither. No IMAP. A domain or address already sent to another store refuses the whole command. create/delete write only with --apply.
       exit: "0 ok, 2 on a refused edit / absent root"
     - verb: python -m wicket.halt
       module: wicket.halt.__main__
@@ -190,13 +190,13 @@ external_surface:
       exit: "0 ok, 2 on a refused request / a name that is no address"
     - verb: python -m wicket.account
       module: wicket.account.__main__
-      args: "{list,create <name> --config <folder>,delete <name>} [--json]"
-      behavior: An account is a folder ~/.config/wicket/accounts/<name>/ holding imap.json, a link to the provider's file; every folder there holding an imap.json is the one list halt --all reads, and fetch and catalog resolve the named one. create makes the folder and links imap.json to <config>/imap.json (the same link again is a no-op); delete removes the imap.json link, or renames a real imap.json to imap_YYYYMMDD_HHMM.json, and keeps the folder. create and delete print nothing. No IMAP, no mail root.
+      args: "{list,create <name> --config <folder>,delete <name>} [--apply | --dry-run] [--json]"
+      behavior: An account is a folder ~/.config/wicket/accounts/<name>/ holding imap.json, a link to the provider's file; every folder there holding an imap.json is the one list halt --all reads, and fetch and catalog resolve the named one. create makes the folder and links imap.json to <config>/imap.json (the same link again is a no-op); delete removes the imap.json link, or renames a real imap.json to imap_YYYYMMDD_HHMM.json, and keeps the folder. create and delete write only with --apply; without it they write nothing and, when they would change something, print the dry-run line. With --apply they print nothing. No IMAP, no mail root.
       exit: "0 ok or no-op, 2 when --config does not exist, imap.json has another target, or delete's new name is taken"
     - verb: python -m wicket.exclude
       module: wicket.exclude.__main__
-      args: "{list,create --list L,delete --list L} [--mail-account A] [--json]"
-      behavior: Edit excluded-lists.json at the mail root, the mailing lists never fetched or filed. No --mail-account is "*", every account; --mail-account A is that account alone, and must be a folder holding imap.json. fetch leaves each list out of every search, ingest skips its mail, catalog records everything with each row's list_id, and report leaves out a row whose list_id is on the map. No IMAP.
+      args: "{list,create --list L,delete --list L} [--mail-account A] [--apply | --dry-run] [--json]"
+      behavior: Edit excluded-lists.json at the mail root, the mailing lists never fetched or filed; create/delete write only with --apply. No --mail-account is "*", every account; --mail-account A is that account alone, and must be a folder holding imap.json. fetch leaves each list out of every search, ingest skips its mail, catalog records everything with each row's list_id, and report leaves out a row whose list_id is on the map. No IMAP.
       exit: "0 ok, 2 on a key that is no account folder, a malformed list-id, or an absent root"
   library_exports:
     - name: catalog

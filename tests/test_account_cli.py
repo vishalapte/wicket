@@ -86,7 +86,7 @@ def test_create_makes_the_folder_and_the_link_and_prints_nothing(
 ) -> None:
     assert not (tmp_path / "wicket").exists()
     code, out, err = run_cli(
-        cli.main, ["create", "you@gmail.com", "--config", str(config)]
+        cli.main, ["create", "--apply", "you@gmail.com", "--config", str(config)]
     )
     assert (code, out, err) == (0, "", "")
     assert (tmp_path / "wicket" / "accounts" / "you@gmail.com").is_dir()  # a folder
@@ -97,7 +97,7 @@ def test_create_makes_the_folder_and_the_link_and_prints_nothing(
 def test_create_of_the_same_link_is_a_silent_no_op(
     config: Path, tmp_path: Path, run_cli: Run
 ) -> None:
-    argv = ["create", "you@gmail.com", "--config", str(config)]
+    argv = ["create", "--apply", "you@gmail.com", "--config", str(config)]
     run_cli(cli.main, argv)
     assert run_cli(cli.main, argv) == (0, "", "")
     code, out, _ = run_cli(cli.main, [*argv, "--json"])
@@ -106,6 +106,7 @@ def test_create_of_the_same_link_is_a_silent_no_op(
         "name": "you@gmail.com",
         "config": str(config / "imap.json"),
         "changed": False,
+        "dry_run": False,
     }
     assert _links(tmp_path) == {"you@gmail.com": str(config / "imap.json")}
 
@@ -115,8 +116,8 @@ def test_create_refuses_a_link_to_another_target(
 ) -> None:
     other = tmp_path / "other"
     other.mkdir()
-    run_cli(cli.main, ["create", "you@gmail.com", "--config", str(config)])
-    argv = ["create", "you@gmail.com", "--config", str(other)]
+    run_cli(cli.main, ["create", "--apply", "you@gmail.com", "--config", str(config)])
+    argv = ["create", "--apply", "you@gmail.com", "--config", str(other)]
     code, out, err = run_cli(cli.main, argv)
     assert (code, out) == (2, "")
     assert err == (
@@ -137,7 +138,7 @@ def test_create_refuses_a_config_path_that_does_not_exist(
     tmp_path: Path, run_cli: Run, config: Path
 ) -> None:
     del config
-    argv = ["create", "new@x.com", "--config", str(tmp_path / "absent")]
+    argv = ["create", "--apply", "new@x.com", "--config", str(tmp_path / "absent")]
     code, out, err = run_cli(cli.main, argv)
     assert (code, out, err) == (
         2,
@@ -161,8 +162,8 @@ def test_delete_removes_the_link_never_its_target_and_keeps_the_folder(
     config: Path, tmp_path: Path, run_cli: Run
 ) -> None:
     (config / "imap.json").write_text("{}")
-    run_cli(cli.main, ["create", "you@gmail.com", "--config", str(config)])
-    assert run_cli(cli.main, ["delete", "you@gmail.com"]) == (0, "", "")
+    run_cli(cli.main, ["create", "--apply", "you@gmail.com", "--config", str(config)])
+    assert run_cli(cli.main, ["delete", "--apply", "you@gmail.com"]) == (0, "", "")
     folder = tmp_path / "wicket" / "accounts" / "you@gmail.com"
     assert folder.is_dir() and list(folder.iterdir()) == []  # the folder stays
     assert (config / "imap.json").is_file()  # the file it pointed to is untouched
@@ -173,12 +174,12 @@ def test_delete_of_no_imap_json_is_a_silent_no_op(
     config: Path, tmp_path: Path, run_cli: Run
 ) -> None:
     del config
-    assert run_cli(cli.main, ["delete", "nobody@x.com"]) == (0, "", "")
+    assert run_cli(cli.main, ["delete", "--apply", "nobody@x.com"]) == (0, "", "")
     (tmp_path / "wicket" / "accounts" / "empty@x.com").mkdir(parents=True)
-    code, out, err = run_cli(cli.main, ["delete", "empty@x.com", "--json"])
+    code, out, err = run_cli(cli.main, ["delete", "--apply", "empty@x.com", "--json"])
     assert (code, json.loads(out), err) == (
         0,
-        {"name": "empty@x.com", "changed": False},
+        {"name": "empty@x.com", "changed": False, "dry_run": False},
         "",
     )
     assert (tmp_path / "wicket" / "accounts" / "empty@x.com").is_dir()
@@ -199,7 +200,7 @@ def test_delete_renames_a_real_file_and_keeps_its_mode(
     (folder / "imap.json").write_text('{"secret": 1}')
     os.chmod(folder / "imap.json", 0o600)
     before = _minutes()
-    code, out, err = run_cli(cli.main, ["delete", "you@gmail.com"])
+    code, out, err = run_cli(cli.main, ["delete", "--apply", "you@gmail.com"])
     assert (code, out, err) == (0, "", "")
     names = [p.name for p in folder.iterdir()]
     assert len(names) == 1 and names[0] in before | _minutes()
@@ -218,12 +219,12 @@ def test_delete_refuses_when_the_new_name_is_taken_and_moves_nothing(
     (folder / "imap.json").write_text("new")
     for name in _minutes():
         (folder / name).write_text("old")
-    code, out, err = run_cli(cli.main, ["delete", "you@gmail.com"])
+    code, out, err = run_cli(cli.main, ["delete", "--apply", "you@gmail.com"])
     assert (code, out) == (2, "")
     assert err.endswith(
         " exists; nothing moved\nfix: Use update to change it, or delete it first.\n"
     )
-    code, out, err = run_cli(cli.main, ["delete", "you@gmail.com", "--json"])
+    code, out, err = run_cli(cli.main, ["delete", "--apply", "you@gmail.com", "--json"])
     assert (code, out) == (2, "")
     assert json.loads(err)["code"] == "conflict"
     assert (folder / "imap.json").read_text() == "new"  # nothing moved
@@ -236,7 +237,7 @@ def test_delete_refuses_when_the_new_name_is_taken_and_moves_nothing(
 def test_list_gives_each_name_and_its_imap_json_target(
     config: Path, tmp_path: Path, run_cli: Run
 ) -> None:
-    run_cli(cli.main, ["create", "you@gmail.com", "--config", str(config)])
+    run_cli(cli.main, ["create", "--apply", "you@gmail.com", "--config", str(config)])
     accounts = tmp_path / "wicket" / "accounts"
     (accounts / "work@corp.com").mkdir()
     (accounts / "work@corp.com" / "imap.json").symlink_to(tmp_path / "by-hand.json")

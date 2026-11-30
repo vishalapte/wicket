@@ -21,11 +21,19 @@ class StoreRow(TypedDict):
 
 
 class CreateStore(StoreRow):
-    """What ``store create`` returns: the store's entries after the addition."""
+    """What ``store create`` returns: the store's entries after the addition.
+    With ``dry_run`` (no ``--apply``) nothing was written; the entry is what the file
+    would hold."""
+
+    dry_run: bool
 
 
 class DeleteStore(StoreRow):
-    """What ``store delete`` returns: the store's entries left after the removal."""
+    """What ``store delete`` returns: the store's entries left after the removal.
+    With ``dry_run`` (no ``--apply``) nothing was written; the entry is what the file
+    would hold."""
+
+    dry_run: bool
 
 
 class ListStore(TypedDict):

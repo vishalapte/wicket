@@ -20,11 +20,19 @@ class AliasRow(TypedDict):
 
 
 class CreateAlias(AliasRow):
-    """What ``alias create`` returns: the entry it added."""
+    """What ``alias create`` returns: the entry it added.
+    With ``dry_run`` (no ``--apply``) nothing was written; the entry is what the file
+    would hold."""
+
+    dry_run: bool
 
 
 class DeleteAlias(AliasRow):
-    """What ``alias delete`` returns: what is left under the primary (empty when it is gone)."""
+    """What ``alias delete`` returns: what is left under the primary (empty when it is gone).
+    With ``dry_run`` (no ``--apply``) nothing was written; the entry is what the file
+    would hold."""
+
+    dry_run: bool
 
 
 class ListAlias(TypedDict):
@@ -34,4 +42,8 @@ class ListAlias(TypedDict):
 
 
 class UpdateAlias(AliasRow):
-    """What ``alias update`` returns: the entry after the change."""
+    """What ``alias update`` returns: the entry after the change.
+    With ``dry_run`` (no ``--apply``) nothing was written; the entry is what the file
+    would hold."""
+
+    dry_run: bool

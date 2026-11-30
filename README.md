@@ -41,7 +41,7 @@ pip install -e .
 
 # 0. Make the account's folder and link its imap.json to the file that holds (or will
 #    hold) the credential. An account with no folder is a silent no-op (exit 0) for
-#    fetch and catalog. `python -m wicket.account create` does the same.
+#    fetch and catalog. `python -m wicket.account create ... --apply` does the same.
 mkdir -p ~/.config/gmail/you@gmail.com ~/.config/wicket/accounts/you@gmail.com
 ln -s ~/.config/gmail/you@gmail.com/imap.json ~/.config/wicket/accounts/you@gmail.com/imap.json
 
@@ -384,18 +384,20 @@ neither today:
 `~/.config/wicket/accounts/<account>/`, holding `imap.json`, a link to the provider's file
 (`ln -s ~/.config/{gmail,fastmail}/<account>/imap.json
 ~/.config/wicket/accounts/<account>/imap.json`). Make it by hand or with `python -m
-wicket.account create <name> --config <folder>`. Every folder there holding an `imap.json`
+wicket.account create <name> --config <folder> --apply`. Every folder there holding an `imap.json`
 is an account (`account list`, `halt --all`); a folder without one is none. An account
 with no folder is a silent no-op (exit 0) for `fetch` and `catalog`; a folder with no
 `imap.json` prompts for the credential, or exits 2 under `--non-interactive`:
 
 ```
 python -m wicket.account list                                  # each name and its imap.json target
-python -m wicket.account create you@gmail.com --config ~/.config/gmail/you@gmail.com
-python -m wicket.account delete you@gmail.com                  # imap.json only; the folder stays
+python -m wicket.account create you@gmail.com --config ~/.config/gmail/you@gmail.com --apply
+python -m wicket.account delete you@gmail.com --apply          # imap.json only; the folder stays
 ```
 
-`create` and `delete` print nothing; the exit code says what happened. `create` makes the
+`create` and `delete` write only with `--apply`; without it they write nothing and, when they
+would change something, print `dry run: nothing written; pass --apply to write`. With
+`--apply` they print nothing; the exit code says what happened. `create` makes the
 folder and links its `imap.json` to `<folder>/imap.json`, which need not exist yet. The same
 link again exits 0; a `--config` folder that does not exist (`--config path does not exist`)
 or an `imap.json` naming another target (`link exists with different target (<current
@@ -444,22 +446,22 @@ fold map; **`wicket.store`** edits both maps that pick a store, one flag per fil
 `*`):
 
 ```
-python -m wicket.exclude create --list made-of-meat.googlegroups.com
-python -m wicket.exclude create --list news.example.org --mail-account vishal@enine.com
+python -m wicket.exclude create --list made-of-meat.googlegroups.com --apply
+python -m wicket.exclude create --list news.example.org --mail-account vishal@enine.com --apply
 python -m wicket.exclude list
-python -m wicket.exclude delete --list made-of-meat.googlegroups.com
+python -m wicket.exclude delete --list made-of-meat.googlegroups.com --apply
 ```
 
 
 ```
-python -m wicket.alias create --primary delta.com --item '*.delta.com'
-python -m wicket.alias update --primary delta.com --add delta.net --remove t.delta.com
+python -m wicket.alias create --primary delta.com --item '*.delta.com' --apply
+python -m wicket.alias update --primary delta.com --add delta.net --remove t.delta.com --apply
 python -m wicket.alias list
-python -m wicket.alias delete --primary delta.com --item delta.net   # one domain
-python -m wicket.alias delete --primary delta.com                    # the whole entry
+python -m wicket.alias delete --primary delta.com --item delta.net --apply   # one domain
+python -m wicket.alias delete --primary delta.com --apply                    # the whole entry
 
-python -m wicket.store create --store travel --from delta.com --to delta@xcv.org
-python -m wicket.store delete --store travel --to delta@xcv.org
+python -m wicket.store create --store travel --from delta.com --to delta@xcv.org --apply
+python -m wicket.store delete --store travel --to delta@xcv.org --apply
 python -m wicket.store list
 ```
 
@@ -470,8 +472,11 @@ another store refuses the whole command, so nothing can go to two places. An exa
 entry beats a wildcard: `*.delta.com` in one store and `t.delta.com` in another
 are both valid.
 
-Every write makes its edits in memory and checks the result with the read
-side's own rule (`parse_account_aliases`, `parse_domain_aliases`,
+Each `create`, `update` and `delete` is a dry run unless given `--apply`: it
+prints the entry as the file would hold it, then `dry run: nothing written;
+pass --apply to write`, and `--json` carries `"dry_run": true`. `--dry-run` names
+that default; giving both flags exits 2. Every write makes its edits in memory
+and checks the result with the read side's own rule (`parse_account_aliases`, `parse_domain_aliases`,
 `parse_domain_routes`) before any file is replaced, so a file these write is
 always one `load_account_aliases` etc. can read back. Each file is replaced
 whole; when a command names two files and the second write fails, the first is

@@ -11,6 +11,8 @@ import logging
 import sys
 from collections.abc import Mapping
 
+from wicket.lib.apply import print_dry_run
+
 from ..results import CreateAccount, DeleteAccount, ListAccount
 
 logger = logging.getLogger(__name__)
@@ -25,12 +27,14 @@ def print_list(result: ListAccount) -> None:
 
 def print_create(result: CreateAccount) -> None:
     """``account create`` as text: nothing."""
-    del result
+    if result["changed"]:
+        print_dry_run(result)
 
 
 def print_delete(result: DeleteAccount) -> None:
     """``account delete`` as text: nothing."""
-    del result
+    if result["changed"]:
+        print_dry_run(result)
 
 
 def error(message: str) -> None:

@@ -18,6 +18,7 @@ from wicket.alias import api
 from wicket.alias.lib.renderer import plaintext
 from wicket.env import configure_logging
 from wicket.errors import ApiError
+from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.renderer import json as json_renderer
 from wicket.schema import returns
@@ -34,12 +35,12 @@ def _print_commands() -> None:
 
 
 def _cmd_create(args: argparse.Namespace) -> int:
-    result = api.create_alias(primary=args.primary, item=args.item)
+    result = api.create_alias(primary=args.primary, item=args.item, apply=args.apply)
     return json_renderer.show(args, result, plaintext.print_create)
 
 
 def _cmd_delete(args: argparse.Namespace) -> int:
-    result = api.delete_alias(primary=args.primary, item=args.item)
+    result = api.delete_alias(primary=args.primary, item=args.item, apply=args.apply)
     return json_renderer.show(args, result, plaintext.print_delete)
 
 
@@ -49,7 +50,9 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_update(args: argparse.Namespace) -> int:
-    result = api.update_alias(primary=args.primary, add=args.add, remove=args.remove)
+    result = api.update_alias(
+        primary=args.primary, add=args.add, remove=args.remove, apply=args.apply
+    )
     return json_renderer.show(args, result, plaintext.print_update)
 
 
@@ -90,10 +93,12 @@ def parser() -> argparse.ArgumentParser:
 
     p_create = sub.add_parser("create")
     _primary(p_create)
+    add_flags(p_create)
     p_create.set_defaults(func=_cmd_create)
 
     p_delete = sub.add_parser("delete")
     _primary(p_delete)
+    add_flags(p_delete)
     p_delete.set_defaults(func=_cmd_delete)
 
     p_list = sub.add_parser("list")
@@ -109,6 +114,7 @@ def parser() -> argparse.ArgumentParser:
         action="append",
         help="A value to remove from under --primary (repeatable).",
     )
+    add_flags(p_update)
     p_update.set_defaults(func=_cmd_update)
 
     for verb_parser in sub.choices.values():

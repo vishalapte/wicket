@@ -1,0 +1,162 @@
+"""``--apply``: alias, store, exclude and account write the owner's maps and config only
+when asked.
+
+Without ``--apply`` each writing verb is a dry run: it exits 0, says nothing was written,
+carries ``dry_run`` under ``--json`` and leaves every file as it was. With it the verb
+writes. ``--apply`` and ``--dry-run`` together are a usage error, exit 2. The flags' one
+home is ``wicket.lib.apply``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from wicket import env
+from wicket.account import __main__ as account_cli
+from wicket.alias import __main__ as alias_cli
+from wicket.exclude import __main__ as exclude_cli
+from wicket.store import __main__ as store_cli
+
+Run = Callable[..., tuple[int, str, str]]
+ME = "you@gmail.com"
+DRY_RUN_LINE = "dry run: nothing written; pass --apply to write\n"
+
+# Every writing verb of the four nouns, as (main, argv) against the `home` fixture.
+CASES = {
+    "alias create": (
+        alias_cli.main,
+        ["create", "--primary", "united.com", "--item", "ua.com"],
+    ),
+    "alias update": (
+        alias_cli.main,
+        ["update", "--primary", "delta.com", "--add", "delta.net"],
+    ),
+    "alias delete": (alias_cli.main, ["delete", "--primary", "delta.com"]),
+    "store create": (
+        store_cli.main,
+        ["create", "--store", "travel", "--from", "ba.com"],
+    ),
+    "store delete": (
+        store_cli.main,
+        ["delete", "--store", "travel", "--from", "aa.com"],
+    ),
+    "exclude create": (exclude_cli.main, ["create", "--list", "new.example.org"]),
+    "exclude delete": (exclude_cli.main, ["delete", "--list", "old.example.org"]),
+    "account create": (
+        account_cli.main,
+        ["create", "new@gmail.com", "--config", "GMAIL"],
+    ),
+    "account delete": (account_cli.main, ["delete", ME]),
+}
+
+
+@pytest.fixture(name="home")
+def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A scratch mail root with all four maps, and one account whose imap.json links Gmail."""
+    mail = tmp_path / "mail"
+    (mail / ME).mkdir(parents=True)
+    (mail / "travel").mkdir()
+    monkeypatch.setattr(env, "MAIL_ROOT", mail)
+    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
+    gmail = tmp_path / "gmail" / ME
+    gmail.mkdir(parents=True)
+    account = tmp_path / "wicket" / "accounts" / ME
+    account.mkdir(parents=True)
+    (account / "imap.json").symlink_to(gmail / "imap.json")
+    maps = {
+        "domain-aliases.json": {"delta.com": ["t.delta.com"]},
+        "domain-routes.json": {"travel": ["aa.com"]},
+        "account-aliases.json": {"travel": ["aa@xcv.org"]},
+        "excluded-lists.json": {"*": ["old.example.org"]},
+    }
+    for name, mapping in maps.items():
+        (mail / name).write_text(json.dumps(mapping), encoding="utf-8")
+    return tmp_path
+
+
+def _argv(case: str, home: Path, *flags: str) -> tuple[Callable[..., int], list[str]]:
+    main, argv = CASES[case]
+    gmail = str(home / "gmail" / ME)
+    return main, [gmail if a == "GMAIL" else a for a in argv] + list(flags)
+
+
+def _snapshot(home: Path) -> dict[str, object]:
+    """Every path under ``home``: a link's target, a file's bytes, a directory's name."""
+    seen: dict[str, object] = {}
+    for path in sorted(home.rglob("*")):
+        key = str(path.relative_to(home))
+        if path.is_symlink():
+            seen[key] = ("link", str(path.readlink()))
+        elif path.is_file():
+            seen[key] = ("file", path.read_bytes(), path.stat().st_mtime_ns)
+        else:
+            seen[key] = ("dir",)
+    return seen
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_without_apply_nothing_is_written_and_the_run_says_so(
+    case: str, home: Path, run_cli: Run
+) -> None:
+    before = _snapshot(home)
+    code, out, err = run_cli(*_argv(case, home))
+    assert (code, err) == (0, "")
+    assert out.endswith(DRY_RUN_LINE)
+    assert _snapshot(home) == before
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_dry_run_names_the_default(case: str, home: Path, run_cli: Run) -> None:
+    before = _snapshot(home)
+    code, out, err = run_cli(*_argv(case, home, "--dry-run", "--json"))
+    assert (code, err) == (0, "")
+    assert json.loads(out)["dry_run"] is True
+    assert _snapshot(home) == before
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_apply_writes(case: str, home: Path, run_cli: Run) -> None:
+    before = _snapshot(home)
+    code, out, err = run_cli(*_argv(case, home, "--apply", "--json"))
+    assert (code, err) == (0, "")
+    assert json.loads(out)["dry_run"] is False
+    assert _snapshot(home) != before
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_apply_and_dry_run_together_exit_2_and_write_nothing(
+    case: str, home: Path, run_cli: Run
+) -> None:
+    before = _snapshot(home)
+    code, _out, err = run_cli(*_argv(case, home, "--apply", "--dry-run"))
+    assert code == 2
+    assert "not allowed with argument" in err
+    assert _snapshot(home) == before
+
+
+def test_a_dry_run_delete_of_a_real_imap_json_keeps_it_and_renames_nothing(
+    home: Path, run_cli: Run
+) -> None:
+    link = home / "wicket" / "accounts" / ME / "imap.json"
+    link.unlink()
+    link.write_text("{}", encoding="utf-8")
+    before = _snapshot(home)
+    code, out, err = run_cli(account_cli.main, ["delete", ME])
+    assert (code, out, err) == (0, DRY_RUN_LINE, "")
+    assert _snapshot(home) == before
+
+
+def test_a_dry_run_still_refuses_what_the_write_would_refuse(
+    home: Path, run_cli: Run
+) -> None:
+    before = _snapshot(home)
+    code, out, err = run_cli(
+        store_cli.main, ["create", "--store", ME, "--from", "aa.com"]
+    )
+    assert (code, out) == (2, "")
+    assert err
+    assert _snapshot(home) == before

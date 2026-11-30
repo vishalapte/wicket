@@ -84,16 +84,22 @@ def write_maps(changes: dict[Path, Map]) -> None:
 
 
 def edit(
-    path: Path, change: Callable[[Map], Map], check: Callable[[Map, Path], object]
+    path: Path,
+    change: Callable[[Map], Map],
+    check: Callable[[Map, Path], object],
+    *,
+    apply: bool,
 ) -> Map:
-    """Read the map at ``path``, apply ``change``, ``check`` the result, then write it.
+    """Read the map at ``path``, apply ``change``, ``check`` the result, and with ``apply``
+    write it. Without ``apply`` nothing is written; the result is what the file would hold.
 
     ``check`` is the reader's own rule (`domains.parse_domain_aliases`, …), so a file this
     writes is one the reader accepts; it raises ``ValueError``, and nothing is written.
     """
     after = change(read_map(path))
     check(after, path)
-    write_maps({path: after})
+    if apply:
+        write_maps({path: after})
     return after
 
 

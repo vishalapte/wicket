@@ -60,32 +60,32 @@ def test_alias_output_publishes_one_schema_per_verb() -> None:
 
 
 def test_create_writes_an_entry_the_reader_loads(root: Path) -> None:
-    api.create_alias("united.com", ["*.united.com", "ual.com"])
+    api.create_alias("united.com", ["*.united.com", "ual.com"], apply=True)
     assert load_domain_aliases(root / "domain-aliases.json")["ual.com"] == "united.com"
 
 
 def test_create_refuses_an_existing_primary_and_writes_nothing(root: Path) -> None:
     before = _file(root)
     with pytest.raises(ApiError, match="already exists"):
-        api.create_alias("delta.com", ["x.com"])
+        api.create_alias("delta.com", ["x.com"], apply=True)
     assert _file(root) == before
 
 
 def test_a_domain_already_folded_elsewhere_is_refused(root: Path) -> None:
     with pytest.raises(ApiError, match="aliased to both"):
-        api.create_alias("united.com", ["t.delta.com"])
+        api.create_alias("united.com", ["t.delta.com"], apply=True)
     assert "united.com" not in _file(root)
 
 
 def test_an_invalid_domain_is_refused(root: Path) -> None:
     with pytest.raises(ApiError, match="invalid alias domain"):
-        api.update_alias("delta.com", add=["not a domain"])
+        api.update_alias("delta.com", add=["not a domain"], apply=True)
 
 
 def test_delete_skips_what_is_already_gone(root: Path) -> None:
-    api.delete_alias("delta.com", ["t.delta.com", "never-there.com"])
+    api.delete_alias("delta.com", ["t.delta.com", "never-there.com"], apply=True)
     assert _file(root) == {"delta.com": ["*.delta.com"]}
-    assert api.delete_alias("delta.com")["domains"] == []
+    assert api.delete_alias("delta.com", apply=True)["domains"] == []
     assert _file(root) == {}
 
 
@@ -107,7 +107,16 @@ def test_an_absent_mail_root_refuses(
 def test_item_repeats_on_the_command_line(root: Path, run_cli: Any) -> None:
     code, out, err = run_cli(
         cli.main,
-        ["create", "--primary", "aa.com", "--item", "a.aa.com", "--item", "b.aa.com"],
+        [
+            "create",
+            "--apply",
+            "--primary",
+            "aa.com",
+            "--item",
+            "a.aa.com",
+            "--item",
+            "b.aa.com",
+        ],
     )
     assert (code, err) == (0, "")
     assert out == "aa.com: a.aa.com, b.aa.com\n"

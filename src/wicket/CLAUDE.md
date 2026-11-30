@@ -45,11 +45,13 @@ duplicate it here. Bound by the racecar standards (resolver:
     Their api reads the maps (`maps.read_map`), applies the edit in memory
     (`maps.add_items`/`remove_items`/…), checks the result with the reader's own
     rule (`env.parse_account_aliases`, `domains.parse_domain_routes`,
-    `domains.parse_domain_aliases`), and only then writes (`maps.write_maps`);
-    `maps.edit` does the four for one file, and `errors.refusing` turns the
+    `domains.parse_domain_aliases`), and only then, with `apply`, writes
+    (`maps.write_maps`); `maps.edit` does the four for one file, and `errors.refusing` turns the
     reader's `ValueError` into the `ApiError` the face prints.
     `store` writes domain-routes.json for `--from` and account-aliases.json for
-    `--to`, both or neither.
+    `--to`, both or neither. alias, store, exclude and account write only with
+    `--apply` (`wicket.lib.apply`); without it each writing verb is a dry run and
+    its result carries `dry_run`.
   - **Refusals** (`errors.py`, `error-codes.jsonl`): `error-codes.jsonl` is the one
     home of the closed list of refusal codes, one JSON object per line (`reason`,
     `exit`, `when`, `fix`), shipped as package data and read once into

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 
+from wicket.lib.apply import print_dry_run
+
 from ..results import CreateStore, DeleteStore, ListStore
 
 logger = logging.getLogger(__name__)
@@ -23,11 +25,13 @@ def _store(store: str, domains: list[str], addresses: list[str]) -> None:
 def print_create(result: CreateStore) -> None:
     """``store create`` as text: the store's entries after the addition."""
     _store(result["store"], result["domains"], result["addresses"])
+    print_dry_run(result)
 
 
 def print_delete(result: DeleteStore) -> None:
     """``store delete`` as text: the store's entries left after the removal."""
     _store(result["store"], result["domains"], result["addresses"])
+    print_dry_run(result)
 
 
 def print_list(result: ListStore) -> None:

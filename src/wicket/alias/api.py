@@ -31,25 +31,33 @@ def _path() -> Path:
 
 
 @refusals
-def create_alias(primary: str, item: list[str] | None = None) -> CreateAlias:
-    """Add a primary domain and the domains that fold into it."""
+def create_alias(
+    primary: str, item: list[str] | None = None, apply: bool = False
+) -> CreateAlias:
+    """Add a primary domain and the domains that fold into it; written only with ``apply``."""
     with refusing():
         after = edit(
             _path(),
             lambda m: create_entry(m, primary, item or []),
             parse_domain_aliases,
+            apply=apply,
         )
-    return {"primary": primary, "domains": after[primary]}
+    return {"primary": primary, "domains": after[primary], "dry_run": not apply}
 
 
 @refusals
-def delete_alias(primary: str, item: list[str] | None = None) -> DeleteAlias:
-    """Delete a primary, or the named domains under it."""
+def delete_alias(
+    primary: str, item: list[str] | None = None, apply: bool = False
+) -> DeleteAlias:
+    """Delete a primary, or the named domains under it; written only with ``apply``."""
     with refusing():
         after = edit(
-            _path(), lambda m: remove_items(m, primary, item), parse_domain_aliases
+            _path(),
+            lambda m: remove_items(m, primary, item),
+            parse_domain_aliases,
+            apply=apply,
         )
-    return {"primary": primary, "domains": after.get(primary, [])}
+    return {"primary": primary, "domains": after.get(primary, []), "dry_run": not apply}
 
 
 @refusals
@@ -62,16 +70,20 @@ def list_alias() -> ListAlias:
 
 @refusals
 def update_alias(
-    primary: str, add: list[str] | None = None, remove: list[str] | None = None
+    primary: str,
+    add: list[str] | None = None,
+    remove: list[str] | None = None,
+    apply: bool = False,
 ) -> UpdateAlias:
-    """Add or remove domains under an existing primary."""
+    """Add or remove domains under an existing primary; written only with ``apply``."""
     with refusing():
         after = edit(
             _path(),
             lambda m: update_entry(m, primary, add or [], remove or []),
             parse_domain_aliases,
+            apply=apply,
         )
-    return {"primary": primary, "domains": after[primary]}
+    return {"primary": primary, "domains": after[primary], "dry_run": not apply}
 
 
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin

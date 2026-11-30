@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 
+from wicket.lib.apply import print_dry_run
+
 from ..results import CreateExclude, DeleteExclude, ListExclude
 
 logger = logging.getLogger(__name__)
@@ -21,11 +23,13 @@ def _entry(account: str, lists: list[str]) -> None:
 def print_create(result: CreateExclude) -> None:
     """``exclude create`` as text: the entry after the list was added."""
     _entry(result["account"], result["lists"])
+    print_dry_run(result)
 
 
 def print_delete(result: DeleteExclude) -> None:
     """``exclude delete`` as text: what is left in the entry."""
     _entry(result["account"], result["lists"])
+    print_dry_run(result)
 
 
 def print_list(result: ListExclude) -> None:

@@ -16,6 +16,7 @@ import argparse
 
 from wicket.env import configure_logging
 from wicket.errors import ApiError
+from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.renderer import json as json_renderer
 from wicket.schema import returns
@@ -34,12 +35,16 @@ def _print_commands() -> None:
 
 
 def _cmd_create(args: argparse.Namespace) -> int:
-    result = api.create_store(store=args.store, from_=args.from_, to=args.to)
+    result = api.create_store(
+        store=args.store, from_=args.from_, to=args.to, apply=args.apply
+    )
     return json_renderer.show(args, result, plaintext.print_create)
 
 
 def _cmd_delete(args: argparse.Namespace) -> int:
-    result = api.delete_store(store=args.store, from_=args.from_, to=args.to)
+    result = api.delete_store(
+        store=args.store, from_=args.from_, to=args.to, apply=args.apply
+    )
     return json_renderer.show(args, result, plaintext.print_delete)
 
 
@@ -107,10 +112,12 @@ def parser() -> argparse.ArgumentParser:
 
     p_create = sub.add_parser("create")
     _entries(p_create)
+    add_flags(p_create)
     p_create.set_defaults(func=_cmd_create)
 
     p_delete = sub.add_parser("delete")
     _entries(p_delete)
+    add_flags(p_delete)
     p_delete.set_defaults(func=_cmd_delete)
 
     p_list = sub.add_parser("list")

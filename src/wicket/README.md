@@ -78,7 +78,7 @@ to its mount point would leave mail in plaintext underneath it.
    https://myaccount.google.com/apppasswords.
 2. `make install` from the repo root (editable-installs into `./.venv`).
 3. Make the account's folder and link its `imap.json`
-   (`python -m wicket.account create <account> --config <folder>`, or `mkdir` and
+   (`python -m wicket.account create <account> --config <folder> --apply`, or `mkdir` and
    `ln -s <folder>/imap.json ~/.config/wicket/accounts/<account>/imap.json`); the first
    run prompts for your address + app password and caches them at
    `~/.config/wicket/accounts/<account>/imap.json`, through the link (mode `0600`):

@@ -21,16 +21,22 @@ class ListAccount(TypedDict):
 
 class CreateAccount(TypedDict):
     """What ``account create`` returns: the account, its ``imap.json`` link's target, and
-    whether this call made it."""
+    whether this call made it.
+    With ``dry_run`` (no ``--apply``) nothing was written, and ``changed`` says what
+    would change."""
 
     name: str
     config: str
     changed: bool
+    dry_run: bool
 
 
 class DeleteAccount(TypedDict):
     """What ``account delete`` returns: the name, and whether ``imap.json`` was taken out
-    (a link removed, or a real file renamed)."""
+    (a link removed, or a real file renamed).
+    With ``dry_run`` (no ``--apply``) nothing was written, and ``changed`` says what
+    would change."""
 
     name: str
     changed: bool
+    dry_run: bool

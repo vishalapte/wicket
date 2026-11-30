@@ -109,17 +109,18 @@ def test_each_provider_leaves_the_list_out_of_its_search() -> None:
 def test_create_without_an_account_excludes_for_every_account(
     mail: Path, run_cli: Run
 ) -> None:
-    code, out, _err = run_cli(exclude_cli.main, ["create", "--list", LIST])
+    code, out, _err = run_cli(exclude_cli.main, ["create", "--apply", "--list", LIST])
     assert code == 0 and out == f"*: {LIST}\n"
     code, out, _err = run_cli(
-        exclude_cli.main, ["create", "--list", "x.example.org", "--mail-account", ME]
+        exclude_cli.main,
+        ["create", "--apply", "--list", "x.example.org", "--mail-account", ME],
     )
     assert code == 0 and out == f"{ME}: x.example.org\n"
     stored = json.loads(excluded_lists_path(mail).read_text(encoding="utf-8"))
     assert stored == {"*": [LIST], ME: ["x.example.org"]}
     code, out, _err = run_cli(exclude_cli.main, ["list"])
     assert out == f"*: {LIST}\n{ME}: x.example.org\n"
-    code, out, _err = run_cli(exclude_cli.main, ["delete", "--list", LIST])
+    code, out, _err = run_cli(exclude_cli.main, ["delete", "--apply", "--list", LIST])
     assert code == 0 and out == "*: (none)\n"
     assert json.loads(excluded_lists_path(mail).read_text(encoding="utf-8")) == {
         ME: ["x.example.org"]
@@ -129,7 +130,8 @@ def test_create_without_an_account_excludes_for_every_account(
 @pytest.mark.usefixtures("mail")
 def test_create_for_a_store_with_no_account_folder_refuses(run_cli: Run) -> None:
     code, _out, err = run_cli(
-        exclude_cli.main, ["create", "--list", LIST, "--mail-account", "travel"]
+        exclude_cli.main,
+        ["create", "--apply", "--list", LIST, "--mail-account", "travel"],
     )
     assert code == 2 and "not '*' or an account folder" in err
 
