@@ -10,18 +10,31 @@ else. ``fetch`` leaves an excluded list out of every search; ``ingest`` skips it
 ``catalog`` records the whole mailbox. `wicket.exclude` writes the map, through
 `parse_excluded_lists`, the rule this module reads it by.
 
+The fifth map, ``excluded_senders.json``, names senders the same way, keyed the same way:
+``{"*": [{"domain": "anthropic.com", "subject": "secure link"}], "<account>": [...]}``. A
+message matches a rule when its sender's domain is the rule's domain or a subdomain of
+it, and, when the rule names a ``subject``, its Subject holds that text in any case
+(`sender_excluded`). ``fetch`` does not download a match, ``ingest`` skips it, ``report``
+counts it as excluded, and ``catalog`` records it. The owner writes this map by hand.
+
+`is_excluded` is the one rule for a manifest row: the owner's mark, its list, its sender.
+
 Shared layer: imports only `wicket.env`.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from wicket.env import (
+    ADDRESS_RE,
     EXCLUDED_LISTS_ENV_VAR,
     EXCLUDED_LISTS_FILENAME,
+    EXCLUDED_SENDERS_ENV_VAR,
+    EXCLUDED_SENDERS_FILENAME,
     BadMap,
     map_path,
     normalize_account,
@@ -100,3 +113,116 @@ def excluded_for(account: str, mapping: ExcludedLists) -> list[str]:
     """The lists ``account`` never fetches or files: ``"*"``'s, then its own, sorted."""
     own = mapping.get(normalize_account(account), [])
     return sorted({*mapping.get(EVERY_ACCOUNT, []), *own})
+
+
+class SenderRule(NamedTuple):
+    """One sender the owner never fetches or files: a domain (its subdomains too) and,
+    when not None, text its Subject holds, matched in any case."""
+
+    domain: str
+    subject: str | None
+
+
+ExcludedSenders = dict[str, list[SenderRule]]
+
+
+def excluded_senders_path(mail_root: Path | None = None) -> Path:
+    """The senders map's file (``<mail-root>/excluded_senders.json``; `env.map_path`)."""
+    return map_path(EXCLUDED_SENDERS_ENV_VAR, EXCLUDED_SENDERS_FILENAME, mail_root)
+
+
+def _rule(item: object, key: str, path: Path) -> SenderRule:
+    """One item of the senders map: ``{"domain": D}`` or ``{"domain": D, "subject": S}``."""
+    shape = '{"domain": "example.com", "subject": "optional text"}'
+    if not isinstance(item, dict) or not set(item) <= {"domain", "subject"}:
+        raise BadMap(f"{path}: {item!r} under {key!r} is not {shape}")
+    domain, subject = item.get("domain"), item.get("subject")
+    if not isinstance(domain, str) or not ADDRESS_RE.match(f"x@{domain}"):
+        raise BadMap(f"{path}: {item!r} under {key!r} needs a domain ({shape})")
+    if subject is not None and (not isinstance(subject, str) or not subject.strip()):
+        raise BadMap(f"{path}: {item!r} under {key!r}: subject must be non-empty text")
+    return SenderRule(domain.lower(), subject.strip().lower() if subject else None)
+
+
+def parse_excluded_senders(
+    raw: object, path: Path, accounts: Iterable[str]
+) -> ExcludedSenders:
+    """The senders map's rule over a map in memory; ``path`` names it in errors.
+
+    A key is ``"*"`` or an account in ``accounts``, as `parse_excluded_lists` checks it;
+    each value is a list of rules (`_rule`). Raises `env.BadMap`, a ``ValueError``.
+    """
+    if not isinstance(raw, dict):
+        raise BadMap(f"{path}: top-level value must be an object")
+    known = {normalize_account(a) for a in accounts}
+    parsed: ExcludedSenders = {}
+    for key, items in raw.items():
+        if key != EVERY_ACCOUNT and normalize_account(str(key)) not in known:
+            raise BadMap(
+                f"{path}: {key!r} is not {EVERY_ACCOUNT!r} or an account folder "
+                "holding imap.json"
+            )
+        if not isinstance(items, list):
+            raise BadMap(f"{path}: value for {key!r} must be a list")
+        name = key if key == EVERY_ACCOUNT else normalize_account(str(key))
+        parsed[name] = sorted({_rule(i, key, path) for i in items}, key=_order)
+    return parsed
+
+
+def _order(rule: SenderRule) -> tuple[str, str]:
+    return rule.domain, rule.subject or ""
+
+
+def load_excluded_senders(path: Path, accounts: Iterable[str]) -> ExcludedSenders:
+    """The senders map at ``path`` by `parse_excluded_senders`, or ``{}`` when absent."""
+    return parse_excluded_senders(read_json_map(path), path, accounts)
+
+
+def senders_for(account: str, mapping: ExcludedSenders) -> list[SenderRule]:
+    """The senders ``account`` never fetches or files: ``"*"``'s, then its own."""
+    own = mapping.get(normalize_account(account), [])
+    return sorted({*mapping.get(EVERY_ACCOUNT, []), *own}, key=_order)
+
+
+def sender_excluded(sender: str, subject: str, rules: Collection[SenderRule]) -> bool:
+    """Whether a message from address ``sender`` with ``subject`` matches a rule.
+
+    The domain is what follows the last ``@`` of ``sender``, lowercased; it matches a
+    rule's domain when equal to it or ending in ``.`` and it, so ``mail.anthropic.com``
+    matches ``anthropic.com`` and ``notanthropic.com`` does not.
+    """
+    domain = sender.rpartition("@")[2].strip().lower()
+    text = subject.lower()
+    return any(
+        (domain == r.domain or domain.endswith(f".{r.domain}"))
+        and (r.subject is None or r.subject in text)
+        for r in rules
+    )
+
+
+class Excluded(NamedTuple):
+    """What an account leaves out, as the two maps say now: its mailing lists
+    (`excluded_for`) and its sender rules (`senders_for`)."""
+
+    lists: frozenset[str] = frozenset()
+    senders: tuple[SenderRule, ...] = ()
+
+
+NOTHING = Excluded()
+
+
+def is_excluded(row: Mapping[str, object], excluded: Excluded) -> bool:
+    """Whether a manifest row is left out of what the store holds and reports.
+
+    The owner marked it ``excluded``; or catalog recorded a ``list_id`` on
+    ``excluded.lists``; or its ``from`` and ``subject`` match one of ``excluded.senders``
+    (`sender_excluded`). The row holds facts, never the decision, so removing an entry
+    from either map counts its rows again at once.
+    """
+    return (
+        bool(row.get("excluded"))
+        or row.get("list_id") in excluded.lists
+        or sender_excluded(
+            str(row.get("from") or ""), str(row.get("subject") or ""), excluded.senders
+        )
+    )

@@ -359,7 +359,7 @@ The variables wicket owns; renaming one is a breaking change to wicket:
 | `WICKET_DOMAIN_ROUTES` | Where `domain-routes.json` is. | `<mail-root>/domain-routes.json` | `wicket.domains.domain_routes_path` |
 | `WICKET_DOMAIN_ALIASES` | Where `domain-aliases.json` is. | `<mail-root>/domain-aliases.json` | `wicket.domains.domain_aliases_path` |
 | `WICKET_EXCLUDED_LISTS` | Where `excluded-lists.json` is. | `<mail-root>/excluded-lists.json` | `wicket.exclusions.excluded_lists_path` |
-| `WICKET_EXCLUDED_SENDERS` | Reserved for sender exclusion, which is not built. | `<mail-root>/excluded_senders.json` | nothing yet (named in `wicket.env`) |
+| `WICKET_EXCLUDED_SENDERS` | Where `excluded_senders.json` is. | `<mail-root>/excluded_senders.json` | `wicket.exclusions.excluded_senders_path` |
 
 ### Dependencies
 
@@ -429,6 +429,7 @@ different questions, and keeping them apart is load bearing:
 | `<mail-root>/domain-routes.json` | *Which counterparties are **not me**, and where does their mail go?* Used only when no mailbox claims the thread. | `{"shopping": ["ikea.com", "llbean.com"]}` |
 | `<mail-root>/domain-aliases.json` | *What is this domain **called**?* Folds a marketing subdomain onto its primary when filing, so a store does not fragment into one folder per campaign host. Shared by `fetch` and `ingest`; override with `--alias-file`. | `{"delta.com": ["*.delta.com"]}` |
 | `<mail-root>/excluded-lists.json` | *Which **mailing lists** do I never keep?* A list-id (the text in a message's `List-Id` header) under `"*"` is excluded for every account, under an account for that account alone. `fetch` leaves it out of every search; `ingest --staged` and `--src` skip its mail and leave the file where it is; `catalog` still records the whole mailbox, and writes each message's list-id on its row as `list_id` (no key when it has no `List-Id`); `report` leaves out a row whose `list_id` is on the map as it is now, and counts it as excluded. A key that is neither `"*"` nor an account folder holding `imap.json` refuses the run. | `{"*": ["made-of-meat.googlegroups.com"]}` |
+| `<mail-root>/excluded_senders.json` | *Which **senders** do I never keep?* Keyed as `excluded-lists.json` is. Each rule names a `domain`, which matches the sender's domain and every subdomain of it (`anthropic.com` matches `mail.anthropic.com`, not `notanthropic.com`), and an optional `subject`, text the Subject must hold, in any case. `fetch` reads each message's `From:` and `Subject:` before downloading and leaves a match out; `ingest --staged` and `--src` skip it and leave the file where it is; `catalog` records it; `report` counts its row as excluded. No noun writes this map; edit it by hand. | `{"*": [{"domain": "anthropic.com", "subject": "secure link"}]}` |
 
 > A counterparty must **never** go in `account-aliases.json`. That file means "this
 > is me", so listing IKEA there makes every message *from* IKEA look outbound, and

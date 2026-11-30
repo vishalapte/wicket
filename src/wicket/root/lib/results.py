@@ -196,6 +196,7 @@ class IngestStore(TypedDict):
     skipped: int
     excluded: int
     excluded_lists: int
+    excluded_senders: int
     copies: int
     subject_mismatches: list[SubjectMismatch]
 
@@ -212,7 +213,8 @@ class IngestRoot(TypedDict):
     """What ``wicket ingest`` returns: the mode it ran in, and that mode's stats.
 
     Every mode carries ``added``, ``excluded``, ``excluded_lists`` (mail sent via a
-    mailing list the store excludes, skipped and left where it is), ``filed``
+    mailing list the store excludes, skipped and left where it is),
+    ``excluded_senders`` (mail from a sender the store excludes, the same), ``filed``
     (``messages/`` dir -> the ``.eml`` filed there), ``copies`` (not filed: the store
     already holds a file with their stem) and ``subject_mismatches``. ``staged`` and
     ``single`` carry one
@@ -227,6 +229,7 @@ class IngestRoot(TypedDict):
     added: int
     excluded: int
     excluded_lists: int
+    excluded_senders: int
     filed: dict[str, list[str]]
     copies: int
     subject_mismatches: list[SubjectMismatch]

@@ -24,7 +24,7 @@ Row shape (one JSON object per line, ADR 0002 unified schema)::
 ``subject`` is RFC 2047-decoded to plain Unicode ('' when absent). ``list_id`` is the
 ``List-Id`` header as `exclusions.normalize_list_id` reads it, and the key is absent when the
 message has none (never null): a fact about the message, which report reads against
-today's excluded-lists map (`manifest.is_excluded`). ``id`` is
+today's excluded-lists map (`exclusions.is_excluded`). ``id`` is
 the provider-neutral key (normalized Message-ID, else ``gmail:<msgid>``)
 shared with the filed rows so the two join; a second Gmail message
 with the same Message-ID is keyed ``<key>|gmail:<msgid>`` (``message.mailbox_key``).

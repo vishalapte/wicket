@@ -100,7 +100,15 @@ from wicket.env import (
     store_lock,
 )
 from wicket.errors import ApiError, refusals, refused, refusing
-from wicket.exclusions import excluded_for, excluded_lists_path, load_excluded_lists
+from wicket.exclusions import (
+    Excluded,
+    excluded_for,
+    excluded_lists_path,
+    excluded_senders_path,
+    load_excluded_lists,
+    load_excluded_senders,
+    senders_for,
+)
 from wicket.filing import AccountFor, build_domain_query
 from wicket.manifest import (
     Row,
@@ -364,15 +372,19 @@ def _search(
     return provider.raw_search(build_domain_query(names, domain_aliases))
 
 
-def _excluded(account: str, state_dir: Path | None = None) -> list[str]:
-    """The mailing lists ``account`` never fetches or files (`exclusions.excluded_for`).
+def _excluded(account: str, state_dir: Path | None = None) -> Excluded:
+    """The mailing lists and senders ``account`` never fetches or files
+    (`exclusions.excluded_for`, `exclusions.senders_for`).
 
-    The map's keys are checked against the accounts dir this run resolves, so a
+    Each map's keys are checked against the accounts dir this run resolves, so a
     ``--state-dir`` run checks its own. A malformed map raises ``ValueError``.
     """
     accounts = [p.name for p in account_dirs(state_dir)]
-    mapping = load_excluded_lists(excluded_lists_path(MAIL_ROOT), accounts)
-    return excluded_for(account, mapping)
+    lists = load_excluded_lists(excluded_lists_path(MAIL_ROOT), accounts)
+    senders = load_excluded_senders(excluded_senders_path(MAIL_ROOT), accounts)
+    return Excluded(
+        frozenset(excluded_for(account, lists)), tuple(senders_for(account, senders))
+    )
 
 
 def _run_log(account: str, dry_run: bool) -> Callable[..., None]:
@@ -436,8 +448,9 @@ def fetch(
     load_credentials(credentials_path, interactive=interactive)
     provider = provider_of(credentials_path)
     search = _search(options, provider, domain_aliases)
+    excluded = _excluded(resolved, options.state_dir)
     exclude: Search = ()
-    for list_id in _excluded(resolved, options.state_dir):
+    for list_id in sorted(excluded.lists):
         exclude += provider.exclude_list(list_id)
 
     store = resolve_store_dir(resolved)
@@ -449,6 +462,7 @@ def fetch(
         duplicates_dir=resolve_duplicates_dir(resolved),
         provider=provider,
         exclude=exclude,
+        excluded_senders=excluded.senders,
     )
     log = _run_log(resolved, options.dry_run)
     lock: AbstractContextManager[None] = (
@@ -578,7 +592,7 @@ def _target(account: str, options: IngestOptions) -> Target:
         messages_dir=resolve_messages_dir(account),
         account=account,
         labels=list(options.tags) or None,
-        excluded_lists=frozenset(_excluded(account)),
+        excluded=_excluded(account),
     )
 
 
@@ -593,6 +607,7 @@ def _staged_end(stats: dict[str, object]) -> dict[str, object]:
         "copies": stats.get("copies"),
         "excluded": stats.get("excluded"),
         "excluded_lists": stats.get("excluded_lists"),
+        "excluded_senders": stats.get("excluded_senders"),
         "refused": len(refused_names),
         "unrecognized": len(unrecognized),
     }

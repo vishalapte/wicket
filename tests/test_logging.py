@@ -347,6 +347,7 @@ def _staged_stats() -> dict[str, object]:
         "linked": 0,
         "excluded": 0,
         "excluded_lists": 0,
+        "excluded_senders": 0,
         "refused": ["t1/m1@20260706T090004Z.eml"],
         "unrecognized": [],
     }
@@ -361,7 +362,7 @@ def test_ingest_staged_appends_ingest_end_with_counts_only(
     (line,) = _account_log()
     assert line.endswith(
         f": account={ME} level=info event=ingest.end added=2 copies=0 excluded=0 "
-        "excluded_lists=0 refused=1 unrecognized=0"
+        "excluded_lists=0 excluded_senders=0 refused=1 unrecognized=0"
     )
     assert "/" not in line.split(": ", 1)[1]  # never filed's paths
 
@@ -376,7 +377,7 @@ def test_a_dry_run_writes_no_account_log(
     assert _account_log() == []
     assert _bodies() == [
         f"account={ME} level=info event=ingest.end added=2 copies=0 excluded=0 "
-        "excluded_lists=0 refused=1 unrecognized=0 dry_run=true"
+        "excluded_lists=0 excluded_senders=0 refused=1 unrecognized=0 dry_run=true"
     ]
 
 
@@ -458,6 +459,7 @@ def test_a_busy_routed_ingest_logs_ingest_busy_per_store_then_the_refusal(
         "subject_mismatches": [],
         "excluded": 0,
         "excluded_lists": 0,
+        "excluded_senders": 0,
         "filed": {},
         "unrouted": 0,
         "unrouted_threads": 0,

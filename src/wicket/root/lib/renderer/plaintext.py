@@ -173,6 +173,8 @@ def ingest_lines(result: IngestRoot) -> list[str]:
             line += f"; {got['excluded']} excluded, skipped"
         if got["excluded_lists"]:
             line += f"; {got['excluded_lists']} from an excluded mailing list, skipped"
+        if got["excluded_senders"]:
+            line += f"; {got['excluded_senders']} from an excluded sender, skipped"
         if got["copies"]:
             line += f"; {got['copies']} already held under the same stem, not filed"
         lines.append(line)
@@ -218,6 +220,7 @@ def _print_staged(result: IngestRoot) -> None:
         (result["copies"], "already held under the same stem (row marked excluded)"),
         (result["excluded"], "excluded, skipped and left staged"),
         (result["excluded_lists"], "from an excluded mailing list, left staged"),
+        (result["excluded_senders"], "from an excluded sender, left staged"),
     ):
         if count:
             print(f"  {count} {label}")

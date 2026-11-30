@@ -1,0 +1,282 @@
+"""Sender exclusions: the map, the match, and fetch, ingest and report consuming it.
+
+``excluded_senders.json`` at the mail root holds ``{"*": [rule], "<account>": [rule]}``, a
+rule being ``{"domain": D, "subject": S}`` with ``subject`` optional. A message matches
+when its sender's domain is D or a subdomain of it and, when S is given, its Subject holds
+S in any case. fetch does not download a match, ingest skips it and leaves its file where
+it is, report counts its row as excluded, and catalog records it. No test reaches the
+network.
+"""
+
+from __future__ import annotations
+
+import imaplib
+import json
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+import wicket.root.lib.ingest as ingest_lib
+from wicket import env
+from wicket.env import BadMap
+from wicket.exclusions import (
+    EVERY_ACCOUNT,
+    Excluded,
+    SenderRule,
+    excluded_senders_path,
+    is_excluded,
+    parse_excluded_senders,
+    sender_excluded,
+    senders_for,
+)
+from wicket.manifest import load_store, shard_path, write_shard
+from wicket.provider import GMAIL
+from wicket.root import api as root_api
+from wicket.root.lib.fetch import (
+    Record,
+    ThreadContext,
+    _fetch_plan_metadata_batch,
+    _plan,
+)
+
+ME = "you@gmail.com"
+LOGIN_MAIL = "Your secure link to Claude.ai is here"
+RULE = {"domain": "anthropic.com", "subject": "secure link"}
+RULES = (SenderRule("anthropic.com", "secure link"),)
+
+
+@pytest.fixture(name="mail")
+def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A mail root with ME's store; ME's account folder links Gmail."""
+    mail = tmp_path / "mail"
+    (mail / ME).mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", mail)
+    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)
+    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
+    folder = tmp_path / "wicket" / "accounts" / ME
+    folder.mkdir(parents=True)
+    login = tmp_path / "gmail" / ME / "imap.json"
+    login.parent.mkdir(parents=True)
+    login.write_text(json.dumps({"email": ME, "app_password": "pw"}), encoding="utf-8")
+    (folder / "imap.json").symlink_to(login)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    return mail
+
+
+def _write_map(mail: Path, mapping: object) -> None:
+    excluded_senders_path(mail).write_text(json.dumps(mapping), encoding="utf-8")
+
+
+# --- the map and the match ----------------------------------------------------------
+
+
+def test_the_map_reads_rules_under_every_account_and_one_account() -> None:
+    raw = {"*": [RULE], ME: [{"domain": "Claude.com"}]}
+    parsed = parse_excluded_senders(raw, Path("m.json"), [ME])
+    assert parsed == {
+        EVERY_ACCOUNT: [SenderRule("anthropic.com", "secure link")],
+        ME: [SenderRule("claude.com", None)],
+    }
+    assert senders_for(ME, parsed) == [
+        SenderRule("anthropic.com", "secure link"),
+        SenderRule("claude.com", None),
+    ]
+    assert senders_for("other@x.com", parsed) == [
+        SenderRule("anthropic.com", "secure link")
+    ]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [],
+        {"travel": [RULE]},
+        {"*": RULE},
+        {"*": ["anthropic.com"]},
+        {"*": [{"domain": "not a domain"}]},
+        {"*": [{"domain": "anthropic.com", "subject": ""}]},
+        {"*": [{"domain": "anthropic.com", "from": "x"}]},
+    ],
+)
+def test_a_malformed_map_refuses(raw: object) -> None:
+    with pytest.raises(BadMap):
+        parse_excluded_senders(raw, Path("m.json"), [ME])
+
+
+@pytest.mark.parametrize(
+    ("sender", "subject", "matches"),
+    [
+        ("no-reply-x@mail.anthropic.com", LOGIN_MAIL, True),
+        ("no-reply@anthropic.com", "SECURE LINK to log in to the Claude Console", True),
+        ("no-reply@notanthropic.com", LOGIN_MAIL, False),  # a suffix, not a subdomain
+        ("no-reply@mail.anthropic.com", "Your receipt from Anthropic", False),
+        ("someone@acme.com", LOGIN_MAIL, False),
+    ],
+)
+def test_a_sender_matches_by_domain_or_subdomain_and_subject_text(
+    sender: str, subject: str, matches: bool
+) -> None:
+    assert sender_excluded(sender, subject, RULES) is matches
+
+
+def test_a_rule_with_no_subject_matches_every_subject() -> None:
+    assert sender_excluded("x@claude.com", "anything", [SenderRule("claude.com", None)])
+
+
+def test_a_row_is_excluded_by_mark_list_or_sender() -> None:
+    excluded = Excluded(frozenset({"news.example.org"}), RULES)
+    assert is_excluded({"excluded": "duplicate of 1@x"}, excluded)
+    assert is_excluded({"list_id": "news.example.org"}, excluded)
+    assert is_excluded(
+        {"from": "no-reply@mail.anthropic.com", "subject": LOGIN_MAIL}, excluded
+    )
+    assert not is_excluded({"from": "a@acme.com", "subject": LOGIN_MAIL}, excluded)
+    assert not is_excluded({}, excluded)
+
+
+# --- fetch --------------------------------------------------------------------------
+
+
+class _Conn:
+    """Answers one header ``UID FETCH`` with one Gmail message's planning headers."""
+
+    def __init__(self, sender: str, subject: str) -> None:
+        self.items = ""
+        self.header = (
+            f"From: Anthropic <{sender}>\r\nSubject: {subject}\r\n"
+            "Message-ID: <a@x>\r\nDate: Fri, 30 Jan 2026 17:26:16 +0000\r\n\r\n"
+        ).encode()
+
+    def uid(self, command: str, *args: str) -> tuple[str, Sequence[object]]:
+        """``UID FETCH``: records the items asked for, answers the one message."""
+        assert command == "FETCH"
+        self.items = args[1]
+        meta = (
+            b'1 (UID 1 X-GM-MSGID 18f2 X-GM-THRID 77 INTERNALDATE "30-Jan-2026 '
+            b'17:26:16 +0000" BODY[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)] {1}'
+        )
+        return "OK", [(meta, self.header), b")"]
+
+
+def test_planning_reads_each_messages_from_address_and_subject() -> None:
+    conn = _Conn("no-reply-x@mail.anthropic.com", LOGIN_MAIL)
+    meta = _fetch_plan_metadata_batch(cast(imaplib.IMAP4_SSL, conn), [b"1"], GMAIL)
+    assert "FROM SUBJECT" in conn.items
+    assert (meta[b"1"].sender, meta[b"1"].subject) == (
+        "no-reply-x@mail.anthropic.com",
+        LOGIN_MAIL,
+    )
+
+
+def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
+    tmp_path: Path,
+) -> None:
+    ctx = ThreadContext(
+        dest=tmp_path,
+        dry_run=False,
+        store_dir=tmp_path / "manifest",
+        staging_dir=tmp_path / "staging",
+        duplicates_dir=tmp_path / ".duplicates",
+        excluded_senders=RULES,
+    )
+    dt = datetime(2026, 1, 30, 17, 26, tzinfo=timezone.utc)
+    folder = GMAIL.all_mail or ""
+    records = [
+        Record(
+            b"1",
+            "18f2",
+            "77",
+            dt,
+            "<a@x>",
+            dt,
+            "no-reply@mail.anthropic.com",
+            LOGIN_MAIL,
+            folder,
+        ),
+        Record(b"2", "18f3", "78", dt, "<b@x>", dt, "a@acme.com", "hello", folder),
+    ]
+    pending, linked = _plan(records, ctx, {})
+    assert [e["msgid"] for e in pending] == ["18f3"]
+    assert linked == []
+
+
+# --- ingest -------------------------------------------------------------------------
+
+
+def _eml(mid: str, sender: str, subject: str) -> bytes:
+    return (
+        f"Message-ID: <{mid}>\r\nFrom: {sender}\r\nTo: {ME}\r\n"
+        f"Date: Mon, 06 Jul 2026 09:00:00 +0000\r\nSubject: {subject}\r\n\r\nbody\r\n"
+    ).encode()
+
+
+def test_ingest_staged_leaves_an_excluded_senders_mail_staged(mail: Path) -> None:
+    _write_map(mail, {"*": [RULE]})
+    staging = mail / ME / "staging" / "1765"
+    staging.mkdir(parents=True)
+    login = staging / "18f2@20260706T090004Z.eml"
+    login.write_bytes(_eml("a@x", "no-reply@mail.anthropic.com", LOGIN_MAIL))
+    (staging / "18f3@20260706T090004Z.eml").write_bytes(_eml("b@x", "a@acme.com", "s"))
+    result = root_api.ingest(ME, options=root_api.IngestOptions(staged=True))
+    assert (result["added"], result["excluded_senders"]) == (1, 1)
+    assert login.exists()  # left staged
+    assert set(load_store(mail / ME / "manifest")) == {"b@x"}
+
+
+def test_ingest_src_files_nothing_of_an_excluded_sender_and_trashes_nothing(
+    mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_map(mail, {ME: [RULE]})
+    src = tmp_path / "export"
+    src.mkdir()
+    (src / "a.eml").write_bytes(_eml("a@x", "no-reply@mail.anthropic.com", LOGIN_MAIL))
+    (src / "b.eml").write_bytes(_eml("b@x", "a@acme.com", "s"))
+    trashed: list[Path] = []
+
+    def trash(paths: list[Path]) -> int:
+        trashed.extend(paths)
+        return len(paths)
+
+    monkeypatch.setattr(ingest_lib, "trash", trash)
+    result = root_api.ingest(ME, options=root_api.IngestOptions(src=src, to_trash=True))
+    assert (result["added"], result["excluded_senders"]) == (1, 1)
+    assert trashed == [src / "b.eml"]  # the excluded sender's file stays in the export
+    assert set(load_store(mail / ME / "manifest")) == {"b@x"}
+
+
+# --- report -------------------------------------------------------------------------
+
+
+def test_report_counts_a_row_from_an_excluded_sender_as_excluded(mail: Path) -> None:
+    write_shard(
+        shard_path(mail / ME / "manifest", 2026),
+        {
+            "a@x": {
+                "id": "a@x",
+                "date": "2026-01-01T00:00:00+00:00",
+                "from": "no-reply-x@mail.anthropic.com",
+                "subject": LOGIN_MAIL,
+            },
+            "b@x": {
+                "id": "b@x",
+                "date": "2026-01-01T00:00:00+00:00",
+                "from": "b@acme.com",
+                "subject": "s",
+            },
+        },
+    )
+    _write_map(mail, {"*": [RULE]})
+    counts = root_api.report(ME)
+    assert (counts["messages"], counts["excluded"]) == (1, 1)
+    assert "no-reply-x@mail.anthropic.com" not in dict(root_api.sender_counts(ME))
+    _write_map(mail, {})  # the rule removed: its row counts again, with no catalog
+    assert root_api.report(ME)["messages"] == 2
+
+
+def test_report_refuses_a_malformed_senders_map(mail: Path) -> None:
+    _write_map(mail, {"*": ["anthropic.com"]})
+    with pytest.raises(ValueError):
+        root_api.report(ME)

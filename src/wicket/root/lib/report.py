@@ -1,8 +1,9 @@
 """Read-only reports over the manifest: senders by volume, addresses seen.
 
 No IMAP, no mutation: it loads the year-sharded store and summarizes. An excluded
-row (`manifest.is_excluded`: the owner marked it ``excluded``, a duplicate copy not
-kept locally, or its ``list_id`` is on the account's excluded lists) is not a message
+row (`exclusions.is_excluded`: the owner marked it ``excluded``, a duplicate copy not
+kept locally, its ``list_id`` is on the account's excluded lists, or its sender on
+the excluded senders) is not a message
 of its own: ``summary`` counts it separately and no view lists it. ``from`` /
 ``to`` are parsed defensively with ``getaddresses`` so a row in either format
 (a bare address, a list, or a raw header) yields the same addresses.
@@ -12,13 +13,14 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Collection, Iterable
+from collections.abc import Iterable
 from datetime import datetime
 from email.utils import getaddresses
 from pathlib import Path
 
 from wicket.domains import canonical_domain, route_of
-from wicket.manifest import Row, is_excluded, load_store, read_shard, store_shards
+from wicket.exclusions import NOTHING, Excluded, is_excluded
+from wicket.manifest import Row, load_store, read_shard, store_shards
 
 
 def addresses(value: object) -> list[str]:
@@ -29,11 +31,9 @@ def addresses(value: object) -> list[str]:
     return [a.strip().lower() for _, a in getaddresses(items) if a.strip() and "@" in a]
 
 
-def _messages(store_dir: Path, excluded_lists: Collection[str]) -> list[Row]:
-    """Every row of the store except the excluded ones (`manifest.is_excluded`)."""
-    return [
-        r for r in load_store(store_dir).values() if not is_excluded(r, excluded_lists)
-    ]
+def _messages(store_dir: Path, excluded: Excluded) -> list[Row]:
+    """Every row of the store except the excluded ones (`exclusions.is_excluded`)."""
+    return [r for r in load_store(store_dir).values() if not is_excluded(r, excluded)]
 
 
 def _from_address(row: Row) -> str | None:
@@ -42,30 +42,30 @@ def _from_address(row: Row) -> str | None:
 
 
 def sender_counts(
-    store_dir: Path, excluded_lists: Collection[str] = ()
+    store_dir: Path, excluded: Excluded = NOTHING
 ) -> list[tuple[str, int]]:
     """``(sender, message count)`` for every From address, descending by count."""
     counter: Counter[str] = Counter()
-    for row in _messages(store_dir, excluded_lists):
+    for row in _messages(store_dir, excluded):
         sender = _from_address(row)
         if sender:
             counter[sender] += 1
     return counter.most_common()
 
 
-def all_addresses(store_dir: Path, excluded_lists: Collection[str] = ()) -> list[str]:
+def all_addresses(store_dir: Path, excluded: Excluded = NOTHING) -> list[str]:
     """Every distinct address ever seen in From or To, sorted."""
     seen: set[str] = set()
-    for row in _messages(store_dir, excluded_lists):
+    for row in _messages(store_dir, excluded):
         seen.update(addresses(row.get("from")))
         seen.update(addresses(row.get("to")))
     return sorted(seen)
 
 
-def summary(store_dir: Path, excluded_lists: Collection[str] = ()) -> dict[str, int]:
+def summary(store_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
     """One-screen counts: messages, held vs gone, observed-only, excluded, addrs."""
     every = list(load_store(store_dir).values())
-    rows = [r for r in every if not is_excluded(r, excluded_lists)]
+    rows = [r for r in every if not is_excluded(r, excluded)]
     downloaded = [r for r in rows if r.get("downloaded")]
     gone = sum(1 for r in downloaded if r.get("deleted"))
     senders: set[str] = set()
@@ -93,15 +93,15 @@ def summary(store_dir: Path, excluded_lists: Collection[str] = ()) -> dict[str, 
     }
 
 
-def row_state(row: Row, excluded_lists: Collection[str]) -> str | None:
+def row_state(row: Row, excluded: Excluded) -> str | None:
     """Which count a row is in: ``excluded``, ``downloaded``, ``not_downloaded``, or none.
 
-    The one rule `by_year` and `account_counts` sort by. Excluded (`manifest.is_excluded`)
+    The one rule `by_year` and `account_counts` sort by. Excluded (`exclusions.is_excluded`)
     wins; then a ``downloaded`` row (an only copy included); then a row not ``deleted``.
     A message the server deleted before it was downloaded is in none: it is an update to
     the catalog, not mail to get.
     """
-    if is_excluded(row, excluded_lists):
+    if is_excluded(row, excluded):
         return "excluded"
     if row.get("downloaded"):
         return "downloaded"
@@ -111,7 +111,7 @@ def row_state(row: Row, excluded_lists: Collection[str]) -> str | None:
 
 
 def by_year(
-    store_dir: Path, excluded_lists: Collection[str] = ()
+    store_dir: Path, excluded: Excluded = NOTHING
 ) -> dict[int, tuple[int, int]]:
     """``{year: (local, not local)}`` for one store, by the shard each row lives in.
 
@@ -125,7 +125,7 @@ def by_year(
             latest[id_] = (int(shard.stem), row)
     cells: dict[int, list[int]] = {}
     for year, row in latest.values():
-        state = row_state(row, excluded_lists)
+        state = row_state(row, excluded)
         if state == "excluded":
             continue
         cell = cells.setdefault(year, [0, 0])
@@ -136,13 +136,9 @@ def by_year(
     return {year: (cell[0], cell[1]) for year, cell in sorted(cells.items())}
 
 
-def account_counts(
-    store_dir: Path, excluded_lists: Collection[str] = ()
-) -> dict[str, int]:
+def account_counts(store_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
     """``{downloaded, excluded, not_downloaded}`` for one store, each row by `row_state`."""
-    counts = Counter(
-        row_state(row, excluded_lists) for row in load_store(store_dir).values()
-    )
+    counts = Counter(row_state(row, excluded) for row in load_store(store_dir).values())
     return {
         "downloaded": counts["downloaded"],
         "excluded": counts["excluded"],
@@ -174,7 +170,7 @@ def bucket_rows(
     bucket: str,
     routes: dict[str, str],
     aliases: dict[str, str],
-    excluded_lists: Collection[str] = (),
+    excluded: Excluded = NOTHING,
 ) -> list[tuple[str, Row]]:
     """``(folded domain, row)`` for every message in ``store_dir`` that ``bucket`` claims.
 
@@ -184,7 +180,7 @@ def bucket_rows(
     reading across the stores, which is what this does.
     """
     out: list[tuple[str, Row]] = []
-    for row in _messages(store_dir, excluded_lists):
+    for row in _messages(store_dir, excluded):
         sender = _from_address(row)
         if not sender:
             continue

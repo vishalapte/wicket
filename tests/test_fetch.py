@@ -38,7 +38,7 @@ def _rec(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     sent: datetime | None = None,
 ) -> Record:
     """A Gmail discovery record, in All Mail."""
-    return Record(uid, msgid, thr, dt, mid, sent, GMAIL.all_mail or "")
+    return Record(uid, msgid, thr, dt, mid, sent, "", "", GMAIL.all_mail or "")
 
 
 def _context(dest: Path, root: Path, *, dry_run: bool) -> ThreadContext:

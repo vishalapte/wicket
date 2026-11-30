@@ -43,6 +43,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from email.utils import parseaddr
 from pathlib import Path
 from queue import Queue
 from threading import Thread
@@ -67,6 +68,7 @@ from wicket.auth import (
     write_halt,
 )
 from wicket.env import DEFAULT_THREADS, event
+from wicket.exclusions import SenderRule, sender_excluded
 from wicket.manifest import (
     Row,
     is_held,
@@ -99,13 +101,16 @@ logger = logging.getLogger(__name__)
 
 class Meta(NamedTuple):
     """A message's planning headers: its native id and thread, its INTERNALDATE in UTC,
-    its Message-ID, and its ``Date:`` in UTC (``sent``; None when unreadable)."""
+    its Message-ID, its ``Date:`` in UTC (``sent``; None when unreadable), and its
+    ``From:`` address and ``Subject:`` (what `exclusions.sender_excluded` reads)."""
 
     msgid: str
     thread_id: str
     internal_dt: datetime
     message_id: str
     sent: datetime | None
+    sender: str
+    subject: str
 
 
 class Record(NamedTuple):
@@ -118,6 +123,8 @@ class Record(NamedTuple):
     internal_dt: datetime
     message_id: str
     sent: datetime | None
+    sender: str
+    subject: str
     folder: str
 
 
@@ -142,14 +149,15 @@ def _fetch_msgids_batch(
 def _fetch_plan_metadata_batch(
     conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider = GMAIL
 ) -> dict[bytes, Meta]:
-    """Batched header FETCH of msgid + thrid + date + Message-ID + Date: ``{uid: Meta}``.
+    """Batched header FETCH of msgid + thrid + date + Message-ID + Date + From + Subject:
+    ``{uid: Meta}``.
 
-    Headers only (no bodies); used to plan month buckets, the key, and the send date
-    that links a copy the store already holds.
+    Headers only (no bodies); used to plan month buckets, the key, the send date that
+    links a copy the store already holds, and the sender rules a message may match.
     """
     items = (
         f"({provider.id_item} {provider.thread_item} INTERNALDATE "
-        "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE)])"
+        "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)])"
     )
     out: dict[bytes, Meta] = {}
     for entry in uid_fetch(conn, uids, items, "UID FETCH headers"):
@@ -169,6 +177,8 @@ def _fetch_plan_metadata_batch(
             internal_dt,
             message_id_of(body),
             sent_date(parsed.get("Date")),
+            parseaddr(str(parsed.get("From", "") or ""))[1].lower(),
+            str(parsed.get("Subject", "") or ""),
         )
     return out
 
@@ -212,7 +222,9 @@ class ThreadContext:
     aside, which count as got; ``provider`` is the account's mail provider
     (`wicket.provider`). ``exclude`` is the search keys every pass appends: the
     mailing lists the account never fetches (`Provider.exclude_list` over
-    `exclusions.excluded_for`).
+    `exclusions.excluded_for`). ``excluded_senders`` is the account's sender rules
+    (`exclusions.senders_for`): planning drops a message that matches one, by its
+    ``From:`` and ``Subject:``, before any body is downloaded.
     """
 
     dest: Path
@@ -222,6 +234,7 @@ class ThreadContext:
     duplicates_dir: Path
     provider: Provider = GMAIL
     exclude: Search = ()
+    excluded_senders: tuple[SenderRule, ...] = ()
 
 
 # --- Discovery + planning ------------------------------------------------
@@ -387,7 +400,8 @@ def _plan(
     """Key each record and give it its staged path: ``(pending, linked)``.
 
     No thread is dropped (fetch files nothing); only a message keyed to a row the
-    owner marked ``excluded`` is left out. ``rows`` is the store as ``_held`` returns
+    owner marked ``excluded``, or one matching a sender rule (``ctx.excluded_senders``),
+    is left out. ``rows`` is the store as ``_held`` returns
     it. Each entry carries ``uid`` / ``folder`` / ``month``, its key, native ``msgid``
     and ``date``, its ``path`` under the staging dir, and ``shard_year`` when its key
     already has a row (a link writes back there).
@@ -401,6 +415,8 @@ def _plan(
     pending: list[Row] = []
     linked: list[Row] = []
     for rec in sorted(records, key=lambda r: r.internal_dt):
+        if sender_excluded(rec.sender, rec.subject, ctx.excluded_senders):
+            continue
         id_ = keys[rec.msgid]
         held = rows.get(id_)
         if held is not None and held[0].get("excluded"):

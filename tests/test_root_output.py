@@ -530,6 +530,7 @@ def _filed(account: str = ME, **over: object) -> Stats:
         "skipped": 0,
         "excluded": 0,
         "excluded_lists": 0,
+        "excluded_senders": 0,
         "copies": 0,
         "subject_mismatches": [],
     }
@@ -547,6 +548,7 @@ def _routed(**over: object) -> Stats:
         "skipped": 0,
         "excluded": 0,
         "excluded_lists": 0,
+        "excluded_senders": 0,
         "filed": {"2026/07": ["a1.eml", "a2.eml"]},
         "copies": 0,
         "subject_mismatches": [],
@@ -745,7 +747,7 @@ def test_ingest_staged_refused_and_unrecognized(
     assert not (tmp_path / "xdg" / "wicket" / "log" / f"{ME}.log").exists()
     assert _logged(tmp_path) == [
         f"account={ME} level=info event=ingest.end added=0 copies=0 excluded=0 "
-        "excluded_lists=0 refused=1 unrecognized=2 dry_run=true",
+        "excluded_lists=0 excluded_senders=0 refused=1 unrecognized=2 dry_run=true",
         f"account={ME} level=warning event=ingest.file "
         "file=t1/m1@20260706T090004Z.eml outcome=refused dry_run=true",
         f"account={ME} level=warning event=ingest.file file=notes.txt "

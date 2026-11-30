@@ -79,7 +79,8 @@ DOMAIN_ALIASES_ENV_VAR = "WICKET_DOMAIN_ALIASES"
 EXCLUDED_LISTS_FILENAME = "excluded-lists.json"
 EXCLUDED_LISTS_ENV_VAR = "WICKET_EXCLUDED_LISTS"
 
-# A fifth map's names, reserved: sender exclusion is not built yet, and nothing reads these.
+# The fifth owner-authored map: senders whose mail is never fetched or filed,
+# ``{"*": [{"domain": D, "subject": S}], "<account>": [...]}``. Read by `wicket.exclusions`.
 EXCLUDED_SENDERS_FILENAME = "excluded_senders.json"
 EXCLUDED_SENDERS_ENV_VAR = "WICKET_EXCLUDED_SENDERS"
 
@@ -611,8 +612,9 @@ def resolve_wicket_log_path() -> Path:
 #   catalog.year     year observed in_shard dry_run=true       root.lib.catalog
 #   catalog.discover empty=true                                root.lib.catalog
 #   catalog.end      parse_skips label_misses (warning)        renderer
-#   ingest.end       added copies excluded excluded_lists refused unrecognized
-#                    (staged); added skipped (src)             api, account log
+#   ingest.end       added copies excluded excluded_lists excluded_senders
+#                    refused unrecognized (staged); added skipped (src)
+#                                                              api, account log
 #   ingest.file      file outcome=refused|unrecognized (warning)            renderer
 #   ingest.route     forced=true reason=account_mismatch (warning)          renderer
 #   ingest.busy      lock_pid left (warning, account= the busy store)       api

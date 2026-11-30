@@ -123,10 +123,15 @@ duplicate it here. Bound by the racecar standards (resolver:
     `excluded-lists.json` (mailing lists never fetched or filed, `{"*" | account:
     [list-id]}`), is read by `wicket.exclusions` and written by `wicket.exclude`;
     `fetch` appends `Provider.exclude_list` to every search and `ingest` skips the
-    mail (`Target.excluded_lists`), while `catalog` records the whole mailbox.
+    mail (`Target.excluded`), while `catalog` records the whole mailbox.
     `catalog` and `ingest` write a row's `list_id` (its `List-Id`, absent when
-    none: a fact, never the decision); `report` leaves a row out by
-    `manifest.is_excluded` (`excluded`, or `list_id` on the map now).
+    none: a fact, never the decision). A fifth, `excluded_senders.json` (`{"*" |
+    account: [{"domain", "subject"?}]}`, hand-written), is read by
+    `wicket.exclusions` too: `fetch` drops a match in planning by its `From:` and
+    `Subject:` (`ThreadContext.excluded_senders`), `ingest` skips it, `catalog`
+    records it. `exclusions.sender_excluded` is the one match rule, and
+    `exclusions.is_excluded` the one row rule `report` leaves a row out by
+    (`excluded`, its `list_id`, or its sender on the maps now; `exclusions.Excluded`).
   - `root/lib/catalog.py`, `root/lib/fetch.py`, `root/lib/ingest.py`: per-verb
     worker modules. **`fetch` files nothing**: it gets bodies into
     `<store>/staging/` (`env.resolve_staging_dir`) and writes no `downloaded` or

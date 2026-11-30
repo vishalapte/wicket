@@ -151,17 +151,6 @@ def load_store(store_dir: Path) -> Shard:
     }
 
 
-def is_excluded(row: Row, excluded_lists: Collection[str]) -> bool:
-    """Whether a row is left out of what the store holds and reports.
-
-    Either the owner marked it ``excluded``, or catalog recorded a ``list_id`` that is
-    on ``excluded_lists``, the account's excluded mailing lists as the map says now
-    (`exclusions.excluded_for`). The row holds the list it was sent via, never the
-    decision, so removing a list from the map counts its rows again at once.
-    """
-    return bool(row.get("excluded")) or row.get("list_id") in excluded_lists
-
-
 def message_file(messages_dir: Path, stem: str, when: datetime) -> Path:
     """Where a message's one file lives: ``<messages_dir>/YYYY/MM/<stem>.eml``.
 

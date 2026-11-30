@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from wicket.env import StoreBusy, store_lock
-from wicket.exclusions import normalize_list_id
+from wicket.exclusions import NOTHING, Excluded, normalize_list_id, sender_excluded
 from wicket.filing import (
     AccountFor,
     opener,
@@ -287,8 +287,8 @@ class Target:
     messages_dir: Path
     account: str
     labels: list[str] | None = None  # --tag: recorded as each new row's labels
-    # exclusions.excluded_for: mailing lists whose mail is never filed here.
-    excluded_lists: frozenset[str] = frozenset()
+    # exclusions.Excluded: the mailing lists and senders whose mail is never filed here.
+    excluded: Excluded = NOTHING
 
 
 def _by_thread(
@@ -601,16 +601,19 @@ def _trash_sources(
 
 def _skip_reason(
     m: dict[str, object], existing: Existing, target: Target
-) -> Literal["excluded", "excluded_lists"] | None:
+) -> Literal["excluded", "excluded_lists", "excluded_senders"] | None:
     """Why ``m`` is not filed into ``target``, or None to file it.
 
     The owner's ``excluded`` mark on its row wins (plan rule 14); then a mailing list
-    the target excludes (``excluded_lists``).
+    the target excludes (``excluded_lists``); then a sender it excludes
+    (``excluded_senders``, `exclusions.sender_excluded`).
     """
     if existing.rows.get(str(m["id"]), {}).get("excluded"):
         return "excluded"
-    if m["list_id"] in target.excluded_lists:
+    if m["list_id"] in target.excluded.lists:
         return "excluded_lists"
+    if sender_excluded(str(m["from"]), str(m["subject"]), target.excluded.senders):
+        return "excluded_senders"
     return None
 
 
@@ -642,6 +645,7 @@ def _file_into(
     skipped = Counter(skip.values())
     stats["excluded"] = skipped["excluded"]
     stats["excluded_lists"] = skipped["excluded_lists"]
+    stats["excluded_senders"] = skipped["excluded_senders"]
     # Durably in this store once the write lands: filed now, or already
     # archived. These are the messages whose source files may be trashed.
     # A copy whose Subject differs may be a different message under a reused
@@ -772,6 +776,7 @@ def ingest_routed(  # pylint: disable=too-many-locals
         ],
         "excluded": total("excluded"),
         "excluded_lists": total("excluded_lists"),
+        "excluded_senders": total("excluded_senders"),
         "filed": _merge_filed(per_account),
         "unrouted": sum(len(members_by_thread[tid]) for tid in unrouted),
         "unrouted_threads": len(unrouted),
@@ -797,8 +802,8 @@ class _StagedRun:
 
     unrecognized: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)
-    excluded: int = 0
-    excluded_lists: int = 0
+    # Left staged, by `_skip_reason`: excluded, excluded_lists, excluded_senders.
+    skipped: Counter[str] = field(default_factory=Counter)
     archived: int = 0
     remove: list[Path] = field(default_factory=list)
     duplicates: list[tuple[Path, Path, bytes]] = field(default_factory=list)
@@ -1005,9 +1010,11 @@ def _staged_into(
             ):
                 _set_aside(m, duplicates_dir, run)  # a copy an earlier run marked
             else:
-                run.excluded += 1  # plan rule 14: skipped, counted, left staged
-        elif reason == "excluded_lists":
-            run.excluded_lists += 1  # an excluded mailing list's: left staged
+                run.skipped[
+                    "excluded"
+                ] += 1  # plan rule 14: skipped, counted, left staged
+        elif reason is not None:
+            run.skipped[reason] += 1  # an excluded list's or sender's: left staged
         elif mid in existing.held:
             _settle_archived(m, existing, duplicates_dir, run)
         else:
@@ -1028,8 +1035,9 @@ def _staged_into(
         linked=sum(
             "msgid" in row for rows in run.links.values() for row in rows.values()
         ),
-        excluded=run.excluded,
-        excluded_lists=run.excluded_lists,
+        excluded=run.skipped["excluded"],
+        excluded_lists=run.skipped["excluded_lists"],
+        excluded_senders=run.skipped["excluded_senders"],
         refused=sorted(run.refused),
         unrecognized=run.unrecognized,
     )

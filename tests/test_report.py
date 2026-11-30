@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from wicket.exclusions import Excluded
 from wicket.manifest import shard_path, write_shard
 from wicket.root.lib.report import (
     account_counts,
@@ -244,7 +245,10 @@ def test_by_year_counts_local_and_not_local_per_shard(tmp_path: Path) -> None:
             },  # only copy: local
         },
     )
-    assert by_year(tmp_path, {"news.example.com"}) == {2025: (1, 1), 2026: (2, 0)}
+    assert by_year(tmp_path, Excluded(frozenset({"news.example.com"}))) == {
+        2025: (1, 1),
+        2026: (2, 0),
+    }
 
 
 def test_account_counts_sorts_each_row_once(tmp_path: Path) -> None:
@@ -298,12 +302,12 @@ def test_account_counts_sorts_each_row_once(tmp_path: Path) -> None:
             },  # only copy
         },
     )
-    assert account_counts(tmp_path, {"news.example.com"}) == {
+    assert account_counts(tmp_path, Excluded(frozenset({"news.example.com"}))) == {
         "downloaded": 3,
         "excluded": 2,
         "not_downloaded": 1,
     }
-    years = by_year(tmp_path, {"news.example.com"})
+    years = by_year(tmp_path, Excluded(frozenset({"news.example.com"})))
     assert sum(local for local, _ in years.values()) == 3  # the same rule
     assert sum(not_local for _, not_local in years.values()) == 1
 
