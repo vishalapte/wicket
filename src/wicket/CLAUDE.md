@@ -128,7 +128,7 @@ duplicate it here. Bound by the racecar standards (resolver:
     none: a fact, never the decision). A fifth, `excluded_senders.json` (`{"*" |
     account: [{"domain", "subject"?}]}`, hand-written), is read by
     `wicket.exclusions` too: `fetch` drops a match in planning by its `From:` and
-    `Subject:` (`ThreadContext.excluded_senders`), `ingest` skips it, `catalog`
+    `Subject:` (`FetchRun.excluded_senders`), `ingest` skips it, `catalog`
     records it. `exclusions.sender_excluded` is the one match rule, and
     `exclusions.is_excluded` the one row rule `report` leaves a row out by
     (`excluded`, its `list_id`, or its sender on the maps now; `exclusions.Excluded`).

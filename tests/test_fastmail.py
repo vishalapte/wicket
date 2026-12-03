@@ -308,9 +308,9 @@ def test_catalog_refuses_mailbox_on_fastmail(
 # --- fetch: every folder, one download per EMAILID ---------------------------------
 
 
-def _ctx() -> fetch_lib.ThreadContext:
+def _ctx() -> fetch_lib.FetchRun:
     mail = env.MAIL_ROOT / ME
-    return fetch_lib.ThreadContext(
+    return fetch_lib.FetchRun(
         dest=mail / "messages",
         dry_run=False,
         store_dir=mail / "manifest",
@@ -385,7 +385,7 @@ def test_fetch_last_on_fastmail_is_a_since_search(
     root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
     search = cast(tuple[str, ...], seen["search"])
     assert search[0] == "SINCE" and len(search) == 2
-    assert cast(fetch_lib.ThreadContext, seen["ctx"]).provider is FASTMAIL
+    assert cast(fetch_lib.FetchRun, seen["ctx"]).provider is FASTMAIL
 
 
 def test_a_real_file_imap_json_is_refused_before_any_login(

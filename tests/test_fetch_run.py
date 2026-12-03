@@ -77,8 +77,8 @@ def _creds(tmp_path: Path) -> Path:
     return path
 
 
-def _ctx(tmp_path: Path, *, dry_run: bool = False) -> fetch_lib.ThreadContext:
-    return fetch_lib.ThreadContext(
+def _ctx(tmp_path: Path, *, dry_run: bool = False) -> fetch_lib.FetchRun:
+    return fetch_lib.FetchRun(
         dest=tmp_path / "messages",
         dry_run=dry_run,
         store_dir=tmp_path / "manifest",

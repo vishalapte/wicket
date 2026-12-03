@@ -120,7 +120,7 @@ from wicket.provider import Provider, Search, parse_last, provider_of
 
 from .lib import report as report_lib
 from .lib.catalog import sweep
-from .lib.fetch import COUNT_KEYS, RunHooks, ThreadContext, download, download_years
+from .lib.fetch import COUNT_KEYS, FetchRun, RunHooks, download, download_years
 from .lib.ingest import Target, ingest_folder, ingest_routed, ingest_staged
 from .lib.renderer.plaintext import busy_lines, fetch_lines, halt_text, ingest_lines
 from .lib.results import (
@@ -454,7 +454,7 @@ def fetch(
         exclude += provider.exclude_list(list_id)
 
     store = resolve_store_dir(resolved)
-    ctx = ThreadContext(
+    ctx = FetchRun(
         dest=resolve_messages_dir(resolved),
         dry_run=options.dry_run,
         store_dir=store,

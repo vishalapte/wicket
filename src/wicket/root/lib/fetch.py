@@ -213,7 +213,7 @@ def _fetch_bodies_batch(
 
 
 @dataclass(frozen=True)
-class ThreadContext:
+class FetchRun:
     """Per-run parameters shared, read-only, by planning and workers.
 
     ``dest`` is the store's ``messages/`` (reconcile checks ``downloaded`` against
@@ -304,7 +304,7 @@ def _is_hex(text: str) -> bool:
     return bool(text) and all(c in "0123456789abcdef" for c in text)
 
 
-def _got(ctx: ThreadContext) -> tuple[Got, dict[str, Held]]:
+def _got(ctx: FetchRun) -> tuple[Got, dict[str, Held]]:
     """What the run must not get again (`Got`), and the store's rows (see `_held`).
 
     Staged mail has no row field (a catalog merge would drop one), so the disk says.
@@ -392,7 +392,7 @@ def _mailbox_keys(
 
 
 def _plan(
-    records: list[Record], ctx: ThreadContext, rows: dict[str, Held]
+    records: list[Record], ctx: FetchRun, rows: dict[str, Held]
 ) -> tuple[list[Row], list[Row]]:
     """Key each record and give it its staged path: ``(pending, linked)``.
 
@@ -476,7 +476,7 @@ def _write_month(
     conn: imaplib.IMAP4_SSL,
     month: str,
     pending: list[Row],
-    ctx: ThreadContext,
+    ctx: FetchRun,
     credentials_path: Path,
 ) -> _Month:
     """Fetch a month's pending bodies, one batched FETCH per folder, and stage each .eml.
@@ -518,7 +518,7 @@ def _write_month(
 
 def _month_worker(
     credentials_path: Path,
-    ctx: ThreadContext,
+    ctx: FetchRun,
     work_q: "Queue[tuple[str, list[Row]] | None]",
     results_q: "Queue[_Month]",
 ) -> None:
@@ -573,7 +573,7 @@ def _retrieve_months(
     *,
     credentials_path: Path,
     by_month: dict[str, list[Row]],
-    ctx: ThreadContext,
+    ctx: FetchRun,
     threads: int,
 ) -> tuple[list[Row], int, Halted | None]:
     """Drive per-month workers; return (written_entries, failed_months, halt).
@@ -666,7 +666,7 @@ def _pass(
     *,
     conn: imaplib.IMAP4_SSL | None,
     search: Search,
-    ctx: ThreadContext,
+    ctx: FetchRun,
     credentials_path: Path,
     limit: int | None,
     threads: int,
@@ -781,7 +781,7 @@ def _result(
 # --- Top-level workers ---------------------------------------------------
 
 
-def _prepare(ctx: ThreadContext) -> None:
+def _prepare(ctx: FetchRun) -> None:
     """Reconcile the store against its messages dir (ADR 0002); a dry run writes nothing.
 
     The reconcile ground-truths ``downloaded`` against disk, so the got set and
@@ -794,7 +794,7 @@ def _prepare(ctx: ThreadContext) -> None:
 def download(
     *,
     search: Search,
-    ctx: ThreadContext,
+    ctx: FetchRun,
     credentials_path: Path,
     limit: int | None,
     threads: int = DEFAULT_THREADS,
@@ -861,7 +861,7 @@ def _year_order(first: int, this_year: int) -> list[int]:
     return recent + list(range(first, this_year - 1))
 
 
-def _got_count(ctx: ThreadContext) -> int:
+def _got_count(ctx: FetchRun) -> int:
     """How many Gmail messages are got (`_got`), recorded after each year's pass.
 
     Staged mail counts, so a fetch-only run sees its own progress before any
@@ -872,7 +872,7 @@ def _got_count(ctx: ThreadContext) -> int:
 
 def download_years(
     *,
-    ctx: ThreadContext,
+    ctx: FetchRun,
     credentials_path: Path,
     limit: int | None,
     threads: int = DEFAULT_THREADS,

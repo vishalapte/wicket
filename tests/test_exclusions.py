@@ -157,7 +157,7 @@ def test_fetch_carries_every_and_own_exclusions(
     _write_map(mail, {"*": [LIST], ME: ["x.example.org"]})
     seen = _fetched(monkeypatch)
     root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
-    ctx = cast(fetch_lib.ThreadContext, seen["ctx"])
+    ctx = cast(fetch_lib.FetchRun, seen["ctx"])
     assert ctx.exclude == GMAIL.exclude_list(LIST) + GMAIL.exclude_list("x.example.org")
 
 
@@ -167,7 +167,7 @@ def test_fetch_with_no_map_searches_as_before(
     assert not (mail / "excluded-lists.json").exists()
     seen = _fetched(monkeypatch)
     root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
-    assert cast(fetch_lib.ThreadContext, seen["ctx"]).exclude == ()
+    assert cast(fetch_lib.FetchRun, seen["ctx"]).exclude == ()
 
 
 def test_every_pass_appends_the_exclusion_to_its_search(
@@ -181,7 +181,7 @@ def test_every_pass_appends_the_exclusion_to_its_search(
         searched.append(search)
         return [], 0, 0
 
-    ctx = fetch_lib.ThreadContext(
+    ctx = fetch_lib.FetchRun(
         dest=tmp_path,
         dry_run=True,
         store_dir=tmp_path / "manifest",

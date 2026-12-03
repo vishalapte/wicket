@@ -14,8 +14,8 @@ from wicket.manifest import Row, message_file, read_shard, shard_path, write_sha
 from wicket.message import message_stem
 from wicket.provider import GMAIL
 from wicket.root.lib.fetch import (
+    FetchRun,
     Record,
-    ThreadContext,
     _held,
     _plan,
     _write_links,
@@ -41,9 +41,9 @@ def _rec(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     return Record(uid, msgid, thr, dt, mid, sent, "", "", GMAIL.all_mail or "")
 
 
-def _context(dest: Path, root: Path, *, dry_run: bool) -> ThreadContext:
+def _context(dest: Path, root: Path, *, dry_run: bool) -> FetchRun:
     """A run whose manifest, staging and duplicates dirs sit under ``root``."""
-    return ThreadContext(
+    return FetchRun(
         dest=dest,
         dry_run=dry_run,
         store_dir=root / "manifest",
@@ -136,7 +136,7 @@ def test_got_is_staged_filed_excluded_and_duplicate(tmp_path: Path) -> None:
     (staging / "77" / "not-a-staged-name.eml").write_bytes(b"x")
     (dups / "acme.com" / "2024-03").mkdir(parents=True)
     (dups / "acme.com" / "2024-03" / "e5.eml").write_bytes(b"x")
-    ctx = ThreadContext(
+    ctx = FetchRun(
         dest=tmp_path / "messages",
         dry_run=True,
         store_dir=store,
@@ -150,7 +150,7 @@ def test_got_is_staged_filed_excluded_and_duplicate(tmp_path: Path) -> None:
 
 def test_a_real_run_needs_a_staging_dir(tmp_path: Path) -> None:
     with pytest.raises(TypeError, match="staging_dir"):
-        ThreadContext(  # type: ignore[call-arg]  # pylint: disable=no-value-for-parameter
+        FetchRun(  # type: ignore[call-arg]  # pylint: disable=no-value-for-parameter
             dest=tmp_path,
             dry_run=False,
             store_dir=tmp_path / "manifest",
@@ -316,8 +316,8 @@ def test_got_counts_every_got_match_when_max_caps_the_rest(
 MAR = datetime(2024, 3, 1, 9, 0, tzinfo=timezone.utc)
 
 
-def _ctx(dest: Path, store: Path) -> ThreadContext:
-    return ThreadContext(
+def _ctx(dest: Path, store: Path) -> FetchRun:
+    return FetchRun(
         dest=dest,
         dry_run=False,
         store_dir=store,

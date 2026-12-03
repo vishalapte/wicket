@@ -36,7 +36,7 @@ from wicket.exclusions import (
 from wicket.manifest import load_store, shard_path, write_shard
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
-from wicket.root.lib.fetch import Record, ThreadContext, _fetch_plan_metadata_batch
+from wicket.root.lib.fetch import FetchRun, Record, _fetch_plan_metadata_batch
 
 ME = "you@gmail.com"
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
@@ -170,7 +170,7 @@ def test_planning_reads_each_messages_from_address_and_subject() -> None:
 def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ctx = ThreadContext(
+    ctx = FetchRun(
         dest=tmp_path,
         dry_run=True,
         store_dir=tmp_path / "manifest",
@@ -258,7 +258,7 @@ def _news_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     messages: dict[int, tuple[int, str]],
-) -> ThreadContext:
+) -> FetchRun:
     """A dry run's context with the NEWS rule, over a fake mailbox of ``messages``."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
     monkeypatch.setattr(
@@ -266,7 +266,7 @@ def _news_run(
         "open_mailbox",
         lambda *_a, **_k: cast(imaplib.IMAP4_SSL, _Mailbox(messages)),
     )
-    return ThreadContext(
+    return FetchRun(
         dest=tmp_path / "messages",
         dry_run=True,
         store_dir=tmp_path / "manifest",

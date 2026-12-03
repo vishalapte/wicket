@@ -30,7 +30,7 @@ from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import fetch as fetch_lib
-from wicket.root.lib.fetch import Record, ThreadContext, download
+from wicket.root.lib.fetch import FetchRun, Record, download
 
 ME = "you@gmail.com"
 WORK = "work@corp.com"
@@ -503,7 +503,7 @@ def test_fetch_events_carry_their_fields(
         return _records(7), 10, 7
 
     monkeypatch.setattr(fetch_lib, "_discover_records", discover)
-    ctx = ThreadContext(
+    ctx = FetchRun(
         dest=tmp_path / "messages",
         dry_run=True,
         store_dir=tmp_path / "manifest",
@@ -556,7 +556,7 @@ def test_fetch_plan_and_month_carry_their_fields(
     )
     monkeypatch.setattr(fetch_lib, "_plan", lambda *_a: (pending, []))
     monkeypatch.setattr(fetch_lib, "_month_worker", worker)
-    ctx = ThreadContext(
+    ctx = FetchRun(
         dest=tmp_path / "messages",
         dry_run=False,
         store_dir=tmp_path / "manifest",

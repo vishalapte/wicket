@@ -20,7 +20,7 @@ from wicket.root.api import (
     report,
     sender_counts,
 )
-from wicket.root.lib.fetch import ThreadContext
+from wicket.root.lib.fetch import FetchRun
 
 
 def _held(messages: Path, mid: str, sender: str) -> tuple[str, Path]:
@@ -434,7 +434,7 @@ def test_fetch_wires_query_and_paths(
     )
 
     assert seen["interactive"] is False  # default
-    ctx: ThreadContext = seen["ctx"]  # type: ignore[assignment]
+    ctx: FetchRun = seen["ctx"]  # type: ignore[assignment]
     assert ctx.dry_run is True
     assert ctx.dest == tmp_path / "mail" / "you@gmail.com" / "messages"  # reconciled
     assert ctx.staging_dir == tmp_path / "mail" / "you@gmail.com" / "staging"
@@ -499,6 +499,6 @@ def test_fetch_reconciles_as_the_account_not_the_login(
         "you@enine.com", options=root_api.FetchOptions(domains="a.com", dry_run=True)
     )
 
-    ctx: ThreadContext = seen["ctx"]  # type: ignore[assignment]
+    ctx: FetchRun = seen["ctx"]  # type: ignore[assignment]
     account = tmp_path / "mail" / "you@enine.com"
     assert ctx.dest == account / "messages" and ctx.store_dir == account / "manifest"
