@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -98,6 +99,47 @@ def test_held_messages_matches_an_address_written_with_a_display_name(
     write_shard(shard, rows)
     got = list(held_messages(account="you@gmail.com", domains={"acme.com"}))
     assert [row["id"] for row, _ in got] == ["b@x"]
+
+
+def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One rule, as `report` leaves rows out: a message on an excluded list or from an
+    excluded sender is not handed to a consumer, with or without ``domains``."""
+    acct = "you@gmail.com"
+    (tmp_path / acct).mkdir()
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
+    (tmp_path / "excluded_senders.json").write_text(
+        json.dumps({"*": [{"domain": "example.net"}]})
+    )
+    (tmp_path / "excluded-lists.json").write_text(
+        json.dumps({"*": ["weekly.example.org"]})
+    )
+    rows = {}
+    for mid, sender, list_id in [
+        ("n1@example.net", "news@example.net", None),
+        ("l1@example.org", "list@example.org", "weekly.example.org"),
+        ("m1@example.org", "a@example.org", None),
+    ]:
+        stem, _ = _held(tmp_path / acct / "messages", mid, sender)
+        row = {
+            "id": mid,
+            "date": "2024-03-01T09:00:00+00:00",
+            "downloaded": True,
+            "stem": stem,
+            "from": sender,
+            "to": [acct],
+            "subject": "s",
+        }
+        if list_id:
+            row["list_id"] = list_id
+        rows[mid] = row
+    write_shard(shard_path(tmp_path / acct / "manifest", 2024), rows)
+
+    assert report(acct)["messages"] == 1
+    assert [r["id"] for r, _ in held_messages(account=acct)] == ["m1@example.org"]
+    touching = held_messages(account=acct, domains={"example.net", "example.org"})
+    assert [r["id"] for r, _ in touching] == ["m1@example.org"]
 
 
 def test_manifest_loads_whole_store(

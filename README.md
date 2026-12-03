@@ -155,8 +155,9 @@ is a query over the row's `from`, `to`, `cc`, `bcc` and `attachments`.
 A message is linked to every domain it touches through its row's `from`, `to`, `cc`
 and `bcc`; there is no filing rank and no single `domain`. A filter by domain
 (`held_messages(domains=...)`) matches a row when any of those addresses, folded by
-`domain-aliases.json`, is in the set. A message whose row is `excluded` is skipped and
-counted, never filed.
+`domain-aliases.json`, is in the set. `held_messages` leaves out what `report` leaves
+out: a row marked `excluded`, on an excluded list, or from an excluded sender, as the
+maps say now. A message whose row is `excluded` is skipped and counted, never filed.
 
 ## CLI reference
 
