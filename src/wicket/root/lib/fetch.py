@@ -459,13 +459,17 @@ class _Month:
     """One month's outcome, reported by a worker to the main thread.
 
     ``halt`` is set when this month stopped on a HALT it raised (a failed command, a
-    short body); ``skipped`` when it never started because a HALT was in force.
+    short body); ``skipped`` when it never started, because a HALT was in force or the
+    worker could not connect. ``refused`` is why a worker could not connect, when
+    `open_mailbox` refused it with no HALT (`auth.Unreachable`, `auth.Unsupported`,
+    `auth.NoCredentials`).
     """
 
     month: str
     written: list[Row]
     halt: Halted | None = None
     skipped: bool = False
+    refused: AuthError | None = None
 
 
 def _write_month(
@@ -522,19 +526,22 @@ def _month_worker(
 
     Checks the account's HALT file before each month, so after the first HALT the
     queue drains without work (each month reported skipped). A connection
-    `open_mailbox` refuses (``Halted``) is not a failure of this worker's months:
-    they are skipped, and no second HALT is written. Any other connect failure, or a
-    command that is rejected, times out or aborts, writes a HALT; the first
-    cause wins. Every month dequeued posts exactly one result, whatever happens, so
-    the main thread never waits on a worker that died.
+    `open_mailbox` refuses is not a failure of this worker's months: they are skipped,
+    and this worker writes no HALT. `open_mailbox` has already written one for a
+    throttle (``Halted``); a host it cannot reach, a server without a capability, or a
+    missing credential carries none, and each skipped month carries that refusal
+    (``refused``) for the run to end on. A command that is rejected, times out or
+    aborts writes a HALT; the first cause wins. Every month dequeued posts exactly one
+    result, whatever happens, so the main thread never waits on a worker that died.
     """
     conn: imaplib.IMAP4_SSL | None = None
+    refused: AuthError | None = None
     try:
         conn = open_mailbox(credentials_path, interactive=False, provider=ctx.provider)
     except Halted:
         pass
     except AuthError as exc:
-        throttle_halt(credentials_path, "a month worker could not connect", exc)
+        refused = exc
     try:
         while True:
             item = work_q.get()
@@ -542,7 +549,7 @@ def _month_worker(
                 return
             month, pending = item
             if conn is None or halt_in_force(credentials_path) is not None:
-                results_q.put(_Month(month, [], skipped=True))
+                results_q.put(_Month(month, [], skipped=True, refused=refused))
                 continue
             try:
                 results_q.put(_write_month(conn, month, pending, ctx, credentials_path))
@@ -571,7 +578,11 @@ def _retrieve_months(
 ) -> tuple[list[Row], int, Halted | None]:
     """Drive per-month workers; return (written_entries, failed_months, halt).
 
-    ``halt`` is the HALT the months stopped on, or None when every month ran.
+    ``halt`` is the HALT the months stopped on, or None when every month ran. A worker
+    `open_mailbox` refused with no HALT (``_Month.refused``) ends the run: with no HALT
+    in force, the first such refusal is raised once every worker is done, as discovery's
+    is, so the api refuses with its code (``unreachable``, ``unsupported``,
+    ``no_credentials``).
     """
     months = sorted(by_month)
     workers = max(1, min(threads, len(months)))
@@ -592,6 +603,7 @@ def _retrieve_months(
     written_all: list[Row] = []
     failed = skipped = done = 0
     halt: Halted | None = None
+    refused: AuthError | None = None
     try:
         for _ in range(len(months)):
             result = results_q.get()
@@ -603,6 +615,8 @@ def _retrieve_months(
                 failed += 1
             if halt is None:
                 halt = result.halt
+            if refused is None:
+                refused = result.refused
             msg = f"[fetch] {done}/{len(months)} months: {len(written_all)} saved"
             if failed:
                 msg += f", {failed} failed"
@@ -624,6 +638,8 @@ def _retrieve_months(
             thread.join()
     if halt is None:
         halt = halt_in_force(credentials_path)
+    if halt is None and refused is not None:
+        raise refused
     return written_all, failed, halt
 
 

@@ -302,6 +302,48 @@ def test_a_refused_worker_skips_its_months_and_writes_no_second_halt(
     assert 'event=halt.set cause="the first cause"' in _log()
 
 
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        auth.Unreachable("could not reach imap.example.com: no route to host"),
+        auth.Unsupported("imap.example.com does not announce OBJECTID"),
+        auth.NoCredentials("no credentials and running non-interactively"),
+    ],
+)
+def test_a_month_worker_that_cannot_connect_writes_no_halt(
+    refusal: auth.AuthError, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`open_mailbox` HALTs every throttle itself; what it refuses with none, so does fetch."""
+
+    def refuse(*_a: object, **_k: object) -> None:
+        raise refusal
+
+    monkeypatch.setattr(fetch_lib, "open_mailbox", refuse)
+    creds = _creds(tmp_path)
+    work: Queue[tuple[str, list[Row]] | None] = Queue()
+    results: Queue[fetch_lib._Month] = Queue()
+    work.put(("2026-03", [_entry(b"1", "2026-03")]))
+    work.put(None)
+    fetch_lib._month_worker(creds, _ctx(tmp_path), work, results)
+    month = results.get()
+    assert month.skipped and month.refused is refusal  # not run, and why
+    assert auth.halt_in_force(creds) is None
+    assert "event=halt.set" not in _log()
+
+
+def test_a_worker_that_cannot_reach_the_host_ends_the_run_refused(
+    tmp_path: Path,
+) -> None:
+    """Offline, `open_mailbox` raises `Unreachable`: the run ends on it, with no HALT."""
+    creds = _creds(tmp_path)
+    by_month = {m: [_entry(b"1", m)] for m in ("2024-01", "2024-02")}
+    with pytest.raises(auth.Unreachable):
+        fetch_lib._retrieve_months(
+            credentials_path=creds, by_month=by_month, ctx=_ctx(tmp_path), threads=2
+        )
+    assert auth.halt_in_force(creds) is None
+
+
 def test_a_worker_checks_the_stop_before_each_month(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
