@@ -240,12 +240,12 @@ class FetchRun:
 # --- Discovery + planning ------------------------------------------------
 
 
-# A row the store holds, with the UTC year of the shard it lives in.
-Held = tuple[Row, int]
+# A row in the store, downloaded or not, with the UTC year of the shard it lives in.
+StoreRow = tuple[Row, int]
 
 
-def _held(store_dir: Path) -> tuple[set[str], dict[str, Held]]:
-    """What the store already holds, from one pass over its shards.
+def _store_rows(store_dir: Path) -> tuple[set[str], dict[str, StoreRow]]:
+    """Every row in the store, from one pass over its shards.
 
     Returns ``(msgids, rows)``: the Gmail msgids fetch must not download (the
     cheap prefilter before any header FETCH) -- every downloaded row's and every
@@ -254,7 +254,7 @@ def _held(store_dir: Path) -> tuple[set[str], dict[str, Held]]:
     shard wins an ``id`` seen twice, as in ``manifest.load_store``.
     """
     msgids: set[str] = set()
-    by_id: dict[str, Held] = {}
+    by_id: dict[str, StoreRow] = {}
     for year, shard in read_shards(store_dir).items():
         for id_, row in shard.items():
             if row.get("msgid") and (row.get("downloaded") or row.get("excluded")):
@@ -304,12 +304,12 @@ def _is_hex(text: str) -> bool:
     return bool(text) and all(c in "0123456789abcdef" for c in text)
 
 
-def _got(ctx: FetchRun) -> tuple[Got, dict[str, Held]]:
-    """What the run must not get again (`Got`), and the store's rows (see `_held`).
+def _got(ctx: FetchRun) -> tuple[Got, dict[str, StoreRow]]:
+    """What the run must not get again (`Got`), and the store's rows (see `_store_rows`).
 
     Staged mail has no row field (a catalog merge would drop one), so the disk says.
     """
-    msgids, rows = _held(ctx.store_dir)
+    msgids, rows = _store_rows(ctx.store_dir)
     msgids |= _staged_msgids(ctx.staging_dir, ctx.provider)
     return Got(msgids, _duplicate_stems(ctx.duplicates_dir), ctx.provider), rows
 
@@ -365,7 +365,7 @@ def _discover_records(  # pylint: disable=too-many-locals
 
 
 def _mailbox_keys(
-    records: list[Record], rows: dict[str, Held], dest: Path, provider: Provider
+    records: list[Record], rows: dict[str, StoreRow], dest: Path, provider: Provider
 ) -> dict[str, str]:
     """Each record's manifest key, by native msgid (``message.mailbox_key``).
 
@@ -392,13 +392,13 @@ def _mailbox_keys(
 
 
 def _plan(
-    records: list[Record], ctx: FetchRun, rows: dict[str, Held]
+    records: list[Record], ctx: FetchRun, rows: dict[str, StoreRow]
 ) -> tuple[list[Row], list[Row]]:
     """Key each record and give it its staged path: ``(pending, linked)``.
 
     No thread is dropped (fetch files nothing); only a message keyed to a row the
     owner marked ``excluded`` is left out (`_pass` has already dropped one matching a
-    sender rule). ``rows`` is the store as ``_held`` returns
+    sender rule). ``rows`` is the store as ``_store_rows`` returns
     it. Each entry carries ``uid`` / ``folder`` / ``month``, its key, native ``msgid``
     and ``date``, its ``path`` under the staging dir, and ``shard_year`` when its key
     already has a row (a link writes back there).
@@ -413,8 +413,8 @@ def _plan(
     linked: list[Row] = []
     for rec in sorted(records, key=lambda r: r.internal_dt):
         id_ = keys[rec.msgid]
-        held = rows.get(id_)
-        if held is not None and held[0].get("excluded"):
+        found = rows.get(id_)
+        if found is not None and found[0].get("excluded"):
             continue
         dt = rec.internal_dt
         entry: Row = {
@@ -426,9 +426,9 @@ def _plan(
             "date": dt.isoformat(),
             "path": ctx.provider.staged_name(rec.thread_id, rec.msgid, dt),
         }
-        if held is not None:
-            entry["shard_year"] = held[1]
-        if held is not None and held[0].get("msgid") != rec.msgid:
+        if found is not None:
+            entry["shard_year"] = found[1]
+        if found is not None and found[0].get("msgid") != rec.msgid:
             linked.append(entry)
         else:
             pending.append(entry)
