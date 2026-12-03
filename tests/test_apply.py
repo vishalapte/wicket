@@ -5,10 +5,16 @@ Without ``--apply`` each writing verb is a dry run: it exits 0, says nothing was
 carries ``dry_run`` under ``--json`` and leaves every file as it was. With it the verb
 writes. ``--apply`` and ``--dry-run`` together are a usage error, exit 2. The flags' one
 home is ``wicket.lib.apply``.
+
+Which verbs those are is read from ``surface.jsonl``: each row whose ``kind`` is ``write``
+and whose api takes ``apply``. A verb added there is tested here without editing this file;
+only its arguments, which a person chooses, are written in ``CASES``.
 """
 
 from __future__ import annotations
 
+import importlib
+import inspect
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -25,7 +31,18 @@ Run = Callable[..., tuple[int, str, str]]
 ME = "you@gmail.com"
 DRY_RUN_LINE = "dry run: nothing written; pass --apply to write\n"
 
-# Every writing verb of the four nouns, as (main, argv) against the `home` fixture.
+
+def _apply_rows() -> list[dict[str, object]]:
+    """The ``surface.jsonl`` rows of the verbs that write only with ``--apply``."""
+    spec = Path(__file__).resolve().parents[1] / "surface.jsonl"
+    rows = [json.loads(line) for line in spec.read_text().splitlines() if line.strip()]
+    return [r for r in rows if r.get("kind") == "write" and "apply" in r["params"]]
+
+
+APPLY_ROWS = _apply_rows()
+APPLY_VERBS = sorted(str(row["id"]).replace(".", " ") for row in APPLY_ROWS)
+
+# Each --apply verb's arguments, as (main, argv) against the `home` fixture.
 CASES = {
     "alias create": (
         alias_cli.main,
@@ -78,6 +95,19 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def test_every_apply_verb_has_its_arguments() -> None:
+    """``CASES`` names exactly the verbs ``surface.jsonl`` says write only with ``--apply``."""
+    assert sorted(CASES) == APPLY_VERBS
+
+
+@pytest.mark.parametrize("row", APPLY_ROWS, ids=[str(r["id"]) for r in APPLY_ROWS])
+def test_the_api_writes_only_when_asked(row: dict[str, object]) -> None:
+    """Each such verb's api function takes ``apply``, and it defaults to ``False``."""
+    module, name = str(row["fn"]).rsplit(".", 1)
+    func = getattr(importlib.import_module(module), name)
+    assert inspect.signature(func).parameters["apply"].default is False
+
+
 def _argv(case: str, home: Path, *flags: str) -> tuple[Callable[..., int], list[str]]:
     main, argv = CASES[case]
     gmail = str(home / "gmail" / ME)
@@ -98,7 +128,7 @@ def _snapshot(home: Path) -> dict[str, object]:
     return seen
 
 
-@pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("case", APPLY_VERBS)
 def test_without_apply_nothing_is_written_and_the_run_says_so(
     case: str, home: Path, run_cli: Run
 ) -> None:
@@ -109,7 +139,7 @@ def test_without_apply_nothing_is_written_and_the_run_says_so(
     assert _snapshot(home) == before
 
 
-@pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("case", APPLY_VERBS)
 def test_dry_run_names_the_default(case: str, home: Path, run_cli: Run) -> None:
     before = _snapshot(home)
     code, out, err = run_cli(*_argv(case, home, "--dry-run", "--json"))
@@ -118,7 +148,7 @@ def test_dry_run_names_the_default(case: str, home: Path, run_cli: Run) -> None:
     assert _snapshot(home) == before
 
 
-@pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("case", APPLY_VERBS)
 def test_apply_writes(case: str, home: Path, run_cli: Run) -> None:
     before = _snapshot(home)
     code, out, err = run_cli(*_argv(case, home, "--apply", "--json"))
@@ -127,7 +157,7 @@ def test_apply_writes(case: str, home: Path, run_cli: Run) -> None:
     assert _snapshot(home) != before
 
 
-@pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("case", APPLY_VERBS)
 def test_apply_and_dry_run_together_exit_2_and_write_nothing(
     case: str, home: Path, run_cli: Run
 ) -> None:
