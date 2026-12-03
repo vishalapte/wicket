@@ -16,6 +16,7 @@ import re
 import socket
 import sys
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from queue import Queue
 from types import TracebackType
@@ -29,7 +30,7 @@ from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import fetch as fetch_lib
-from wicket.root.lib.fetch import ThreadContext, download
+from wicket.root.lib.fetch import Record, ThreadContext, download
 
 ME = "you@gmail.com"
 WORK = "work@corp.com"
@@ -482,14 +483,24 @@ def test_a_busy_routed_ingest_logs_ingest_busy_per_store_then_the_refusal(
     ]
 
 
+def _records(n: int) -> list[Record]:
+    """``n`` Gmail discovery records, one per message, in March 2024."""
+    dt = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
+    folder = GMAIL.all_mail or ""
+    return [
+        Record(str(i).encode(), f"18f{i}", "77", dt, f"<{i}@x>", dt, "", "", folder)
+        for i in range(n)
+    ]
+
+
 def test_fetch_events_carry_their_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``fetch.search`` from the worker: today's words, ``beyond_max`` only past --max."""
     env.configure_logging()
 
-    def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
-        return [], 10, 7
+    def discover(*_args: object, **_kw: object) -> tuple[list[Record], int, int]:
+        return _records(7), 10, 7
 
     monkeypatch.setattr(fetch_lib, "_discover_records", discover)
     ctx = ThreadContext(
@@ -540,7 +551,9 @@ def test_fetch_plan_and_month_carry_their_fields(
                 results_q.put(fetch_lib._Month(month, rows))
 
     monkeypatch.setattr(fetch_lib, "_got", lambda _ctx: (set(), {}))
-    monkeypatch.setattr(fetch_lib, "_discover_records", lambda *_a, **_k: ([], 3, 3))
+    monkeypatch.setattr(
+        fetch_lib, "_discover_records", lambda *_a, **_k: (_records(3), 3, 3)
+    )
     monkeypatch.setattr(fetch_lib, "_plan", lambda *_a: (pending, []))
     monkeypatch.setattr(fetch_lib, "_month_worker", worker)
     ctx = ThreadContext(

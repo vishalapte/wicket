@@ -314,11 +314,10 @@ def _got(ctx: ThreadContext) -> tuple[Got, dict[str, Held]]:
     return Got(msgids, _duplicate_stems(ctx.duplicates_dir), ctx.provider), rows
 
 
-def _discover_records(  # pylint: disable=too-many-arguments,too-many-locals
+def _discover_records(  # pylint: disable=too-many-locals
     credentials_path: Path,
     search: Search,
     done: Got | set[str],
-    limit: int | None,
     *,
     conn: imaplib.IMAP4_SSL | None = None,
     provider: Provider = GMAIL,
@@ -326,12 +325,13 @@ def _discover_records(  # pylint: disable=too-many-arguments,too-many-locals
     """One-connection discovery into raw per-message records.
 
     Returns ``(records, total_matches, unheld_count)``: a record for every match
-    whose msgid the store does not already hold or exclude, up to ``limit``,
-    and how many such matches there were before ``limit`` cut them. Uses ``conn``
-    when given (a no-filter run keeps one discovery connection), else opens its own
-    and logs it out. A provider with no all-mail folder is searched folder by folder
-    (`auth.folders`), each selected read-only; a message in two folders is one match,
-    found in the first.
+    whose msgid the store does not already hold or exclude, and how many such
+    matches there were. Every one is header-fetched and none is cut: the sender
+    rules read each one's ``From:`` and ``Subject:`` before ``--max`` counts
+    (`_pass`). Uses ``conn`` when given (a no-filter run keeps one discovery
+    connection), else opens its own and logs it out. A provider with no all-mail
+    folder is searched folder by folder (`auth.folders`), each selected read-only; a
+    message in two folders is one match, found in the first.
     """
     own = conn is None
     if conn is None:
@@ -349,9 +349,6 @@ def _discover_records(  # pylint: disable=too-many-arguments,too-many-locals
                     else:
                         located[msgid] = (folder, uid)
         new = [where for m, where in located.items() if m not in done]
-        unheld = len(new)
-        if limit is not None:
-            new = new[:limit]
         meta: dict[tuple[str, bytes], Meta] = {}
         for folder in visit(conn, provider, dict.fromkeys(f for f, _uid in new)):
             uids = [uid for f, uid in new if f == folder]
@@ -364,7 +361,7 @@ def _discover_records(  # pylint: disable=too-many-arguments,too-many-locals
         if own:
             logout_quietly(conn)
     records = [Record(uid, *meta[(f, uid)], f) for f, uid in new if (f, uid) in meta]
-    return records, total, unheld
+    return records, total, len(new)
 
 
 def _mailbox_keys(
@@ -400,8 +397,8 @@ def _plan(
     """Key each record and give it its staged path: ``(pending, linked)``.
 
     No thread is dropped (fetch files nothing); only a message keyed to a row the
-    owner marked ``excluded``, or one matching a sender rule (``ctx.excluded_senders``),
-    is left out. ``rows`` is the store as ``_held`` returns
+    owner marked ``excluded`` is left out (`_pass` has already dropped one matching a
+    sender rule). ``rows`` is the store as ``_held`` returns
     it. Each entry carries ``uid`` / ``folder`` / ``month``, its key, native ``msgid``
     and ``date``, its ``path`` under the staging dir, and ``shard_year`` when its key
     already has a row (a link writes back there).
@@ -415,8 +412,6 @@ def _plan(
     pending: list[Row] = []
     linked: list[Row] = []
     for rec in sorted(records, key=lambda r: r.internal_dt):
-        if sender_excluded(rec.sender, rec.subject, ctx.excluded_senders):
-            continue
         id_ = keys[rec.msgid]
         held = rows.get(id_)
         if held is not None and held[0].get("excluded"):
@@ -662,9 +657,12 @@ def _pass(
 ) -> tuple[dict[str, int], Halted | None]:
     """One fetch pass: discover, plan, link, retrieve bodies into staging.
 
-    ``conn`` is the run's discovery connection, or None to open one for this pass.
-    Returns the pass's counts and the HALT it stopped on (None when it ran clean).
-    A body written before a HALT stays staged: it is got, and ``ingest --staged``
+    A message a sender rule matches (``ctx.excluded_senders``, by its ``From:`` and
+    ``Subject:``) is dropped before ``limit`` (``--max``) cuts the rest, so it takes no
+    slot and is not counted in ``candidates``, the figure a no-filter run spends its
+    budget by. ``conn`` is the run's discovery connection, or None to open one for
+    this pass. Returns the pass's counts and the HALT it stopped on (None when it ran
+    clean). A body written before a HALT stays staged: it is got, and ``ingest --staged``
     files it.
     """
     counts = _counts()
@@ -674,7 +672,6 @@ def _pass(
             credentials_path,
             search + ctx.exclude,
             done,
-            limit,
             conn=conn,
             provider=ctx.provider,
         )
@@ -683,8 +680,14 @@ def _pass(
     except IMAP_FAILURES as exc:
         return counts, throttle_halt(credentials_path, "discovery", exc)
     got = total - unheld
-    candidates = unheld if limit is None else min(unheld, limit)
-    beyond = unheld - candidates if unheld > candidates else None
+    records = [
+        r
+        for r in records
+        if not sender_excluded(r.sender, r.subject, ctx.excluded_senders)
+    ]
+    candidates = len(records) if limit is None else min(len(records), limit)
+    beyond = len(records) - candidates or None
+    records = records[:candidates]
     logger.info(
         "[search] %s matched: %s got, %s to fetch%s",
         total,

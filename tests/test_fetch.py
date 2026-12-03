@@ -295,9 +295,11 @@ def test_got_counts_every_got_match_when_max_caps_the_rest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """10 matches, 7 not got, --max 2: got is 3, not 10 - 2."""
+    dt = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
+    seven = [_rec(str(n).encode(), f"18f{n}", "77", dt, f"<{n}@x>") for n in range(7)]
 
     def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
-        return [], 10, 7
+        return list(seven), 10, 7
 
     monkeypatch.setattr(fetch_lib, "_discover_records", discover)
     ctx = _context(tmp_path, tmp_path, dry_run=True)

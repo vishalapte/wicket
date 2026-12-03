@@ -325,7 +325,6 @@ def test_fetch_finds_a_message_in_two_folders_once(account: Path) -> None:
         account,
         FASTMAIL.year_search(2026),
         set(),
-        None,
         conn=_imap(FakeFastmail()),
         provider=FASTMAIL,
     )

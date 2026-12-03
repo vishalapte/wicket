@@ -19,6 +19,7 @@ from typing import cast
 
 import pytest
 
+import wicket.root.lib.fetch as fetch_lib
 import wicket.root.lib.ingest as ingest_lib
 from wicket import env
 from wicket.env import BadMap
@@ -35,12 +36,7 @@ from wicket.exclusions import (
 from wicket.manifest import load_store, shard_path, write_shard
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
-from wicket.root.lib.fetch import (
-    Record,
-    ThreadContext,
-    _fetch_plan_metadata_batch,
-    _plan,
-)
+from wicket.root.lib.fetch import Record, ThreadContext, _fetch_plan_metadata_batch
 
 ME = "you@gmail.com"
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
@@ -172,11 +168,11 @@ def test_planning_reads_each_messages_from_address_and_subject() -> None:
 
 
 def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ctx = ThreadContext(
         dest=tmp_path,
-        dry_run=False,
+        dry_run=True,
         store_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
@@ -198,9 +194,119 @@ def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
         ),
         Record(b"2", "18f3", "78", dt, "<b@x>", dt, "a@acme.com", "hello", folder),
     ]
-    pending, linked = _plan(records, ctx, {})
-    assert [e["msgid"] for e in pending] == ["18f3"]
-    assert linked == []
+    monkeypatch.setattr(
+        fetch_lib, "_discover_records", lambda *_a, **_k: (records, 2, 2)
+    )
+    counts, _halt = fetch_lib._pass(
+        conn=None,
+        search=GMAIL.raw_search("q"),
+        ctx=ctx,
+        credentials_path=tmp_path / "imap.json",
+        limit=None,
+        threads=1,
+    )
+    assert (counts["candidates"], counts["pending"], counts["linked"]) == (1, 1, 0)
+
+
+# Four messages, oldest first: UIDs 1 and 2 are from example.net, which a sender rule
+# excludes; 3 and 4 are not. Each is in the year given; UID order is arrival order.
+NEWS = (SenderRule("example.net", None),)
+FOUR = {
+    1: (2026, "news@example.net"),
+    2: (2026, "news@example.net"),
+    3: (2026, "a@example.org"),
+    4: (2025, "b@example.org"),
+}
+
+
+class _Mailbox:
+    """Answers SEARCH (``ALL``, or one year's), the msgid FETCH and the header FETCH."""
+
+    def __init__(self, messages: dict[int, tuple[int, str]]) -> None:
+        self.messages = messages
+
+    def uid(self, command: str, *args: str) -> tuple[str, Sequence[object]]:
+        """``UID SEARCH`` or ``UID FETCH`` over ``messages``."""
+        if command == "SEARCH":
+            year = None if args[0] == "ALL" else int(args[-1].strip('"')[6:10])
+            found = [u for u, (y, _s) in self.messages.items() if year in (None, y)]
+            return "OK", [" ".join(map(str, found)).encode()]
+        uids = [int(u) for u in args[0].split(",")]
+        if args[1] == "(X-GM-MSGID)":
+            return "OK", [f"{u} (X-GM-MSGID {1000 + u} UID {u})".encode() for u in uids]
+        out: list[object] = []
+        for u in uids:
+            year, sender = self.messages[u]
+            meta = (
+                f"{u} (UID {u} X-GM-MSGID {1000 + u} X-GM-THRID {2000 + u} "
+                f'INTERNALDATE "0{u}-Mar-{year} 09:00:00 +0000" '
+                "BODY[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)] {1}"
+            ).encode()
+            header = (
+                f"From: {sender}\r\nSubject: s\r\nMessage-ID: <m{u}@example.com>\r\n"
+                f"Date: 0{u} Mar {year} 09:00:00 +0000\r\n\r\n"
+            ).encode()
+            out += [(meta, header), b")"]
+        return "OK", out
+
+    def logout(self) -> tuple[str, list[bytes]]:
+        """Nothing to close."""
+        return "BYE", [b""]
+
+
+def _news_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    messages: dict[int, tuple[int, str]],
+) -> ThreadContext:
+    """A dry run's context with the NEWS rule, over a fake mailbox of ``messages``."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    monkeypatch.setattr(
+        fetch_lib,
+        "open_mailbox",
+        lambda *_a, **_k: cast(imaplib.IMAP4_SSL, _Mailbox(messages)),
+    )
+    return ThreadContext(
+        dest=tmp_path / "messages",
+        dry_run=True,
+        store_dir=tmp_path / "manifest",
+        staging_dir=tmp_path / "staging",
+        duplicates_dir=tmp_path / ".duplicates",
+        excluded_senders=NEWS,
+    )
+
+
+@pytest.mark.parametrize(
+    ("limit", "candidates", "pending"), [(None, 2, 2), (2, 2, 2), (1, 1, 1)]
+)
+def test_max_counts_only_messages_a_sender_rule_leaves_in(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int | None,
+    candidates: int,
+    pending: int,
+) -> None:
+    three = {u: FOUR[u] for u in (1, 2, 3)} | {4: (2026, "b@example.org")}
+    ctx = _news_run(tmp_path, monkeypatch, three)
+    stats = fetch_lib.download(
+        search=("ALL",), ctx=ctx, credentials_path=tmp_path / "imap.json", limit=limit
+    )
+    assert (stats["candidates"], stats["pending"]) == (candidates, pending)
+
+
+def test_excluded_mail_does_not_spend_a_whole_mailbox_runs_max(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _news_run(tmp_path, monkeypatch, FOUR)
+    stats = fetch_lib.download_years(
+        ctx=ctx,
+        credentials_path=tmp_path / "imap.json",
+        limit=2,
+        years=[2026, 2025],
+    )
+    passes = cast(list[dict[str, object]], stats["passes"])
+    assert [(p["year"], p["candidates"]) for p in passes] == [(2026, 1), (2025, 1)]
+    assert stats["pending"] == 2  # UIDs 3 and 4
 
 
 # --- ingest -------------------------------------------------------------------------
