@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import wicket.root.lib.ingest as ingest_lib
+from tests.conftest import eml
 from wicket.manifest import Row, load_store, message_files, shard_path, write_shard
 from wicket.root.lib.ingest import Target, ingest_folder
 
@@ -29,15 +30,6 @@ def _target(root: Path, account: str = ME) -> Target:
         store_dir=root / account / "manifest",
         messages_dir=root / account / "messages",
         account=account,
-    )
-
-
-def _eml(folder: Path, name: str, *, frm: str, to: str) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{name}.eml").write_text(
-        f"Message-ID: <{name}@test>\nFrom: {frm}\nTo: {to}\n"
-        f"Date: Mon, 06 Jul 2026 09:00:00 +0000\nSubject: {name}\n\nbody\n",
-        encoding="utf-8",
     )
 
 
@@ -84,7 +76,7 @@ def test_a_message_the_store_observed_joins_its_thread(tmp_path: Path) -> None:
         },
     }
     write_shard(shard_path(target.store_dir, 2026), observed)
-    _eml(tmp_path / "src", "reply", frm="a@acme.com", to=ME)
+    eml(tmp_path / "src", "reply", frm="a@acme.com", to=ME)
     rows = _filed(tmp_path)
     assert rows["reply@test"]["thread_id"] == "1765"
 
@@ -100,7 +92,7 @@ def test_an_excluded_row_is_skipped_counted_and_kept_at_the_source(
         "excluded": "owner deleted 2026-10-01",
     }
     write_shard(shard_path(target.store_dir, 2026), {"dup@test": row})
-    _eml(tmp_path / "src", "dup", frm="news@spam.com", to=ME)
+    eml(tmp_path / "src", "dup", frm="news@spam.com", to=ME)
     trashed: list[list[Path]] = []
 
     def trash(paths: list[Path]) -> int:

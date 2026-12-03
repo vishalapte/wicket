@@ -20,7 +20,7 @@ import wicket.__main__ as root
 import wicket.exclude.__main__ as exclude_cli
 import wicket.root.lib.fetch as fetch_lib
 import wicket.root.lib.ingest as ingest_lib
-from wicket import env
+from tests.conftest import ME
 from wicket.errors import ApiError
 from wicket.exclusions import (
     excluded_for,
@@ -32,28 +32,14 @@ from wicket.manifest import load_store, read_index, shard_path, write_shard
 from wicket.provider import FASTMAIL, GMAIL
 from wicket.root import api as root_api
 
-ME = "you@gmail.com"
 LIST = "made-of-meat.googlegroups.com"
 Run = Callable[..., tuple[int, str, str]]
 
 
 @pytest.fixture(name="mail")
-def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A mail root with ME's store and a ``travel`` bucket; ME's account folder links Gmail."""
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
+def _mail(mail: Path) -> Path:
+    """The shared mail root plus a ``travel`` bucket."""
     (mail / "travel").mkdir()
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
-    folder = tmp_path / "wicket" / "accounts" / ME
-    folder.mkdir(parents=True)
-    login = tmp_path / "gmail" / ME / "imap.json"
-    login.parent.mkdir(parents=True)
-    login.write_text(json.dumps({"email": ME, "app_password": "pw"}), encoding="utf-8")
-    (folder / "imap.json").symlink_to(login)
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    monkeypatch.delenv(env.EXCLUDED_LISTS_ENV_VAR, raising=False)
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     return mail
 
 

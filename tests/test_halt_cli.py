@@ -86,11 +86,6 @@ def test_halt_verbs_return_the_type_they_declare(verb: str) -> None:
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
 
 
-def test_halt_output_publishes_one_schema_per_verb() -> None:
-    phases = sorted(str(params["phase"]) for params, _ in cli.output())
-    assert phases == sorted(api.VERBS)
-
-
 def test_the_root_lists_the_halt_noun() -> None:
     """A bare `python -m wicket` prints every noun in `commands()` (test_cli runs it)."""
     assert "halt" in dict(root.commands())

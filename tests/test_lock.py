@@ -13,28 +13,19 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
+from tests.conftest import ME, eml
 from wicket import env
 from wicket.root import api as root_api
 from wicket.root.lib.ingest import Target, ingest_folder, ingest_routed
 
-ME = "you@gmail.com"
 WORK = "work@corp.com"
 
 
 @pytest.fixture(name="mail")
-def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A mail root with two stores, and credentials for the first."""
-    mail = tmp_path / "mail"
+def _mail(mail: Path) -> Path:
+    """The shared mail root plus ``WORK``'s store, each store with its manifest dir."""
     for account in (ME, WORK):
         (mail / account / "manifest").mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    creds = tmp_path / "gmail" / ME / "imap.json"
-    creds.parent.mkdir(parents=True)
-    creds.write_text(f'{{"email": "{ME}", "app_password": "pw"}}')
-    (tmp_path / "wicket" / "accounts" / ME).mkdir(parents=True)
-    (tmp_path / "wicket" / "accounts" / ME / "imap.json").symlink_to(creds)
     return mail
 
 
@@ -97,15 +88,6 @@ def test_catalog_locks_the_store_dir_it_writes(mail: Path, tmp_path: Path) -> No
             )
 
 
-def _eml(folder: Path, name: str, *, frm: str, to: str) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{name}.eml").write_text(
-        f"Message-ID: <{name}@test>\nFrom: {frm}\nTo: {to}\n"
-        f"Date: Mon, 06 Jul 2026 09:00:00 +0000\nSubject: {name}\n\nbody\n",
-        encoding="utf-8",
-    )
-
-
 def _target(mail: Path, account: str) -> Target:
     return Target(
         store_dir=mail / account / "manifest",
@@ -121,7 +103,7 @@ def _owner(address: str) -> str | None:
 def test_single_target_ingest_refuses_a_locked_store(
     mail: Path, tmp_path: Path
 ) -> None:
-    _eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
+    eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
     with env.store_lock(mail / ME / "manifest"):
         with pytest.raises(env.StoreBusy):
             ingest_folder(
@@ -134,8 +116,8 @@ def test_routed_ingest_skips_and_names_a_busy_store_and_files_the_rest(
     mail: Path, tmp_path: Path
 ) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
-    _eml(src, "b", frm="them@acme.com", to=WORK)
+    eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "b", frm="them@acme.com", to=WORK)
     with env.store_lock(mail / WORK / "manifest"):
         stats = ingest_routed(
             src=src,
@@ -151,7 +133,7 @@ def test_routed_ingest_skips_and_names_a_busy_store_and_files_the_rest(
 def test_the_ingest_face_names_a_busy_store_and_exits_2(
     mail: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _eml(tmp_path / "src", "b", frm="them@acme.com", to=WORK)
+    eml(tmp_path / "src", "b", frm="them@acme.com", to=WORK)
     argv = ["ingest", "--src", str(tmp_path / "src"), "--no-delete"]
     with env.store_lock(mail / WORK / "manifest"):
         code = root.main(argv)

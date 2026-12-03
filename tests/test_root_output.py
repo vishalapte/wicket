@@ -20,12 +20,12 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
+from tests.conftest import ME
 from wicket import auth, env
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import report as report_lib
 
-ME = "you@gmail.com"
 WORK = "work@corp.com"
 
 Run = Callable[..., tuple[int, str, str]]
@@ -43,26 +43,6 @@ FIX_NO_CREDENTIALS = (
     "credential file. If the message names a malformed file, it must hold "
     '{"email": ..., "app_password": ...}: correct it, or remove it and seed it again.\n'
 )
-
-
-@pytest.fixture(name="mail")
-def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A mail root with one store, its account folder and imap.json link, and credentials."""
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    (tmp_path / "gmail" / ME).mkdir(parents=True)
-    (tmp_path / "gmail" / ME / "imap.json").write_text(
-        f'{{"email": "{ME}", "app_password": "pw"}}', encoding="utf-8"
-    )
-    (tmp_path / "wicket" / "accounts" / ME).mkdir(parents=True)
-    (tmp_path / "wicket" / "accounts" / ME / "imap.json").symlink_to(
-        tmp_path / "gmail" / ME / "imap.json"
-    )
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    return mail
 
 
 def _creds_link(tmp_path: Path) -> Path:

@@ -59,11 +59,6 @@ def test_store_verbs_return_the_type_they_declare(verb: str, root: Path) -> None
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
 
 
-def test_store_output_publishes_one_schema_per_verb() -> None:
-    phases = sorted(str(params["phase"]) for params, _ in cli.output())
-    assert phases == sorted(api.VERBS)
-
-
 def test_create_adds_to_an_existing_store_in_both_files(root: Path) -> None:
     result = api.create_store("travel", from_=["ba.com"], to=["ba@xcv.org"], apply=True)
     assert result == {

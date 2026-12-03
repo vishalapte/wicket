@@ -13,7 +13,6 @@ from typing import Any, get_type_hints
 import pytest
 
 import wicket.schema
-from wicket import __main__ as cli
 from wicket import env
 from wicket.root import api
 from wicket.root.lib import catalog as catalog_lib
@@ -77,8 +76,3 @@ def test_root_verbs_return_the_type_they_declare(verb: str) -> None:
     fn = api.VERBS[verb]
     result = fn(**SAMPLES[verb])
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
-
-
-def test_root_output_publishes_one_schema_per_verb() -> None:
-    phases = sorted(str(params["phase"]) for params, _ in cli.output())
-    assert phases == sorted(api.VERBS)

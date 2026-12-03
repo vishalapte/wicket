@@ -62,12 +62,6 @@ def test_account_verbs_return_the_type_they_declare(verb: str, config: Path) -> 
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
 
 
-def test_account_output_publishes_one_schema_per_verb() -> None:
-    assert sorted(str(params["phase"]) for params, _ in cli.output()) == sorted(
-        api.VERBS
-    )
-
-
 def test_the_root_lists_the_account_noun() -> None:
     assert "account" in dict(root.commands())
 

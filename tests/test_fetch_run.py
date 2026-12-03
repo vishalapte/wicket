@@ -19,13 +19,12 @@ import pytest
 
 import wicket.__main__ as root
 import wicket.root.lib.fetch as fetch_lib
+from tests.conftest import ME
 from wicket import auth, env
 from wicket.errors import ApiError
 from wicket.manifest import Row, read_index
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
-
-ME = "you@gmail.com"
 
 
 @pytest.fixture(autouse=True)
@@ -488,20 +487,8 @@ def test_a_rejected_search_halts_the_pass(tmp_path: Path) -> None:
 # --- the api and the face -------------------------------------------------------
 
 
-@pytest.fixture(name="account")
-def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    (tmp_path / "wicket" / "accounts" / ME).mkdir(parents=True)
-    (tmp_path / "wicket" / "accounts" / ME / "imap.json").symlink_to(_creds(tmp_path))
-    return mail
-
-
 def test_the_api_runs_years_with_no_filter_and_logs_counts_only(
-    account: Path, monkeypatch: pytest.MonkeyPatch
+    mail: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     this = datetime.now().year  # the api runs on the real clock
     years = Years(monkeypatch, {this: [3]})
@@ -526,9 +513,9 @@ def _log_bodies(path: Path) -> list[str]:
 
 
 def test_a_years_run_logs_start_year_and_end_with_their_fields(
-    account: Path, monkeypatch: pytest.MonkeyPatch
+    mail: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    del account
+    del mail
     Years(monkeypatch, {2024: [3]})
     root_api.fetch(ME, options=root_api.FetchOptions(years=[2024]))
     log = Path(os.environ["XDG_STATE_HOME"]) / "wicket" / "log" / f"{ME}.log"
@@ -541,9 +528,9 @@ def test_a_years_run_logs_start_year_and_end_with_their_fields(
 
 
 def test_a_dry_run_logs_its_events_to_wicket_log_alone_with_dry_run(
-    account: Path, monkeypatch: pytest.MonkeyPatch
+    mail: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    del account
+    del mail
     env.configure_logging()
     Years(monkeypatch, {2024: [3]})
     root_api.fetch(ME, options=root_api.FetchOptions(years=[2024], dry_run=True))
@@ -664,7 +651,7 @@ def test_the_face_exits_2_when_the_api_raises_halted(
 
 
 def test_catalog_maps_a_timeout_to_a_throttle_halt_and_exits_2(
-    account: Path,
+    mail: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -688,7 +675,7 @@ def test_catalog_maps_a_timeout_to_a_throttle_halt_and_exits_2(
     assert f"python -m wicket.halt clear --mail-account {ME}" in err
 
 
-def test_catalog_opens_no_year_past_the_stop(account: Path, tmp_path: Path) -> None:
+def test_catalog_opens_no_year_past_the_stop(mail: Path, tmp_path: Path) -> None:
 
     auth.write_halt(_creds(tmp_path), "an earlier year")
     # Refused, not "could not reach": the autouse fake would raise OSError on connect.

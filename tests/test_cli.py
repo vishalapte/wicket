@@ -92,6 +92,7 @@ def _reading_commands() -> list[tuple[str, str]]:
 
 NODES = _nodes()
 WITH_VERBS = [node for node in NODES if _verbs(node)]
+NOUNS = [node for node in [root, *NODES] if _verbs(node)]
 VERBS = [(node, verb) for node in NODES for verb in _verbs(node).values()]
 REQUIRING = [(node, verb) for node, verb in VERBS if _requires(verb)]
 READS = _reading_commands()
@@ -117,6 +118,13 @@ def test_an_unknown_verb_is_named_as_one(node: ModuleType, run_cli: Run) -> None
     last = err.rstrip().splitlines()[-1]
     assert last.startswith(f"{node.parser().prog}: error: unknown verb 'no-such-verb'")
     assert "argument phase" not in err
+
+
+@pytest.mark.parametrize("node", NOUNS, ids=[n.__name__ for n in NOUNS])
+def test_output_publishes_one_schema_per_verb(node: ModuleType) -> None:
+    """A noun's ``output()`` names one phase for each verb in its api's ``VERBS``."""
+    phases = sorted(str(params["phase"]) for params, _ in node.output())
+    assert phases == sorted(node.api.VERBS)
 
 
 @pytest.mark.parametrize(

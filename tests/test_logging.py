@@ -24,6 +24,7 @@ from types import TracebackType
 import pytest
 
 import wicket.halt.__main__ as halt_cli
+from tests.conftest import ME
 from wicket import auth, env
 from wicket.errors import ApiError
 from wicket.manifest import read_index
@@ -33,7 +34,6 @@ from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import fetch as fetch_lib
 from wicket.root.lib.fetch import FetchRun, Record, download
 
-ME = "you@gmail.com"
 WORK = "work@corp.com"
 
 HEADER = re.compile(
@@ -318,19 +318,9 @@ def test_halt_clear_all_names_each_account(
 
 
 @pytest.fixture(name="mail")
-def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A mail root with this account's store and its imap.json link to Gmail."""
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    (mail / WORK).mkdir(parents=True)
-    target = tmp_path / "gmail" / ME / "imap.json"
-    target.parent.mkdir(parents=True)
-    target.write_text(f'{{"email": "{ME}", "app_password": "pw"}}', encoding="utf-8")
-    link = tmp_path / "wicket" / "accounts" / ME / "imap.json"
-    link.parent.mkdir(parents=True)
-    link.symlink_to(target)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
+def _mail(mail: Path) -> Path:
+    """The shared mail root plus ``WORK``'s store."""
+    (mail / WORK).mkdir()
     return mail
 
 

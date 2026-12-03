@@ -18,7 +18,7 @@ from typing import cast
 
 import pytest
 
-from wicket import env
+from tests.conftest import ME
 from wicket.manifest import Row, load_store, merge_catalog, message_files
 from wicket.message import attachment_names, message_date, message_stem
 from wicket.provider import GMAIL
@@ -27,7 +27,6 @@ from wicket.root.lib import ingest as ingest_lib
 from wicket.root.lib.catalog import _attachments, _fetch_rows_batch
 from wicket.root.lib.ingest import Target, ingest_folder
 
-ME = "you@gmail.com"
 DATE = "Mon, 06 Jul 2026 09:00:00 +0000"
 HAS_FLAGS = hasattr(os, "chflags") and hasattr(stat, "UF_IMMUTABLE")
 
@@ -268,15 +267,6 @@ def test_a_file_no_row_names_is_taken_by_the_row_not_overwritten(
 
 
 # --- ingest --staged -----------------------------------------------------------
-
-
-@pytest.fixture(name="mail")
-def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    return mail
 
 
 def _stage(mail: Path, msgid: str, raw: bytes) -> Path:

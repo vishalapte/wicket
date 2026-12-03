@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import eml
 from wicket import env
 from wicket.env import account_of
 from wicket.errors import BAD_REQUEST, ApiError
@@ -50,22 +51,6 @@ def _account_for(accounts: set[str] | None = None) -> AccountFor:
     return lambda address: account_of(address, ALIASES, live)
 
 
-def _eml(folder: Path, name: str, *, frm: str, to: str, cc: str = "") -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{name}.eml"
-    headers = [
-        f"Message-ID: <{name}@test>",
-        f"From: {frm}",
-        f"To: {to}",
-        "Date: Mon, 06 Jul 2026 09:00:00 +0000",
-        f"Subject: {name}",
-    ]
-    if cc:
-        headers.insert(3, f"Cc: {cc}")
-    path.write_text("\n".join(headers) + "\n\nbody\n", encoding="utf-8")
-    return path
-
-
 def _target(
     root: Path, account: str = ME, *, labels: list[str] | None = None
 ) -> Target:
@@ -90,9 +75,9 @@ def _parsed(folder: Path) -> list[dict[str, object]]:
 def test_guard_refuses_when_the_folder_belongs_to_another_account(
     tmp_path: Path,
 ) -> None:
-    _eml(tmp_path, "a", frm="them@acme.com", to="work@corp.com")
-    _eml(tmp_path, "b", frm="them@acme.com", to="work@corp.com")
-    _eml(tmp_path, "c", frm="them@acme.com", to=ME)
+    eml(tmp_path, "a", frm="them@acme.com", to="work@corp.com")
+    eml(tmp_path, "b", frm="them@acme.com", to="work@corp.com")
+    eml(tmp_path, "c", frm="them@acme.com", to=ME)
 
     complaint = check_account_matches(_parsed(tmp_path), ME, _account_for())
     assert complaint is not None
@@ -102,9 +87,9 @@ def test_guard_refuses_when_the_folder_belongs_to_another_account(
 
 
 def test_guard_allows_the_account_the_folder_is_addressed_to(tmp_path: Path) -> None:
-    _eml(tmp_path, "a", frm="them@acme.com", to="work@corp.com")
-    _eml(tmp_path, "b", frm="them@acme.com", to=ME)
-    _eml(tmp_path, "c", frm="them@acme.com", to=ME)
+    eml(tmp_path, "a", frm="them@acme.com", to="work@corp.com")
+    eml(tmp_path, "b", frm="them@acme.com", to=ME)
+    eml(tmp_path, "c", frm="them@acme.com", to=ME)
 
     assert check_account_matches(_parsed(tmp_path), ME, _account_for()) is None
 
@@ -112,27 +97,27 @@ def test_guard_allows_the_account_the_folder_is_addressed_to(tmp_path: Path) -> 
 def test_guard_counts_a_burner_for_the_account_that_owns_it(tmp_path: Path) -> None:
     # Addressed to a burner, so the naive read is "not for you@gmail.com at all";
     # the alias map says otherwise, and the guard must not fire.
-    _eml(tmp_path, "a", frm="them@acme.com", to="burner@duck.com")
-    _eml(tmp_path, "b", frm="them@acme.com", to="burner@duck.com")
+    eml(tmp_path, "a", frm="them@acme.com", to="burner@duck.com")
+    eml(tmp_path, "b", frm="them@acme.com", to="burner@duck.com")
 
     assert check_account_matches(_parsed(tmp_path), ME, _account_for()) is None
 
 
 def test_guard_counts_cc_not_just_to(tmp_path: Path) -> None:
-    _eml(tmp_path, "a", frm="them@acme.com", to="x@acme.com", cc="work@corp.com")
+    eml(tmp_path, "a", frm="them@acme.com", to="x@acme.com", cc="work@corp.com")
     complaint = check_account_matches(_parsed(tmp_path), ME, _account_for())
     assert complaint is not None and "work@corp.com" in str(complaint)
 
 
 def test_guard_is_silent_when_no_recipient_is_a_known_account(tmp_path: Path) -> None:
     # Nothing to compare against: the map cannot say this folder is misdirected.
-    _eml(tmp_path, "a", frm="them@acme.com", to="stranger@nowhere.com")
+    eml(tmp_path, "a", frm="them@acme.com", to="stranger@nowhere.com")
     assert check_account_matches(_parsed(tmp_path), ME, _account_for(set())) is None
 
 
 def test_ingest_folder_refuses_a_mismatch_and_force_overrides(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to="work@corp.com")
+    eml(src, "a", frm="them@acme.com", to="work@corp.com")
     target = _target(tmp_path)
 
     with pytest.raises(ValueError, match="account mismatch"):
@@ -151,7 +136,7 @@ def test_ingest_folder_refuses_a_mismatch_and_force_overrides(tmp_path: Path) ->
 
 def test_ingest_is_idempotent(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
 
     assert (
@@ -167,21 +152,21 @@ def test_a_re_run_counts_what_it_skipped(tmp_path: Path) -> None:
     # that trashes every source file while adding fewer rows than it read is
     # indistinguishable from one that lost mail.
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
-    _eml(src, "b", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "b", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
 
     first = ingest_folder(src=src, target=target, account_for=_account_for())
     assert (first["added"], first["skipped"]) == (2, 0)
 
-    _eml(src, "c", frm="them@acme.com", to=ME)
+    eml(src, "c", frm="them@acme.com", to=ME)
     again = ingest_folder(src=src, target=target, account_for=_account_for())
     assert (again["unique"], again["added"], again["skipped"]) == (3, 1, 2)
 
 
 def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
 
     stats = ingest_folder(
         src=src, target=_target(tmp_path), account_for=_account_for(), dry_run=True
@@ -216,7 +201,7 @@ def test_an_observed_row_gets_the_file_and_keeps_its_observation(
     # The Gmail store has a catalog row for every message, downloaded or not. Such
     # a row is not a copy: skipping the message and trashing its source lost it.
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
     _observed(target, 2025)  # catalog's shard (INTERNALDATE), not the Date header's
 
@@ -235,7 +220,7 @@ def test_an_observed_row_gets_the_file_and_keeps_its_observation(
 
 def test_a_row_whose_file_is_gone_is_restored_at_its_stem(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
     ingest_folder(src=src, target=target, account_for=_account_for())
     row = load_store(target.store_dir)["a@test"]
@@ -250,7 +235,7 @@ def test_a_row_whose_file_is_gone_is_restored_at_its_stem(tmp_path: Path) -> Non
 
 def test_an_id_held_in_either_shard_is_skipped(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
     ingest_folder(src=src, target=target, account_for=_account_for())
     _observed(target, 2027)  # a later shard's unarchived copy wins the id map
@@ -314,8 +299,8 @@ def _routed(tmp_path: Path, **kw: object) -> dict[str, object]:
 
 def test_routing_splits_a_mixed_folder_by_account(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
-    _eml(src, "b", frm="them@acme.com", to=WORK)
+    eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "b", frm="them@acme.com", to=WORK)
 
     stats = _routed(tmp_path, to_trash=False)
     by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
@@ -326,7 +311,7 @@ def test_a_thread_is_not_split_across_accounts(tmp_path: Path) -> None:
     # Root is to WORK; the reply cc's ME. Per-message routing would tear the
     # thread in half; per-thread routing keeps it whole, in WORK's store.
     src = tmp_path / "src"
-    _eml(src, "root", frm="them@acme.com", to=WORK)
+    eml(src, "root", frm="them@acme.com", to=WORK)
     reply = src / "reply.eml"
     reply.write_text(
         "Message-ID: <reply@test>\n"
@@ -347,7 +332,7 @@ def test_a_thread_is_not_split_across_accounts(tmp_path: Path) -> None:
 
 def test_a_wildcard_alias_routes_to_its_bucket(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="deals@shop.com", to="anything@shop.you.com")
+    eml(src, "a", frm="deals@shop.com", to="anything@shop.you.com")
 
     stats = _routed(tmp_path, to_trash=False)
     by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
@@ -356,7 +341,7 @@ def test_a_wildcard_alias_routes_to_its_bucket(tmp_path: Path) -> None:
 
 def test_unclaimed_mail_is_left_alone(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to="stranger@nowhere.com")
+    eml(src, "a", frm="them@acme.com", to="stranger@nowhere.com")
 
     stats = _routed(tmp_path, to_trash=False)
     assert stats["added"] == 0
@@ -366,7 +351,7 @@ def test_unclaimed_mail_is_left_alone(tmp_path: Path) -> None:
 
 def test_a_bucket_without_a_store_is_not_a_destination(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="deals@shop.com", to="anything@shop.you.com")
+    eml(src, "a", frm="deals@shop.com", to="anything@shop.you.com")
 
     # "shopping" is in the alias map but has no store dir: it must not be created.
     targets = {a: _target(tmp_path / "mail", account=a) for a in (ME, WORK)}
@@ -390,8 +375,8 @@ def test_archived_sources_are_trashed_and_unrouted_ones_are_not(
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
     src = tmp_path / "src"
-    _eml(src, "mine", frm="them@acme.com", to=ME)
-    _eml(src, "orphan", frm="them@acme.com", to="stranger@nowhere.com")
+    eml(src, "mine", frm="them@acme.com", to=ME)
+    eml(src, "orphan", frm="them@acme.com", to="stranger@nowhere.com")
 
     stats = _routed(tmp_path, to_trash=True)
     assert stats["trashed"] == 1
@@ -406,7 +391,7 @@ def test_an_unrouted_message_a_store_holds_is_trashed(
     """Owner, 2026-11-04: an export's already-archived copies go to the Trash."""
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     first = tmp_path / "first"
-    _eml(first, "known", frm="them@acme.com", to="stranger@nowhere.com")
+    eml(first, "known", frm="them@acme.com", to="stranger@nowhere.com")
     ingest_folder(
         src=first,
         target=_target(tmp_path / "mail", account=ME),
@@ -414,8 +399,8 @@ def test_an_unrouted_message_a_store_holds_is_trashed(
         force=True,
     )
     src = tmp_path / "src"
-    _eml(src, "known", frm="them@acme.com", to="stranger@nowhere.com")
-    _eml(src, "orphan", frm="them@acme.com", to="stranger@nowhere.com")
+    eml(src, "known", frm="them@acme.com", to="stranger@nowhere.com")
+    eml(src, "orphan", frm="them@acme.com", to="stranger@nowhere.com")
 
     stats = _routed(tmp_path, to_trash=True)
     assert (stats["unrouted"], stats["unrouted_held"], stats["trashed"]) == (2, 1, 1)
@@ -429,7 +414,7 @@ def test_dry_run_trashes_nothing(
 ) -> None:
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     src = tmp_path / "src"
-    _eml(src, "mine", frm="them@acme.com", to=ME)
+    eml(src, "mine", frm="them@acme.com", to=ME)
 
     stats = _routed(tmp_path, dry_run=True, to_trash=True)
     assert stats["trashable"] == 1 and stats["trashed"] == 0
@@ -447,7 +432,7 @@ def _archived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     src = tmp_path / "export"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
     root_api.ingest_root(mail_account=ME, src=src, no_delete=True)
     held = list(message_files(mail / ME / "messages").values())
     assert len(held) == 1
@@ -484,7 +469,7 @@ def test_a_src_inside_the_mail_root_is_refused(
 def test_a_src_beside_the_mail_root_is_ingested(archived: Path, tmp_path: Path) -> None:
     """A sibling whose name starts like the mail root's is not inside it."""
     src = tmp_path / "mail-export"
-    _eml(src, "b", frm="them@acme.com", to=ME)
+    eml(src, "b", frm="them@acme.com", to=ME)
     result = root_api.ingest_root(mail_account=ME, src=src)
     assert result["added"] == 1
     assert archived.exists()
@@ -568,7 +553,7 @@ def test_mail_you_sent_routes_to_the_account_you_sent_it_from(tmp_path: Path) ->
     # Every recipient is a counterparty, so a recipients-only tally would strand
     # this thread. The sender is the owner.
     src = tmp_path / "src"
-    _eml(src, "a", frm=ME, to="client@acme.com")
+    eml(src, "a", frm=ME, to="client@acme.com")
 
     stats = _routed(tmp_path, to_trash=False)
     by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
@@ -594,7 +579,7 @@ def test_the_mailbox_wins_over_a_counterparty_route(tmp_path: Path) -> None:
     # back into the mailbox's manifest, and it would live in two stores forever.
     # Topical grouping of mailbox-owned mail is a view, never a relocation.
     src = tmp_path / "src"
-    _eml(src, "a", frm="offers@ikea.com", to=ME)
+    eml(src, "a", frm="offers@ikea.com", to=ME)
 
     targets = {a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS}
     stats = ingest_routed(
@@ -610,7 +595,7 @@ def test_the_mailbox_wins_over_a_counterparty_route(tmp_path: Path) -> None:
 
 def test_a_counterparty_route_matches_a_subdomain(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="hello@mail.thuma.co", to="kaveri@hey.com")
+    eml(src, "a", frm="hello@mail.thuma.co", to="kaveri@hey.com")
 
     targets = {a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS}
     stats = ingest_routed(
@@ -629,7 +614,7 @@ def test_a_counterparty_route_matches_a_subdomain(tmp_path: Path) -> None:
 
 def test_src_may_be_one_eml_file(tmp_path: Path) -> None:
     # The common case: one message dragged out of a client, not a whole export.
-    one = _eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
+    one = eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
 
     stats = ingest_folder(src=one, target=_target(tmp_path), account_for=_account_for())
     assert stats["files"] == 1
@@ -638,7 +623,7 @@ def test_src_may_be_one_eml_file(tmp_path: Path) -> None:
 
 
 def test_a_routed_run_takes_one_eml_file_too(tmp_path: Path) -> None:
-    one = _eml(tmp_path / "src", "a", frm="them@acme.com", to=WORK)
+    one = eml(tmp_path / "src", "a", frm="them@acme.com", to=WORK)
 
     stats = ingest_routed(
         src=one,
@@ -672,7 +657,7 @@ def test_an_exchange_bracketed_message_id_keys_instead_of_crashing(
 ) -> None:
     # Exchange mints `<[hex-...=@microsoft.com]>`; CPython 3.12's strict msg-id
     # parser raises IndexError on it, which used to abort the whole folder.
-    one = _eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
+    one = eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
     one.write_text(
         one.read_text(encoding="utf-8").replace(
             "Message-ID: <a@test>", "Message-ID: <[AB12-CD=@microsoft.com]>"
@@ -694,7 +679,7 @@ def test_an_exchange_bracketed_message_id_keys_instead_of_crashing(
 def test_tags_are_recorded_as_labels(tmp_path: Path) -> None:
 
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
 
     ingest_folder(
         src=src,
@@ -709,7 +694,7 @@ def test_tags_are_recorded_as_labels(tmp_path: Path) -> None:
 def test_no_tags_leaves_labels_null(tmp_path: Path) -> None:
 
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
 
     ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
     rows = list(load_store(tmp_path / ME / "manifest").values())
@@ -721,8 +706,8 @@ def test_no_tags_leaves_labels_null(tmp_path: Path) -> None:
 
 def test_filed_lists_filenames_grouped_by_directory(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
-    _eml(src, "b", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "b", frm="them@acme.com", to=ME)
 
     stats = ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
     filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
@@ -735,7 +720,7 @@ def test_filed_lists_filenames_grouped_by_directory(tmp_path: Path) -> None:
 
 def test_dry_run_reports_filed_without_writing(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "a", frm="them@acme.com", to=ME)
 
     stats = ingest_folder(
         src=src, target=_target(tmp_path), account_for=_account_for(), dry_run=True
@@ -747,8 +732,8 @@ def test_dry_run_reports_filed_without_writing(tmp_path: Path) -> None:
 
 def test_routed_filed_is_one_index_across_accounts(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "a", frm="them@acme.com", to=ME)
-    _eml(src, "b", frm="them@globex.com", to=WORK)
+    eml(src, "a", frm="them@acme.com", to=ME)
+    eml(src, "b", frm="them@globex.com", to=WORK)
 
     stats = _routed(tmp_path, to_trash=False)
     filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
@@ -765,8 +750,8 @@ def test_routed_filed_is_one_index_across_accounts(tmp_path: Path) -> None:
 
 def test_a_routed_re_run_aggregates_skipped_like_added(tmp_path: Path) -> None:
     src = tmp_path / "src"
-    _eml(src, "mine", frm="them@acme.com", to=ME)
-    _eml(src, "work", frm="them@acme.com", to=WORK)
+    eml(src, "mine", frm="them@acme.com", to=ME)
+    eml(src, "work", frm="them@acme.com", to=WORK)
 
     assert _routed(tmp_path)["skipped"] == 0
     assert _routed(tmp_path)["skipped"] == 2  # both stores, second pass

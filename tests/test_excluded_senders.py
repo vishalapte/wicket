@@ -21,7 +21,7 @@ import pytest
 
 import wicket.root.lib.fetch as fetch_lib
 import wicket.root.lib.ingest as ingest_lib
-from wicket import env
+from tests.conftest import ME
 from wicket.env import BadMap
 from wicket.exclusions import (
     EVERY_ACCOUNT,
@@ -40,27 +40,9 @@ from wicket.root import api as root_api
 from wicket.root.lib.fetch import FetchRun, Record, _fetch_plan_metadata_batch
 from wicket.root.lib.renderer import plaintext
 
-ME = "you@gmail.com"
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
 RULE = {"domain": "anthropic.com", "subject": "secure link"}
 RULES = (SenderRule("anthropic.com", "secure link"),)
-
-
-@pytest.fixture(name="mail")
-def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A mail root with ME's store; ME's account folder links Gmail."""
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
-    folder = tmp_path / "wicket" / "accounts" / ME
-    folder.mkdir(parents=True)
-    login = tmp_path / "gmail" / ME / "imap.json"
-    login.parent.mkdir(parents=True)
-    login.write_text(json.dumps({"email": ME, "app_password": "pw"}), encoding="utf-8")
-    (folder / "imap.json").symlink_to(login)
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    return mail
 
 
 def _write_map(mail: Path, mapping: object) -> None:

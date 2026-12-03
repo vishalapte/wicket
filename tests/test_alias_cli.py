@@ -54,11 +54,6 @@ def test_alias_verbs_return_the_type_they_declare(verb: str, root: Path) -> None
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
 
 
-def test_alias_output_publishes_one_schema_per_verb() -> None:
-    phases = sorted(str(params["phase"]) for params, _ in cli.output())
-    assert phases == sorted(api.VERBS)
-
-
 def test_create_writes_an_entry_the_reader_loads(root: Path) -> None:
     api.create_alias("united.com", ["*.united.com", "ual.com"], apply=True)
     assert load_domain_aliases(root / "domain-aliases.json")["ual.com"] == "united.com"

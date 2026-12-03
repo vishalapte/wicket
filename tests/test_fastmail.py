@@ -8,7 +8,6 @@ reaches the network: a fake connection answers every IMAP command.
 from __future__ import annotations
 
 import imaplib
-import json
 import os
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, timezone
@@ -20,6 +19,7 @@ import pytest
 import wicket.__main__ as root
 import wicket.root.lib.catalog as catalog_lib
 import wicket.root.lib.fetch as fetch_lib
+from tests.conftest import link_account, mail_root
 from wicket import auth, env
 from wicket.manifest import Row, load_store
 from wicket.message import message_stem
@@ -126,19 +126,8 @@ def _imap(fake: FakeFastmail) -> imaplib.IMAP4_SSL:
 def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The vishal@enine.com shape: an account folder named for its store, linked into
     ``fastmail/<login>/``; a store of that name."""
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    login = tmp_path / "fastmail" / LOGIN / "imap.json"
-    login.parent.mkdir(parents=True)
-    login.write_text(json.dumps({"email": LOGIN, "app_password": "pw"}))
-    folder = tmp_path / "wicket" / "accounts" / ME
-    folder.mkdir(parents=True)
-    (folder / "imap.json").symlink_to(login)
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    return folder / "imap.json"
+    mail_root(tmp_path, monkeypatch, ME)
+    return link_account(tmp_path, ME, provider="fastmail", login=LOGIN)
 
 
 def _connect(monkeypatch: pytest.MonkeyPatch, fake: FakeFastmail) -> list[str]:

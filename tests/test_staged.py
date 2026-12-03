@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
+from tests.conftest import ME
 from wicket import env
 from wicket.manifest import (
     Row,
@@ -29,7 +30,6 @@ from wicket.message import local_msgid, message_date, message_stem
 from wicket.provider import GMAIL, parse_staged
 from wicket.root import api as root_api
 
-ME = "you@gmail.com"
 JUL = "20260706T090004Z"  # INTERNALDATE of every staged body below
 Run = Callable[..., tuple[int, str, str]]
 
@@ -37,16 +37,6 @@ Run = Callable[..., tuple[int, str, str]]
 def _main(argv: list[str] | None) -> int:
     """The root CLI on ``argv``."""
     return root.main(argv)
-
-
-@pytest.fixture(name="mail")
-def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A mail root holding one store, ``you@gmail.com``; nothing else exists."""
-    mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    return mail
 
 
 def _stage(  # pylint: disable=too-many-arguments

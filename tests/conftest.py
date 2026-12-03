@@ -1,19 +1,88 @@
-"""The helper every CLI test shares: run a node's ``main(argv)`` and read what it wrote."""
+"""What every test shares: the guards that keep a test off real state, ``run_cli``, and
+the scratch mail root and ``.eml`` builder the store tests use.
+
+The plain helpers are imported as ``from tests.conftest import ...``; the fixtures need
+no import.
+"""
 
 from __future__ import annotations
 
 import imaplib
+import json
 import logging
 import os
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 
 from wicket import env
 
 Main = Callable[[list[str] | None], int]
+
+ME = "you@gmail.com"
+
+
+def eml(folder: Path, name: str, *, frm: str, to: str, cc: str = "") -> Path:
+    """Write ``folder/<name>.eml``: one message from ``frm`` to ``to`` (and ``cc``)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.eml"
+    headers = [
+        f"Message-ID: <{name}@test>",
+        f"From: {frm}",
+        f"To: {to}",
+        "Date: Mon, 06 Jul 2026 09:00:00 +0000",
+        f"Subject: {name}",
+    ]
+    if cc:
+        headers.insert(3, f"Cc: {cc}")
+    path.write_text("\n".join(headers) + "\n\nbody\n", encoding="utf-8")
+    return path
+
+
+def mail_root(home: Path, monkeypatch: pytest.MonkeyPatch, *stores: str) -> Path:
+    """A scratch mail root ``home/mail`` holding ``stores``, with wicket's state under ``home``.
+
+    ``env.MAIL_ROOT`` is the mail root, ``env.DEFAULT_STATE_DIR`` is ``home/wicket`` (where
+    account folders live) and ``$XDG_STATE_HOME`` is ``home/xdg``.
+    """
+    mail = home / "mail"
+    for store in stores:
+        (mail / store).mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", mail)
+    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", home / "wicket")
+    monkeypatch.setenv(env.STATE_HOME_ENV_VAR, str(home / "xdg"))
+    return mail
+
+
+def link_account(
+    home: Path, account: str, *, provider: str = "gmail", login: str | None = None
+) -> Path:
+    """Give ``account`` a folder whose ``imap.json`` links ``home/<provider>/<login>/``.
+
+    The linked file holds the login and a password; ``login`` defaults to the account.
+    Returns the link.
+    """
+    login = login or account
+    target = home / provider / login / "imap.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps({"email": login, "app_password": "pw"}), encoding="utf-8"
+    )
+    link = home / "wicket" / "accounts" / account / "imap.json"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(target)
+    return link
+
+
+@pytest.fixture(name="mail")
+def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A scratch mail root with ``ME``'s store; ``ME``'s account folder links Gmail."""
+    mail = mail_root(tmp_path, monkeypatch, ME)
+    link_account(tmp_path, ME)
+    return mail
 
 
 @pytest.fixture(name="run_cli")
