@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from wicket import env
 from wicket.env import account_of
+from wicket.errors import BAD_REQUEST, ApiError
 from wicket.manifest import (
     load_store,
     message_files,
@@ -21,6 +23,7 @@ from wicket.manifest import (
     write_shard,
 )
 from wicket.message import message_stem
+from wicket.root import api as root_api
 from wicket.root.lib.ingest import (
     Target,
     check_account_matches,
@@ -431,6 +434,61 @@ def test_dry_run_trashes_nothing(
     stats = _routed(tmp_path, dry_run=True, to_trash=True)
     assert stats["trashable"] == 1 and stats["trashed"] == 0
     assert (src / "mine.eml").exists()
+
+
+# --- a source inside the mail root ------------------------------------------
+
+
+@pytest.fixture(name="archived")
+def _archived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """ME's store under a scratch mail root, holding one filed message: its file."""
+    mail = tmp_path / "mail"
+    (mail / ME).mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", mail)
+    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)  # bound by name at import
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    src = tmp_path / "export"
+    _eml(src, "a", frm="them@acme.com", to=ME)
+    root_api.ingest_root(mail_account=ME, src=src, no_delete=True)
+    held = list(message_files(mail / ME / "messages").values())
+    assert len(held) == 1
+    return held[0]
+
+
+@pytest.mark.parametrize("mail_account", [ME, None], ids=["single", "routed"])
+@pytest.mark.parametrize("no_delete", [False, True], ids=["trash", "no-delete"])
+@pytest.mark.parametrize("where", ["month", "store", "root", "link"])
+def test_a_src_inside_the_mail_root_is_refused(
+    archived: Path,
+    tmp_path: Path,
+    mail_account: str | None,
+    no_delete: bool,
+    where: str,
+) -> None:
+    """Every file under the mail root is archived: ingesting it would trash the archive."""
+    link = tmp_path / "link"
+    link.symlink_to(archived.parent)
+    src = {
+        "month": archived.parent,
+        "store": tmp_path / "mail" / ME,
+        "root": tmp_path / "mail",
+        "link": link,  # resolved: a symlink into the archive is inside it
+    }[where]
+    with pytest.raises(ApiError) as caught:
+        root_api.ingest_root(mail_account=mail_account, src=src, no_delete=no_delete)
+    assert caught.value.reason == BAD_REQUEST
+    assert "is inside the mail root" in str(caught.value)
+    assert archived.exists()
+    assert not (tmp_path / ".Trash").exists()
+
+
+def test_a_src_beside_the_mail_root_is_ingested(archived: Path, tmp_path: Path) -> None:
+    """A sibling whose name starts like the mail root's is not inside it."""
+    src = tmp_path / "mail-export"
+    _eml(src, "b", frm="them@acme.com", to=ME)
+    result = root_api.ingest_root(mail_account=ME, src=src)
+    assert result["added"] == 1
+    assert archived.exists()
 
 
 def _reused(folder: Path, name: str, subject: str, body: str) -> Path:

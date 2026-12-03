@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, cast
 
-from wicket.env import StoreBusy, store_lock
+from wicket.env import StoreBusy, require_mail_root, store_lock
 from wicket.exclusions import NOTHING, Excluded, normalize_list_id, sender_excluded
 from wicket.filing import (
     AccountFor,
@@ -535,10 +535,16 @@ def source_files(src: Path) -> list[Path]:
     """The ``.eml`` ``src`` names: a flat folder's, or the one file it points at.
 
     A single message is a folder of one, so ``src`` takes either and every caller
-    downstream sees the same list. Raises ``FileNotFoundError`` when the path does
-    not exist or holds no ``.eml``, and ``ValueError`` when it is a file that is
-    not one (pointing at a ``.pdf`` should say so, not file an empty message).
+    downstream sees the same list. Raises ``ValueError`` when ``src`` is the mail root
+    (`env.require_mail_root`, which refuses an absent one) or lies under it: everything
+    there is archived already, so each file would count as durable and go to the Trash.
+    Raises ``FileNotFoundError`` when the path does not exist or holds no ``.eml``, and
+    ``ValueError`` when it is a file that is not one (pointing at a ``.pdf`` should say
+    so, not file an empty message).
     """
+    root = require_mail_root().resolve()
+    if src.resolve().is_relative_to(root):
+        raise ValueError(f"{src} is inside the mail root {root}")
     if src.is_dir():
         files = sorted(src.glob("*.eml"))
         if not files:
