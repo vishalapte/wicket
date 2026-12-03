@@ -170,9 +170,11 @@ duplicate it here. Bound by the racecar standards (resolver:
 
 ## Security invariants (hard rules)
 
-- IMAP `SELECT` is always read-only (`auth.open_mailbox(..., readonly=True)` is
-  the default for every caller, including all worker threads). **Never flip it.**
-  These tools must never gain send/flag/modify/delete capability.
+- IMAP `SELECT` is always read-only: `auth.open_mailbox` and `auth.select_folder`
+  pass `readonly=True` and take no argument that changes it. **Never flip it.**
+  These tools must never gain send/flag/modify/delete capability;
+  `tests/test_imap_read_only.py` scans the package and fails on a write command, a
+  `readonly=` that is not `True`, or a FETCH that would mark mail read.
 - The app-password file lives outside the repo under the state dir (dir `0700`,
   file `0600`). Never write it into the repo, log its contents, accept it as a CLI
   argument, or print it.

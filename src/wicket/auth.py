@@ -479,7 +479,6 @@ def open_mailbox(
     interactive: bool,
     provider: Provider,
     mailbox: str | None = None,
-    readonly: bool = True,
 ) -> imaplib.IMAP4_SSL:
     """Return an IMAP connection to ``provider``'s host with ``mailbox`` selected.
 
@@ -487,9 +486,7 @@ def open_mailbox(
     of every folder selects each in turn with `select_folder`. A server without the
     provider's ``required_capability`` is refused (`Unsupported`), no HALT.
 
-    Readonly by design: every tool here reads, never modifies. Pass
-    ``readonly=False`` explicitly if a future tool ever needs to flag
-    messages — and audit that choice carefully.
+    Read-only always, and no argument can change that.
 
     The one door to IMAP, so the HALT is enforced here: raises `Halted` when the
     account's HALT is in force; a HALT never expires. A rejected app password writes a
@@ -526,7 +523,7 @@ def open_mailbox(
     _require_capability(conn, provider, credentials_path)
     mailbox = mailbox or provider.all_mail or "INBOX"
     try:
-        typ, _ = conn.select(imap_quote(mailbox), readonly=readonly)
+        typ, _ = conn.select(imap_quote(mailbox), readonly=True)
         require_ok(typ, f"SELECT {mailbox!r}")
     except IMAP_FAILURES as exc:
         logout_quietly(conn)
