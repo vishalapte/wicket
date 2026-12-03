@@ -103,6 +103,12 @@ def test_a_malformed_map_refuses(raw: object) -> None:
         parse_excluded_senders(raw, Path("m.json"), [ME])
 
 
+def test_two_keys_that_differ_only_by_case_refuse_naming_both() -> None:
+    raw = {ME: [RULE], ME.upper(): [RULE]}
+    with pytest.raises(BadMap, match=f"'{ME}' and '{ME.upper()}' differ only by case"):
+        parse_excluded_senders(raw, Path("m.json"), [ME])
+
+
 def test_bad_json_names_its_file(tmp_path: Path) -> None:
     path = tmp_path / "excluded_senders.json"
     path.write_text('{"*": [{"domain": "example.net",}]}', encoding="utf-8")

@@ -8,7 +8,8 @@ It edits ``excluded-lists.json`` at the mail root: no ``mail_account`` is ``"*"`
 account (owner, 2026-10-29); an account is a folder holding ``imap.json`` in
 ``~/.config/wicket/accounts``. Each edit is checked with the reader's own rule
 (`exclusions.parse_excluded_lists`) before it is written, so a file this writes is one
-``fetch`` and ``ingest`` accept.
+``fetch`` and ``ingest`` accept. An account's entry goes under the key that already names
+it, in whatever case the file writes it (`_key`), never beside it.
 """
 
 from __future__ import annotations
@@ -38,14 +39,21 @@ def _path() -> Path:
     return excluded_lists_path(env.require_mail_root())
 
 
-def _key(mail_account: str | None) -> str:
-    """The map key a request names: ``"*"`` with no account, else the account, which is
+def _account(mail_account: str | None) -> str:
+    """The account a request names: ``"*"`` with no account, else the account, which is
     the process account (`env`)."""
     if mail_account is None:
         return EVERY_ACCOUNT
     account = env.normalize_account(mail_account)
     env.set_process_account(account)
     return account
+
+
+def _key(account: str, mapping: Map) -> str:
+    """The key in ``mapping`` that already names ``account``, whatever its case, else
+    ``account``. Keys are unique case insensitively (`exclusions._one_key_per_account`).
+    """
+    return next((key for key in mapping if key.lower() == account), account)
 
 
 def _check(mapping: Map, path: Path) -> None:
@@ -59,9 +67,11 @@ def create_exclude(
 ) -> CreateExclude:
     """Exclude a mailing list, for every account, or for --mail-account alone; written
     only with ``apply``."""
-    key, item = _key(mail_account), normalize_list_id(list_)
+    account, item = _account(mail_account), normalize_list_id(list_)
     with refusing():
-        after = edit(_path(), lambda m: add_items(m, key, [item]), _check, apply=apply)
+        path = _path()
+        key = _key(account, read_map(path))
+        after = edit(path, lambda m: add_items(m, key, [item]), _check, apply=apply)
     return {"account": key, "lists": after[key], "dry_run": not apply}
 
 
@@ -71,11 +81,11 @@ def delete_exclude(
 ) -> DeleteExclude:
     """Stop excluding a mailing list, for every account, or for --mail-account alone;
     written only with ``apply``."""
-    key, item = _key(mail_account), normalize_list_id(list_)
+    account, item = _account(mail_account), normalize_list_id(list_)
     with refusing():
-        after = edit(
-            _path(), lambda m: remove_items(m, key, [item]), _check, apply=apply
-        )
+        path = _path()
+        key = _key(account, read_map(path))
+        after = edit(path, lambda m: remove_items(m, key, [item]), _check, apply=apply)
     return {"account": key, "lists": after.get(key, []), "dry_run": not apply}
 
 

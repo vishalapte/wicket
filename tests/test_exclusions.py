@@ -91,6 +91,14 @@ def test_a_malformed_map_refuses(raw: object, why: str) -> None:
         parse_excluded_lists(raw, Path("m.json"), [ME])
 
 
+def test_two_keys_that_differ_only_by_case_refuse_naming_both() -> None:
+    raw = {ME: ["a.example.com"], ME.capitalize(): ["b.example.com"]}
+    with pytest.raises(
+        ValueError, match=f"'{ME}' and '{ME.capitalize()}' differ only by case"
+    ):
+        parse_excluded_lists(raw, Path("m.json"), [ME])
+
+
 def test_a_list_id_header_reads_as_its_bracketed_id() -> None:
     assert normalize_list_id(f"Made of meat <{LIST.upper()}>") == LIST
     assert normalize_list_id(LIST) == LIST
@@ -124,6 +132,26 @@ def test_create_without_an_account_excludes_for_every_account(
     assert json.loads(excluded_lists_path(mail).read_text(encoding="utf-8")) == {
         ME: ["x.example.org"]
     }
+
+
+@pytest.mark.parametrize(
+    ("verb", "item", "after"),
+    [
+        ("create", "b.example.org", ["a.example.org", "b.example.org", LIST]),
+        ("delete", "a.example.org", [LIST]),
+    ],
+)
+def test_an_account_edit_goes_under_the_key_already_naming_it(
+    verb: str, item: str, after: list[str], mail: Path, run_cli: Run
+) -> None:
+    written = ME.capitalize()  # a hand-written key, in another case
+    _write_map(mail, {written: [LIST, "a.example.org"]})
+    code, _out, err = run_cli(
+        exclude_cli.main, [verb, "--apply", "--list", item, "--mail-account", ME]
+    )
+    assert (code, err) == (0, "")
+    stored = json.loads(excluded_lists_path(mail).read_text(encoding="utf-8"))
+    assert stored == {written: after}
 
 
 @pytest.mark.usefixtures("mail")
