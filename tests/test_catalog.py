@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 import wicket.root.lib.catalog as catalog_lib
-from wicket.manifest import Row, message_file, read_shard, shard_path, write_shard
+from wicket.manifest import message_file, read_shard, shard_path, write_shard
 from wicket.message import local_msgid
 from wicket.provider import GMAIL
+from wicket.records import Row
 from wicket.root.lib.catalog import _fetch_rows_batch, _finalize_record, _merge_observed
 
 
@@ -164,7 +165,7 @@ def test_an_ingest_row_in_an_unswept_year_is_linked_and_nothing_dropped(
     held = message_file(messages, stem, SENT)
     held.parent.mkdir(parents=True)
     held.write_bytes(b"x")
-    ingested = {
+    ingested: Row = {
         "id": "r@ba",
         "msgid": local_msgid("r@ba"),
         "date": SENT.isoformat(),

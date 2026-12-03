@@ -21,9 +21,10 @@ import wicket.root.lib.catalog as catalog_lib
 import wicket.root.lib.fetch as fetch_lib
 from tests.conftest import link_account, mail_root
 from wicket import auth, env
-from wicket.manifest import Row, load_store
+from wicket.manifest import load_store
 from wicket.message import message_stem
 from wicket.provider import FASTMAIL, GMAIL, imap_quote, parse_staged, provider_of
+from wicket.records import Row
 from wicket.root import api as root_api
 
 ME = "you@enine.com"

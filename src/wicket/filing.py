@@ -15,11 +15,11 @@ Shared, so every verb reads one rule; it imports only the shared layer below it.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from wicket.domains import DOMAIN_RE, expand_domain
-from wicket.manifest import Row
-from wicket.message import earliest
+from wicket.message import ThreadMember, earliest
+from wicket.records import Row
 
 # Resolves an address to the store that owns it, or None when nothing does. Supplied
 # by an api (`env.account_of` bound to the alias map and the stores that exist), so a
@@ -68,7 +68,7 @@ def opener(rows: Iterable[Row]) -> Row | None:
 
 
 def participants(
-    messages: list[dict[str, object]], account_for: AccountFor
+    messages: Iterable[ThreadMember], account_for: AccountFor
 ) -> Counter[str]:
     """Per account, how many of these messages it took part in — sent or received.
 
@@ -84,15 +84,14 @@ def participants(
     """
     tally: Counter[str] = Counter()
     for m in messages:
-        rcpt: list[str] = m["rcpt"]  # type: ignore[assignment]
-        addresses = [*rcpt, str(m["from"])]
+        addresses = [*m["rcpt"], m["from"]]
         owners = {a for addr in addresses if (a := account_for(addr)) is not None}
         tally.update(owners)
     return tally
 
 
 def route_threads(
-    members_by_thread: dict[str, list[dict[str, object]]],
+    members_by_thread: Mapping[str, Sequence[ThreadMember]],
     account_for: AccountFor,
     route_for: AccountFor,
 ) -> tuple[dict[str, list[str]], list[str]]:

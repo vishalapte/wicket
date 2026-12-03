@@ -112,12 +112,12 @@ from wicket.exclusions import (
 )
 from wicket.filing import AccountFor, build_domain_query
 from wicket.manifest import (
-    Row,
     latest_shard_year,
     load_store,
     message_files,
 )
 from wicket.provider import Provider, Search, parse_last, provider_of
+from wicket.records import Row
 
 from .lib import report as report_lib
 from .lib.catalog import sweep

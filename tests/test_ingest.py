@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -24,8 +25,10 @@ from wicket.manifest import (
     write_shard,
 )
 from wicket.message import message_stem
+from wicket.records import Row
 from wicket.root import api as root_api
 from wicket.root.lib.ingest import (
+    ParsedMessage,
     Target,
     check_account_matches,
     ingest_folder,
@@ -62,7 +65,7 @@ def _target(
     )
 
 
-def _parsed(folder: Path) -> list[dict[str, object]]:
+def _parsed(folder: Path) -> list[ParsedMessage]:
     from wicket.root.lib.ingest import _dedup_folder
 
     messages, _, _, _ = _dedup_folder(sorted(folder.glob("*.eml")))
@@ -192,7 +195,7 @@ def _observed(target: Target, year: int, **fields: object) -> None:
         "downloaded": False,
     }
     row.update(fields)
-    write_shard(shard_path(target.store_dir, year), {"a@test": row})
+    write_shard(shard_path(target.store_dir, year), {"a@test": cast(Row, row)})
 
 
 def test_an_observed_row_gets_the_file_and_keeps_its_observation(

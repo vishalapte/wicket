@@ -22,7 +22,7 @@ import wicket.root.lib.fetch as fetch_lib
 from tests.conftest import ME
 from wicket import auth, env
 from wicket.errors import ApiError
-from wicket.manifest import Row, read_index
+from wicket.manifest import read_index
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
 
@@ -218,7 +218,7 @@ def test_a_refused_discovery_connection_returns_halted(
 # --- the months: short bodies, failed months, the stop -----------------------
 
 
-def _entry(uid: bytes, month: str = "2024-03") -> Row:
+def _entry(uid: bytes, month: str = "2024-03") -> fetch_lib.Item:
     return {
         "uid": uid,
         "folder": "[Gmail]/All Mail",
@@ -288,7 +288,7 @@ class SlicedBodies:
         return "OK", data
 
 
-def _sized(n: int, size: int | None, month: str = "2025-03") -> list[Row]:
+def _sized(n: int, size: int | None, month: str = "2025-03") -> list[fetch_lib.Item]:
     return [{**_entry(str(u).encode(), month), "size": size} for u in range(1, n + 1)]
 
 
@@ -323,7 +323,7 @@ def test_a_month_is_fetched_in_slices_bounded_by_the_count_cap(tmp_path: Path) -
 def test_a_message_over_the_byte_cap_is_fetched_alone() -> None:
     big = fetch_lib.BODY_SLICE_BYTES + 1
     entries = [{"uid": b"1", "size": 10}, {"uid": b"2", "size": big}, {"uid": b"3"}]
-    slices = list(fetch_lib._slices(cast(list[Row], entries)))
+    slices = list(fetch_lib._slices(cast(list[fetch_lib.Item], entries)))
     assert [[e["uid"] for e in s] for s in slices] == [[b"1"], [b"2"], [b"3"]]
 
 
@@ -414,7 +414,7 @@ def test_a_month_worker_that_cannot_connect_writes_no_halt(
 
     monkeypatch.setattr(fetch_lib, "open_mailbox", refuse)
     creds = _creds(tmp_path)
-    work: Queue[tuple[str, list[Row]] | None] = Queue()
+    work: Queue[tuple[str, list[fetch_lib.Item]] | None] = Queue()
     results: Queue[fetch_lib._Month] = Queue()
     work.put(("2026-03", [_entry(b"1", "2026-03")]))
     work.put(None)
@@ -448,7 +448,7 @@ def test_a_worker_checks_the_stop_before_each_month(
 ) -> None:
     creds = _creds(tmp_path)
     conn = FakeConn(_bodies((b"1", 4, b"body")))
-    work: Queue[tuple[str, list[Row]] | None] = Queue()
+    work: Queue[tuple[str, list[fetch_lib.Item]] | None] = Queue()
     results: Queue[object] = Queue()
     work.put(("2024-01", [_entry(b"1", "2024-01")]))
     work.put(("2024-02", [_entry(b"2", "2024-02")]))

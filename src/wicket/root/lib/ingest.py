@@ -53,7 +53,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, NotRequired, TypedDict, cast
 
 from wicket.env import StoreBusy, require_mail_root, store_lock
 from wicket.exclusions import NOTHING, Excluded, normalize_list_id, sender_excluded
@@ -64,7 +64,6 @@ from wicket.filing import (
     route_threads,
 )
 from wicket.manifest import (
-    Row,
     StoreIndex,
     is_held,
     merge_settlement,
@@ -78,7 +77,6 @@ from wicket.manifest import (
 )
 from wicket.message import (
     KeyRequest,
-    MailRow,
     address_list,
     assign_threads,
     attachment_names,
@@ -94,6 +92,7 @@ from wicket.message import (
 )
 from wicket.provider import Provider, parse_staged
 from wicket.reconcile import reconcile
+from wicket.records import Row
 
 # The export origin, tagged into the fallback key when a message carries no
 # ``Message-ID``. Kept as "outlook" for continuity with the existing store
@@ -112,7 +111,43 @@ RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To")
 FILE_BATCH = 200
 
 
-def _parse_eml(path: Path, fallback: datetime | None = None) -> dict[str, object]:
+# One ``.eml`` as `_parse_eml` reads it: what threading, filing and the row need. It is
+# a `message.ThreadMember` (the first six keys) wherever one is read. ``date`` is its send
+# date, else the file's mtime (a staged one's INTERNALDATE); ``filed_date`` the month its
+# file goes under; ``source`` the file (the body is not kept). A staged message also
+# carries its path under ``staging/`` (``rel``), its provider's ``msgid`` and ``thread``,
+# and the ``provider`` its staged name says (`_load_staged`), and is keyed again
+# (`_key_staged`). Spelled as a call: ``from`` is a keyword.
+ParsedMessage = TypedDict(
+    "ParsedMessage",
+    {
+        "id": str,
+        "date": datetime,
+        "refs": list[str],
+        "conv": str | None,
+        "rcpt": list[str],
+        "from": str,
+        "message_id": str,
+        "sent": datetime | None,
+        "source": Path,
+        "filed_date": datetime,
+        "to": list[str],
+        "cc": list[str],
+        "bcc": list[str],
+        "attachments": list[str],
+        "stem": str,
+        "subject": str,
+        "size": int,
+        "list_id": str,
+        "rel": NotRequired[str],
+        "msgid": NotRequired[str],
+        "thread": NotRequired[str],
+        "provider": NotRequired[Provider],
+    },
+)
+
+
+def _parse_eml(path: Path, fallback: datetime | None = None) -> ParsedMessage:
     """Parse one ``.eml`` into the fields threading, filing, and the row need.
 
     The body is not kept: ``source`` is the file, read again when it is written or
@@ -169,7 +204,7 @@ class AccountMismatch(ValueError):
 
 
 def check_account_matches(
-    messages: list[dict[str, object]], account: str, account_for: AccountFor
+    messages: list[ParsedMessage], account: str, account_for: AccountFor
 ) -> AccountMismatch | None:
     """Warn when ``account`` is not the account this folder was addressed to.
 
@@ -200,9 +235,7 @@ def check_account_matches(
 
 def _dedup_folder(
     files: list[Path],
-) -> tuple[
-    list[dict[str, object]], int, dict[str, list[Path]], list[dict[str, object]]
-]:
+) -> tuple[list[ParsedMessage], int, dict[str, list[Path]], list[dict[str, object]]]:
     """Parse every file, keeping the first of each portable id; count the rest.
 
     A later file is a duplicate, counted and dropped, only when its bytes are the kept
@@ -214,7 +247,7 @@ def _dedup_folder(
     recorded under the id (so never trashed), and returned last, one entry per file
     (``file``, ``id``, ``subject``, ``kept_file``, ``kept_subject``) for the owner.
     """
-    seen: dict[str, tuple[Path, dict[str, object]]] = {}
+    seen: dict[str, tuple[Path, ParsedMessage]] = {}
     files_by_id: dict[str, list[Path]] = {}
     reused: list[dict[str, object]] = []
     dup = 0
@@ -330,17 +363,17 @@ class Target:
 
 
 def _by_thread(
-    messages: list[dict[str, object]], thread_of: dict[str, str]
-) -> dict[str, list[dict[str, object]]]:
+    messages: list[ParsedMessage], thread_of: dict[str, str]
+) -> dict[str, list[ParsedMessage]]:
     """``messages`` grouped by their thread id in ``thread_of``."""
-    members_by_thread: dict[str, list[dict[str, object]]] = {}
+    members_by_thread: dict[str, list[ParsedMessage]] = {}
     for m in messages:
         members_by_thread.setdefault(thread_of[str(m["id"])], []).append(m)
     return members_by_thread
 
 
 def _place_threads(
-    members_by_thread: dict[str, list[dict[str, object]]], existing: Existing
+    members_by_thread: dict[str, list[ParsedMessage]], existing: Existing
 ) -> dict[str, str]:
     """Each member's final thread id, by message id.
 
@@ -363,7 +396,7 @@ def _place_threads(
 
 
 def _row(
-    m: dict[str, object],
+    m: ParsedMessage,
     thread_id: str,
     labels: list[str] | None,
     *,
@@ -376,7 +409,7 @@ def _row(
     so ``None`` unless the owner names tags).
     """
     mid = str(m["id"])
-    dt: datetime = m["date"]  # type: ignore[assignment]
+    dt = m["date"]
     row: Row = {
         "id": mid,
         "msgid": str(m.get("msgid") or local_msgid(mid)),
@@ -400,13 +433,13 @@ def _row(
     return row
 
 
-def _rel(m: dict[str, object]) -> str:
+def _rel(m: ParsedMessage) -> str:
     """A message's file relative to ``messages/``: ``YYYY/MM/<stem>.eml``.
 
     `manifest.message_file`, its month the message's own date (``filed_date``, read by
     `_parse_eml` with `message.message_date`).
     """
-    when = cast(datetime, m["filed_date"])
+    when = m["filed_date"]
     return message_file(Path(), str(m["stem"]), when).as_posix()
 
 
@@ -454,7 +487,7 @@ class _Filed:
 
 
 def _new_rows(
-    messages: list[dict[str, object]],
+    messages: list[ParsedMessage],
     existing: Existing,
     thread_ids: dict[str, str],
     labels: list[str] | None = None,
@@ -491,14 +524,13 @@ def _new_rows(
             rel = existing.files[stem].relative_to(existing.messages_dir).as_posix()
         else:
             rel = _rel(m)
-        dt: datetime = m["date"]  # type: ignore[assignment]
-        year = dt.year
+        year = m["date"].year
         prior = existing.rows.get(mid)
         if prior is not None:  # observed, not archived: record the file on its row
             row = {"downloaded": True, "stem": stem}
             year = existing.shard_of.get(mid, year)
         out.new_by_year.setdefault(year, {})[mid] = row
-        out.to_write[mid] = (rel, cast(Path, m["source"]))
+        out.to_write[mid] = (rel, m["source"])
         directory, _, name = rel.rpartition("/")
         out.index.setdefault(directory, []).append(name)
     for names in out.index.values():
@@ -531,7 +563,7 @@ def _file_batches(
 
 
 def _copy_of(
-    m: dict[str, object],
+    m: ParsedMessage,
     held_by: tuple[str | None, str | None],
     existing: Existing,
     out: _Filed,
@@ -566,7 +598,7 @@ def _held_subject(existing: Existing, stem: str) -> str:
     return _file_subject(existing.files[stem])
 
 
-def _same_subject(m: dict[str, object], existing: Existing, stem: str) -> bool:
+def _same_subject(m: ParsedMessage, existing: Existing, stem: str) -> bool:
     """Whether ``m``'s Subject is that of what the store holds at ``stem``."""
     return _held_subject(existing, stem).strip() == str(m["subject"]).strip()
 
@@ -670,7 +702,7 @@ def _trash_sources(
 
 
 def _skip_reason(
-    m: dict[str, object], existing: Existing, target: Target
+    m: ParsedMessage, existing: Existing, target: Target
 ) -> Literal["excluded", "excluded_lists", "excluded_senders"] | None:
     """Why ``m`` is not filed into ``target``, or None to file it.
 
@@ -689,7 +721,7 @@ def _skip_reason(
 
 def _file_into(
     target: Target,
-    messages: list[dict[str, object]],
+    messages: list[ParsedMessage],
     thread_of: dict[str, str],
     *,
     dry_run: bool,
@@ -755,7 +787,7 @@ def _merge_filed(per_account: list[dict[str, object]]) -> dict[str, list[str]]:
     """
     filed: dict[str, list[str]] = {}
     for got in per_account:
-        for directory, names in got["filed"].items():  # type: ignore[attr-defined]
+        for directory, names in cast(dict[str, list[str]], got["filed"]).items():
             filed.setdefault(directory, []).extend(names)
     for names in filed.values():
         names.sort()
@@ -763,7 +795,7 @@ def _merge_filed(per_account: list[dict[str, object]]) -> dict[str, list[str]]:
 
 
 def _held_anywhere(
-    messages: list[dict[str, object]], targets: dict[str, Target]
+    messages: list[ParsedMessage], targets: dict[str, Target]
 ) -> set[str]:
     """The ids of ``messages`` some store in ``targets`` already holds: its row is
     archived, or a file with its stem and its Subject is on disk there."""
@@ -846,7 +878,7 @@ def ingest_routed(  # pylint: disable=too-many-locals
         "subject_mismatches": [
             mismatch
             for a in per_account
-            for mismatch in a["subject_mismatches"]  # type: ignore[attr-defined]
+            for mismatch in cast(list[dict[str, object]], a["subject_mismatches"])
         ],
         "excluded": total("excluded"),
         "excluded_lists": total("excluded_lists"),
@@ -887,15 +919,13 @@ class _StagedRun:
     adopted: set[str] = field(default_factory=set)
 
 
-def _load_staged(
-    found: list[tuple[Path, str]], run: _StagedRun
-) -> list[dict[str, object]]:
+def _load_staged(found: list[tuple[Path, str]], run: _StagedRun) -> list[ParsedMessage]:
     """Parse each file named as staged (ids and INTERNALDATE off its path); report the rest.
 
     The row's ``date`` is the INTERNALDATE, as catalog writes and shards by it. A
     second file for one msgid is refused and kept.
     """
-    messages: list[dict[str, object]] = []
+    messages: list[ParsedMessage] = []
     seen: set[str] = set()
     for path, rel in found:
         staged = parse_staged(rel)
@@ -908,26 +938,26 @@ def _load_staged(
             continue
         seen.add(msgid)
         m = _parse_eml(path, staged.internal_dt)
-        m.update(rel=rel, msgid=msgid, thread=staged.thread_id)
-        m.update(date=staged.internal_dt, provider=provider)
+        m["rel"], m["msgid"], m["thread"] = rel, msgid, staged.thread_id
+        m["date"], m["provider"] = staged.internal_dt, provider
         messages.append(m)
     return messages
 
 
-def _key_staged(messages: list[dict[str, object]], existing: Existing) -> None:
+def _key_staged(messages: list[ParsedMessage], existing: Existing) -> None:
     """Key each staged message as catalog keyed it (`message.mailbox_key`): by the
     provider its staged name says, in that provider's order."""
-    work: dict[str, MailRow] = dict(existing.rows)
+    work: dict[str, Row] = dict(existing.rows)
 
-    def request(m: dict[str, object]) -> KeyRequest:
-        msgid, when = str(m["msgid"]), cast(datetime, m["date"]).isoformat()
-        tag = cast(Provider, m["provider"]).name
+    def request(m: ParsedMessage) -> KeyRequest:
+        msgid, when = str(m["msgid"]), m["date"].isoformat()
+        tag = m["provider"].name
         key = message_key(
             message_id=str(m["message_id"]), provider=tag, native_id=msgid
         )
-        return KeyRequest(key, msgid, when, cast(datetime | None, m["sent"]))
+        return KeyRequest(key, msgid, when, m["sent"])
 
-    for provider in dict.fromkeys(cast(Provider, m["provider"]) for m in messages):
+    for provider in dict.fromkeys(m["provider"] for m in messages):
         batch = [m for m in messages if m["provider"] is provider]
         keys = mailbox_keys(
             map(request, batch),
@@ -940,7 +970,7 @@ def _key_staged(messages: list[dict[str, object]], existing: Existing) -> None:
 
 
 def _settle_archived(
-    m: dict[str, object],
+    m: ParsedMessage,
     existing: Existing,
     duplicates_dir: Path,
     run: _StagedRun,
@@ -952,7 +982,7 @@ def _settle_archived(
     msgid is linked onto it and the body set aside in the duplicates dir at the path
     it would have had, never over a taken one.
     """
-    mid, src = str(m["id"]), cast(Path, m["source"])
+    mid, src = str(m["id"]), m["source"]
     row = existing.rows[mid]
     if row.get("msgid") == m["msgid"]:
         if existing.files[str(row["stem"])].read_bytes() == src.read_bytes():
@@ -967,14 +997,14 @@ def _settle_archived(
         run.links.setdefault(existing.shard_of[mid], {})[mid] = {"msgid": m["msgid"]}
 
 
-def _set_aside(m: dict[str, object], duplicates_dir: Path, run: _StagedRun) -> bool:
+def _set_aside(m: ParsedMessage, duplicates_dir: Path, run: _StagedRun) -> bool:
     """Plan a staged body's move to ``<duplicates>/YYYY-MM/<name>.eml``.
 
     False when a different file is already there: the staged body is refused and kept.
     """
-    src = cast(Path, m["source"])
-    dt: datetime = m["date"]  # type: ignore[assignment]
-    name = cast(Provider, m["provider"]).file_stem(str(m["msgid"]))
+    src = m["source"]
+    dt = m["date"]
+    name = m["provider"].file_stem(str(m["msgid"]))
     dst = duplicates_dir / dt.strftime("%Y-%m") / f"{name}.eml"
     if not dst.exists():
         run.duplicates.append((src, dst))
@@ -988,7 +1018,7 @@ def _set_aside(m: dict[str, object], duplicates_dir: Path, run: _StagedRun) -> b
 
 def _settle_copies(
     filed: _Filed,
-    messages: list[dict[str, object]],
+    messages: list[ParsedMessage],
     existing: Existing,
     duplicates_dir: Path,
     run: _StagedRun,
@@ -1004,8 +1034,7 @@ def _settle_copies(
         m = by_id[mid]
         if not _set_aside(m, duplicates_dir, run):
             continue
-        dt: datetime = m["date"]  # type: ignore[assignment]
-        year = existing.shard_of.get(mid, dt.year)
+        year = existing.shard_of.get(mid, m["date"].year)
         mark: Row = {"excluded": f"duplicate of {holder or 'stem ' + str(m['stem'])}"}
         if mid not in existing.rows:
             mark = {**_row(m, str(m["thread"]), None, downloaded=False), **mark}
@@ -1014,7 +1043,7 @@ def _settle_copies(
 
 def _adopt(
     filed: _Filed,
-    messages: list[dict[str, object]],
+    messages: list[ParsedMessage],
     target: Target,
     duplicates_dir: Path,
     run: _StagedRun,
@@ -1032,7 +1061,7 @@ def _adopt(
         m = by_id[mid]
         run.adopted.add(mid)
         if archived.read_bytes() == source.read_bytes():
-            run.remove.append(cast(Path, m["source"]))
+            run.remove.append(m["source"])
         else:
             _set_aside(m, duplicates_dir, run)
 
@@ -1083,7 +1112,7 @@ def _staged_into(
     existing = _load_existing(index, target.messages_dir)
     messages = _load_staged(found, run)
     _key_staged(messages, existing)
-    to_file: list[dict[str, object]] = []
+    to_file: list[ParsedMessage] = []
     for m in messages:
         mid = str(m["id"])
         reason = _skip_reason(m, existing, target)
@@ -1109,7 +1138,7 @@ def _staged_into(
     filed = _new_rows(to_file, existing, thread_ids, target.labels)
     _adopt(filed, to_file, target, duplicates_dir, run)
     _settle_copies(filed, to_file, existing, duplicates_dir, run)
-    run.sources = {str(m["id"]): cast(Path, m["source"]) for m in to_file}
+    run.sources = {str(m["id"]): m["source"] for m in to_file}
 
     stats = _filed_stats(target, filed)
     stats.update(

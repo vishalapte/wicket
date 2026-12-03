@@ -19,9 +19,10 @@ from typing import cast
 import pytest
 
 from tests.conftest import ME
-from wicket.manifest import Row, load_store, merge_catalog, message_files
+from wicket.manifest import load_store, merge_catalog, message_files
 from wicket.message import attachment_names, message_date, message_stem
 from wicket.provider import GMAIL
+from wicket.records import Row
 from wicket.root import api as root_api
 from wicket.root.lib import ingest as ingest_lib
 from wicket.root.lib.catalog import _attachments, _fetch_rows_batch

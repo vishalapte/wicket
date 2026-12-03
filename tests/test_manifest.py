@@ -6,12 +6,12 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from wicket.manifest import (
     EML_MODE,
-    Row,
     latest_shard_year,
     load_store,
     merge_catalog,
@@ -21,6 +21,7 @@ from wicket.manifest import (
     write_eml,
     write_shard,
 )
+from wicket.records import Row
 
 
 def test_load_store_merges_all_shards(tmp_path: Path) -> None:
@@ -86,7 +87,7 @@ def test_write_orders_rows_by_date_then_id(tmp_path: Path) -> None:
 )
 def test_write_refuses_a_date_that_is_not_utc(tmp_path: Path, date: object) -> None:
     path = shard_path(tmp_path, 2026)
-    row: Row = {"id": "a@x"} if date is None else {"id": "a@x", "date": date}
+    row = cast(Row, {"id": "a@x"} if date is None else {"id": "a@x", "date": date})
     with pytest.raises(ValueError, match="is not UTC"):
         write_shard(path, {"a@x": row})
     assert not path.exists()  # nothing written
@@ -97,7 +98,7 @@ def test_read_absent_shard_is_empty(tmp_path: Path) -> None:
 
 
 def test_merge_refreshes_observation_and_preserves_settlement() -> None:
-    prior = {
+    prior: dict[str, Row] = {
         "a@x": {
             "id": "a@x",
             "from": "old@acme.com",
@@ -117,26 +118,32 @@ def test_merge_refreshes_observation_and_preserves_settlement() -> None:
 
 
 def test_complete_catalog_keeps_downloaded_gone_marks_deleted() -> None:
-    prior = {"a@x": {"id": "a@x", "downloaded": True, "stem": "18f2aa00bb11cc22"}}
+    prior: dict[str, Row] = {
+        "a@x": {"id": "a@x", "downloaded": True, "stem": "18f2aa00bb11cc22"}
+    }
     merged = merge_catalog(prior, {}, complete=True)
     assert merged["a@x"]["deleted"] is True
     assert merged["a@x"]["downloaded"] is True
 
 
 def test_complete_catalog_drops_gone_unheld() -> None:
-    prior = {"a@x": {"id": "a@x", "downloaded": False}}
+    prior: dict[str, Row] = {"a@x": {"id": "a@x", "downloaded": False}}
     merged = merge_catalog(prior, {}, complete=True)
     assert "a@x" not in merged  # gone and never kept -> no row
 
 
 def test_incomplete_catalog_preserves_unseen_untouched() -> None:
-    prior = {"a@x": {"id": "a@x", "downloaded": False, "from": "x@y.com"}}
+    prior: dict[str, Row] = {
+        "a@x": {"id": "a@x", "downloaded": False, "from": "x@y.com"}
+    }
     merged = merge_catalog(prior, {}, complete=False)
     assert merged["a@x"] == prior["a@x"]  # absence cannot prove deletion
 
 
 def test_returning_message_clears_deleted() -> None:
-    prior = {"a@x": {"id": "a@x", "deleted": True, "downloaded": True, "stem": "p"}}
+    prior: dict[str, Row] = {
+        "a@x": {"id": "a@x", "deleted": True, "downloaded": True, "stem": "p"}
+    }
     observed: dict[str, Row] = {"a@x": {"id": "a@x", "from": "x@y.com"}}
     merged = merge_catalog(prior, observed, complete=True)
     assert merged["a@x"]["deleted"] is False

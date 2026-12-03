@@ -166,5 +166,5 @@ layers = [
   "wicket.filing",
   "wicket.auth | wicket.domains | wicket.message | wicket.manifest | wicket.maps | wicket.exclusions",
   "wicket.errors",
-  "wicket.env | wicket.schema | wicket.lib | wicket.provider",
+  "wicket.env | wicket.schema | wicket.lib | wicket.provider | wicket.records",
 ]

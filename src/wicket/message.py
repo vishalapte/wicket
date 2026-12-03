@@ -36,13 +36,31 @@ import email.utils
 import hashlib
 import re
 import urllib.parse
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict, TypeVar
 
 from wicket.provider import Provider
+from wicket.records import Row
 
-MailRow = dict[str, object]
+# A manifest row as keying records it (`mailbox_key`), declared once as `records.Row`.
+MailRow = Row
+
+# A message as threading and routing read it: its key and send date, the ids it
+# replies to (`referenced_ids`) and its Outlook conversation (`conversation_key`), and
+# its sender and every delivered-to address. Spelled as a call: ``from`` is a keyword.
+ThreadMember = TypedDict(
+    "ThreadMember",
+    {
+        "id": str,
+        "date": datetime,
+        "refs": list[str],
+        "conv": str | None,
+        "rcpt": list[str],
+        "from": str,
+    },
+)
+Member = TypeVar("Member", bound=ThreadMember)
 
 
 def normalize_message_id(raw: str | None) -> str | None:
@@ -268,8 +286,8 @@ def mailbox_key(  # pylint: disable=too-many-arguments
     native_id: str,
     tag: str,
     sent: datetime | None,
-    rows: dict[str, MailRow],
-    held: Callable[[MailRow], bool],
+    rows: dict[str, Row],
+    held: Callable[[Row], bool],
 ) -> str:
     """The manifest key for one mailbox message, recorded in ``rows`` as it is decided.
 
@@ -314,8 +332,8 @@ def mailbox_keys(
     requests: Iterable[KeyRequest],
     *,
     provider: Provider,
-    rows: dict[str, MailRow],
-    held: Callable[[MailRow], bool],
+    rows: dict[str, Row],
+    held: Callable[[Row], bool],
 ) -> dict[str, str]:
     """Each message's manifest key by native id, keyed with `mailbox_key` in the
     provider's order: the one keying loop catalog, fetch and ingest --staged share."""
@@ -333,7 +351,7 @@ def mailbox_keys(
 
 
 def _is_ingest_copy(
-    key: str, row: MailRow, sent: datetime | None, held: Callable[[MailRow], bool]
+    key: str, row: Row, sent: datetime | None, held: Callable[[Row], bool]
 ) -> bool:
     """Whether ``row`` is a held ingest row whose stored send time is ``sent``.
 
@@ -351,7 +369,7 @@ def _is_ingest_copy(
 # --- the header thread (a local export carries no provider thread id) ------
 
 
-def earliest(members: Iterable[dict[str, object]]) -> dict[str, object]:
+def earliest(members: Iterable[Member]) -> Member:
     """The earliest of a thread's messages by ``date``, ties broken by ``id``."""
     return min(members, key=lambda m: (m["date"], str(m["id"])))
 
@@ -401,7 +419,7 @@ def conversation_key(msg: email.message.Message) -> str | None:
     return decoded[:22].hex() if len(decoded) >= 22 else None
 
 
-def assign_threads(messages: list[dict[str, object]]) -> dict[str, str]:
+def assign_threads(messages: Sequence[ThreadMember]) -> dict[str, str]:
     """Return {id -> thread_id} via References/In-Reply-To + Thread-Index.
 
     Connected components over ``Message-ID`` <-> ``References``/``In-Reply-To``,
@@ -414,12 +432,12 @@ def assign_threads(messages: list[dict[str, object]]) -> dict[str, str]:
     for m in messages:
         mid = str(m["id"])
         uf.find(mid)
-        for ref in m["refs"]:  # type: ignore[attr-defined]
+        for ref in m["refs"]:
             uf.union(mid, ref)
         if m["conv"]:
             uf.union(mid, f"tidx:{m['conv']}")
 
-    components: dict[str, list[dict[str, object]]] = {}
+    components: dict[str, list[ThreadMember]] = {}
     for m in messages:
         components.setdefault(uf.find(str(m["id"])), []).append(m)
 

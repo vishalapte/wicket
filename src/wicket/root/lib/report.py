@@ -20,7 +20,8 @@ from pathlib import Path
 
 from wicket.domains import canonical_domain, route_of
 from wicket.exclusions import NOTHING, Excluded, is_excluded
-from wicket.manifest import Row, load_store, read_shard, store_shards
+from wicket.manifest import load_store, read_shard, store_shards
+from wicket.records import Row
 
 
 def addresses(value: object) -> list[str]:

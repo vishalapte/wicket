@@ -14,6 +14,7 @@ from wicket import env, errors, exclusions
 from wicket.manifest import message_file, read_shard, shard_path, write_shard
 from wicket.message import message_date, message_stem
 from wicket.provider import GMAIL
+from wicket.records import Row
 from wicket.root import api as root_api
 from wicket.root.api import (
     all_addresses,
@@ -115,14 +116,14 @@ def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
     (tmp_path / "excluded-lists.json").write_text(
         json.dumps({"*": ["weekly.example.org"]})
     )
-    rows = {}
+    rows: dict[str, Row] = {}
     for mid, sender, list_id in [
         ("n1@example.net", "news@example.net", None),
         ("l1@example.org", "list@example.org", "weekly.example.org"),
         ("m1@example.org", "a@example.org", None),
     ]:
         stem, _ = _held(tmp_path / acct / "messages", mid, sender)
-        row = {
+        row: Row = {
             "id": mid,
             "date": "2024-03-01T09:00:00+00:00",
             "downloaded": True,

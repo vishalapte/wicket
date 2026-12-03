@@ -31,12 +31,18 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
+
+from wicket.records import Row
 
 # Fields a catalog rewrite carries forward: filing's settlement (whether the body is
 # archived, its file's stem) and ``excluded`` (a message on the mailbox not kept locally).
-CARRIED_FIELDS = ("downloaded", "stem", "excluded")
+CARRIED_FIELDS: tuple[Literal["downloaded", "stem", "excluded"], ...] = (
+    "downloaded",
+    "stem",
+    "excluded",
+)
 
-Row = dict[str, object]
 Shard = dict[str, Row]  # keyed by `id`
 
 
@@ -246,9 +252,7 @@ def merge_settlement(prior: Shard, settlements: Shard) -> Shard:
     """
     merged = dict(prior)
     for id_, fields in settlements.items():
-        row = dict(merged.get(id_, {}))
-        row.update(fields)
-        merged[id_] = row
+        merged[id_] = {**merged.get(id_, {}), **fields}
     return merged
 
 
@@ -275,7 +279,7 @@ def merge_catalog(prior: Shard, observed: Shard, *, complete: bool) -> Shard:
     """
     merged: Shard = {}
     for id_, row in observed.items():
-        new = dict(row)
+        new: Row = {**row}
         carried = prior.get(id_, {})
         for field in CARRIED_FIELDS:
             if field in carried:
@@ -288,8 +292,7 @@ def merge_catalog(prior: Shard, observed: Shard, *, complete: bool) -> Shard:
         if not complete:
             merged[id_] = row
         elif row.get("downloaded") or row.get("excluded"):
-            gone = dict(row)
-            gone["deleted"] = True
+            gone: Row = {**row, "deleted": True}
             merged[id_] = gone
         # else: gone and not downloaded -> dropped (no tombstone)
     return merged

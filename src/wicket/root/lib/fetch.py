@@ -71,7 +71,6 @@ from wicket.auth import (
 from wicket.env import DEFAULT_THREADS, event
 from wicket.exclusions import SenderRule, sender_excluded
 from wicket.manifest import (
-    Row,
     Shard,
     StoreIndex,
     is_held,
@@ -84,7 +83,6 @@ from wicket.manifest import (
 )
 from wicket.message import (
     KeyRequest,
-    MailRow,
     mailbox_keys,
     message_id_of,
     message_key,
@@ -92,6 +90,7 @@ from wicket.message import (
 )
 from wicket.provider import Provider, Search, parse_staged
 from wicket.reconcile import reconcile
+from wicket.records import Row
 
 BATCH_SIZE = 500  # UIDs per IMAP FETCH; bounds memory + command size.
 # A month's bodies are fetched in slices of at most this many messages or this many
@@ -254,6 +253,7 @@ class FetchRun:
 
 # A row in the store, downloaded or not, with the UTC year of the shard it lives in.
 StoreRow = tuple[Row, int]
+Item = dict[str, object]  # one message `_plan` stages or links: not a manifest row
 
 
 def _store_rows(shards: dict[int, Shard]) -> tuple[set[str], dict[str, StoreRow]]:
@@ -393,7 +393,7 @@ def _mailbox_keys(
     Message-ID in one run get two keys, the first to arrive keeping the bare one;
     ``files`` is the store's message files by stem.
     """
-    work: dict[str, MailRow] = {id_: row for id_, (row, _year) in rows.items()}
+    work: dict[str, Row] = {id_: row for id_, (row, _year) in rows.items()}
     requests = [
         KeyRequest(
             message_key(
@@ -415,7 +415,7 @@ def _plan(
     ctx: FetchRun,
     rows: dict[str, StoreRow],
     files: dict[str, Path],
-) -> tuple[list[Row], list[Row]]:
+) -> tuple[list[Item], list[Item]]:
     """Key each record and give it its staged path: ``(pending, linked)``.
 
     No thread is dropped (fetch files nothing); only a message keyed to a row the
@@ -432,15 +432,15 @@ def _plan(
     downloaded. Every other entry is ``pending``, downloaded into staging.
     """
     keys = _mailbox_keys(records, rows, files, ctx.provider)
-    pending: list[Row] = []
-    linked: list[Row] = []
+    pending: list[Item] = []
+    linked: list[Item] = []
     for rec in sorted(records, key=lambda r: r.internal_dt):
         id_ = keys[rec.msgid]
         found = rows.get(id_)
         if found is not None and found[0].get("excluded"):
             continue
         dt = rec.internal_dt
-        entry: Row = {
+        entry: Item = {
             "uid": rec.uid,
             "folder": rec.folder,
             "month": dt.strftime("%Y-%m"),
@@ -459,18 +459,18 @@ def _plan(
     return pending, linked
 
 
-def _write_links(store_dir: Path, linked: list[Row], shards: dict[int, Shard]) -> None:
+def _write_links(store_dir: Path, linked: list[Item], shards: dict[int, Shard]) -> None:
     """Record each linked message's native msgid on the row already holding it.
 
     Only ``msgid`` is written, into the held row's own shard (merged from ``shards``,
     the run's, and put back there): its ``stem``, ``date`` and ``thread_id`` stay as
     they were filed, and the next pass's msgid prefilter sees the message as held.
     """
-    by_year: dict[int, list[Row]] = {}
+    by_year: dict[int, list[Item]] = {}
     for entry in linked:
         by_year.setdefault(cast(int, entry["shard_year"]), []).append(entry)
     for year, entries in by_year.items():
-        links = {str(e["id"]): {"msgid": e["msgid"]} for e in entries}
+        links = {str(e["id"]): Row(msgid=str(e["msgid"])) for e in entries}
         shards[year] = merge_settlement(shards.get(year, {}), links)
         write_shard(shard_path(store_dir, year), shards[year])
 
@@ -490,20 +490,20 @@ class _Month:
     """
 
     month: str
-    written: list[Row]
+    written: list[Item]
     halt: Halted | None = None
     skipped: bool = False
     refused: AuthError | None = None
 
 
-def _slices(entries: list[Row]) -> Iterator[list[Row]]:
+def _slices(entries: list[Item]) -> Iterator[list[Item]]:
     """``entries`` (one folder's, in plan order) cut into body FETCH slices.
 
     A slice holds at most `BODY_SLICE_MESSAGES` messages and at most `BODY_SLICE_BYTES`
     of their RFC822.SIZE, whichever comes first; a message larger than the byte cap is
     a slice alone. An entry with no size counts as 0, so the count cap still bounds it.
     """
-    out: list[Row] = []
+    out: list[Item] = []
     total = 0
     for entry in entries:
         size = cast(int | None, entry.get("size")) or 0
@@ -519,11 +519,11 @@ def _slices(entries: list[Row]) -> Iterator[list[Row]]:
 def _write_month(
     conn: imaplib.IMAP4_SSL,
     month: str,
-    pending: list[Row],
+    pending: list[Item],
     ctx: FetchRun,
     credentials_path: Path,
     *,
-    written: list[Row] | None = None,
+    written: list[Item] | None = None,
 ) -> _Month:
     """Fetch a month's pending bodies, one slice at a time, and stage each .eml.
 
@@ -568,7 +568,7 @@ def _write_month(
 def _month_worker(
     credentials_path: Path,
     ctx: FetchRun,
-    work_q: "Queue[tuple[str, list[Row]] | None]",
+    work_q: "Queue[tuple[str, list[Item]] | None]",
     results_q: "Queue[_Month]",
 ) -> None:
     """Process whole months off the queue on a private IMAP connection.
@@ -600,7 +600,7 @@ def _month_worker(
             if conn is None or halt_in_force(credentials_path) is not None:
                 results_q.put(_Month(month, [], skipped=True, refused=refused))
                 continue
-            written: list[Row] = []  # what the month staged, kept if a slice fails
+            written: list[Item] = []  # what the month staged, kept if a slice fails
             try:
                 results_q.put(
                     _write_month(
@@ -626,10 +626,10 @@ def _month_worker(
 def _retrieve_months(
     *,
     credentials_path: Path,
-    by_month: dict[str, list[Row]],
+    by_month: dict[str, list[Item]],
     ctx: FetchRun,
     threads: int,
-) -> tuple[list[Row], int, Halted | None]:
+) -> tuple[list[Item], int, Halted | None]:
     """Drive per-month workers; return (written_entries, failed_months, halt).
 
     ``halt`` is the HALT the months stopped on, or None when every month ran. A worker
@@ -640,7 +640,7 @@ def _retrieve_months(
     """
     months = sorted(by_month)
     workers = max(1, min(threads, len(months)))
-    work_q: "Queue[tuple[str, list[Row]] | None]" = Queue()
+    work_q: "Queue[tuple[str, list[Item]] | None]" = Queue()
     results_q: "Queue[_Month]" = Queue(maxsize=workers * 2)
     for month in months:
         work_q.put((month, by_month[month]))
@@ -654,7 +654,7 @@ def _retrieve_months(
     for thread in pool:
         thread.start()
 
-    written_all: list[Row] = []
+    written_all: list[Item] = []
     failed = skipped = done = 0
     halt: Halted | None = None
     refused: AuthError | None = None
@@ -788,10 +788,10 @@ def _pass(  # pylint: disable=too-many-arguments
     if linked:
         _write_links(ctx.store_dir, linked, index.shards)
 
-    written: list[Row] = []
+    written: list[Item] = []
     halt: Halted | None = None
     if pending:
-        by_month: dict[str, list[Row]] = {}
+        by_month: dict[str, list[Item]] = {}
         for entry in pending:
             by_month.setdefault(str(entry["month"]), []).append(entry)
         logger.info(

@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -18,7 +19,6 @@ import wicket.__main__ as root
 from tests.conftest import ME
 from wicket import env
 from wicket.manifest import (
-    Row,
     load_store,
     message_file,
     message_files,
@@ -28,6 +28,7 @@ from wicket.manifest import (
 )
 from wicket.message import local_msgid, message_date, message_stem
 from wicket.provider import GMAIL, parse_staged
+from wicket.records import Row
 from wicket.root import api as root_api
 
 JUL = "20260706T090004Z"  # INTERNALDATE of every staged body below
@@ -86,7 +87,7 @@ def _held(mail: Path, raw: bytes, **row: object) -> str:
     path.write_bytes(raw)
     shard = shard_path(mail / ME / "manifest", when.year)
     rows = read_shard(shard) if shard.exists() else {}
-    rows[str(row["id"])] = {**row, "downloaded": True, "stem": stem}
+    rows[str(row["id"])] = cast(Row, {**row, "downloaded": True, "stem": stem})
     write_shard(shard, rows)
     return stem
 
@@ -109,7 +110,7 @@ def test_staged_mail_is_filed_and_leaves_staging(mail: Path) -> None:
 
 
 def test_a_staged_message_settles_into_its_catalog_rows_shard(mail: Path) -> None:
-    observed = {
+    observed: Row = {
         "id": "a@acme",
         "msgid": "18f2",
         "thread_id": "1765",
@@ -209,7 +210,7 @@ def test_the_same_message_already_archived_drops_only_an_identical_copy(
 
 def test_a_row_written_before_its_body_is_repaired_offline(mail: Path) -> None:
     """A crash between the row and the body: the next `ingest --staged` files it."""
-    row = {
+    row: Row = {
         "id": "a@acme",
         "msgid": "18f2",
         "thread_id": "1765",

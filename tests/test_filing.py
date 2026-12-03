@@ -14,7 +14,8 @@ import pytest
 
 import wicket.root.lib.ingest as ingest_lib
 from tests.conftest import eml
-from wicket.manifest import Row, load_store, message_files, shard_path, write_shard
+from wicket.manifest import load_store, message_files, shard_path, write_shard
+from wicket.records import Row
 from wicket.root.lib.ingest import Target, ingest_folder
 
 ME = "you@gmail.com"
@@ -55,7 +56,7 @@ def _filed(root: Path, *, account: str = ME) -> dict[str, Row]:
 def test_a_message_the_store_observed_joins_its_thread(tmp_path: Path) -> None:
     """A local export has no provider thread id: the store's own one is kept."""
     target = _target(tmp_path)
-    observed = {
+    observed: dict[str, Row] = {
         "open@test": {
             "id": "open@test",
             "msgid": "a1",

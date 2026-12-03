@@ -11,7 +11,6 @@ import pytest
 import wicket.root.lib.fetch as fetch_lib
 from wicket.filing import build_domain_query
 from wicket.manifest import (
-    Row,
     message_file,
     read_index,
     read_shard,
@@ -21,6 +20,7 @@ from wicket.manifest import (
 )
 from wicket.message import message_stem
 from wicket.provider import GMAIL
+from wicket.records import Row
 from wicket.root.lib.fetch import (
     FetchRun,
     Record,
@@ -98,8 +98,8 @@ def test_download_stages_the_body_and_writes_no_row(
     def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
         return [rec], 1, 1
 
-    def retrieve(**kw: object) -> tuple[list[Row], int, None]:
-        months: dict[str, list[Row]] = kw["by_month"]  # type: ignore[assignment]
+    def retrieve(**kw: object) -> tuple[list[fetch_lib.Item], int, None]:
+        months: dict[str, list[fetch_lib.Item]] = kw["by_month"]  # type: ignore[assignment]
         entries = [e for batch in months.values() for e in batch]
         for e in entries:
             target = tmp_path / "staging" / str(e["path"])
@@ -209,7 +209,7 @@ def _ingested_store(tmp_path: Path, *, date: datetime = SENT) -> tuple[Path, Pat
 
 def _gmail_copy(
     dest: Path, store: Path, sent: datetime | None = SENT
-) -> tuple[list[Row], list[Row]]:
+) -> tuple[list[fetch_lib.Item], list[fetch_lib.Item]]:
     """The same message as fetch plans it from Gmail (INTERNALDATE a few s later):
     ``(to_download, linked)``."""
     ctx = _context(dest, store.parent, dry_run=True)
@@ -408,9 +408,9 @@ def test_a_filed_pair_keeps_its_keys_next_run(tmp_path: Path) -> None:
         stem = f"{e['msgid']:0>16}"  # two sends, two Date headers: two stems
         _file_at(tmp_path, stem, MAR)
         rows[str(e["id"])] = {
-            "id": e["id"],
-            "date": e["date"],
-            "msgid": e["msgid"],
+            "id": str(e["id"]),
+            "date": str(e["date"]),
+            "msgid": str(e["msgid"]),
             "downloaded": True,
             "stem": stem,
         }

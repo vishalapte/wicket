@@ -152,8 +152,8 @@ duplicate it here. Bound by the racecar standards (resolver:
   `__main__` → `wicket.root.api` and each noun's `api` → each root verb's
   worker (`wicket.root.lib.<verb>`), the root renderer and each noun's `lib` →
   `wicket.root.lib.results` → `reconcile` → `filing` → shared
-  (`auth`/`domains`/`message`/`manifest`) → `errors` → `env` and `provider`,
-  downward only (acyclic).
+  (`auth`/`domains`/`message`/`manifest`) → `errors` → `env`, `provider` and
+  `records` (the manifest row's one declaration, `Row`), downward only (acyclic).
   The workers and nouns are independent siblings (no cross-imports). The face → api →
   lib routing is convention, not a wall: the contract gates direction and
   acyclicity (defects); a face that bypasses its api is a reviewed

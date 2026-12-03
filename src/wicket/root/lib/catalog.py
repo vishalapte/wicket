@@ -82,7 +82,6 @@ from wicket.manifest import (
 )
 from wicket.message import (
     KeyRequest,
-    MailRow,
     address_list,
     attachment_name,
     mailbox_keys,
@@ -92,6 +91,7 @@ from wicket.message import (
     sent_date,
 )
 from wicket.provider import Provider, imap_quote
+from wicket.records import Row
 
 BATCH_SIZE = 1000  # UIDs per IMAP FETCH; headers only, so a large batch is cheap.
 # The stats a sweep returns, in the order it returns them; a year's sweep fills the
@@ -391,7 +391,8 @@ def _sweep_year(
                         row["labels"] = [folder]
                     seen = by_msgid.get(str(row["msgid"]))
                     if seen is not None:  # one message in a second folder
-                        seen["labels"] = sorted({*seen["labels"], folder})  # type: ignore[misc]
+                        held_in = cast(list[str], seen["labels"])  # folders, set above
+                        seen["labels"] = sorted({*held_in, folder})
                         continue
                     if row["labels"] is None:
                         stats["label_misses"] += 1
@@ -426,7 +427,7 @@ def _merge_observed(  # pylint: disable=too-many-arguments
     Returns how many shards were merged.
     """
     prior: dict[int, Shard] = read_shards(store_dir)
-    rows: dict[str, MailRow] = {}
+    rows: dict[str, Row] = {}
     year_of: dict[str, int] = {}
     for year in sorted(prior):  # a later shard wins an id seen twice
         for id_, row in prior[year].items():
@@ -447,10 +448,10 @@ def _merge_observed(  # pylint: disable=too-many-arguments
         requests, provider=provider, rows=rows, held=lambda row: is_held(row, files)
     )
     by_year: dict[int, Shard] = {}
-    for row in observed:
-        key = row["id"] = keys[str(row["msgid"])]
-        year = year_of.get(key, datetime.fromisoformat(str(row["date"])).year)
-        by_year.setdefault(year, {})[key] = row
+    for obs in observed:
+        key = obs["id"] = keys[str(obs["msgid"])]
+        year = year_of.get(key, datetime.fromisoformat(str(obs["date"])).year)
+        by_year.setdefault(year, {})[key] = cast(Row, obs)  # `_sent` popped: a row
 
     touched = sorted(swept | set(by_year))
     for year in touched:
