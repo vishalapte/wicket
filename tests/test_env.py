@@ -74,14 +74,18 @@ def test_resolve_account_rejects_an_unknown_account(
         resolve_account("typo@gmial.com")  # a typo must not become a store
 
 
-def test_resolve_account_bootstraps_when_no_account_exists(
+def test_empty_mail_root_refuses_an_unknown_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    monkeypatch.setattr(env, "MAIL_ROOT", empty)
-    # The set is closed only once it exists; a first account is still free.
-    assert resolve_account("first@gmail.com") == "first@gmail.com"
+    monkeypatch.delenv(env.ACCOUNT_ALIASES_ENV_VAR, raising=False)
+    root = tmp_path / "mail"
+    root.mkdir()  # what a locked vault leaves: an empty mount point
+    monkeypatch.setattr(env, "MAIL_ROOT", root)
+    with pytest.raises(env.UnknownAccount):
+        account = env.resolve_account("typo@exmaple.com")
+        with env.store_lock(env.resolve_store_dir(account)):
+            pass
+    assert list(root.iterdir()) == []
 
 
 # --- fail closed on an unmounted vault ------------------------------------

@@ -400,15 +400,17 @@ def resolve_account(account: str | None) -> str:
     address you merely *receive* at (a burner, a forwarder) resolves to the
     account that owns it instead of minting a store of its own.
 
-    The account set is closed once it exists: an unknown account is a hard error
-    rather than a new directory, because a mistyped ``--mail-account`` is otherwise
+    The account set is closed: an account with no store is a hard error rather than
+    a new directory, because a mistyped ``--mail-account`` is otherwise
     indistinguishable from a real one and silently files mail into a store that
-    should not exist. An empty mail root still bootstraps freely. Raises `NoMailRoot`,
+    should not exist. An empty mail root accepts no account either: a locked vault
+    leaves exactly that, an empty mount point, and the first store is the owner's
+    ``mkdir`` like every other. Raises `NoMailRoot`,
     `NoAccount` or `UnknownAccount` (each a ``ValueError``) with a face-neutral message;
     the caller turns it into an exit.
     """
     require_mail_root()  # before anything else: an absent root is a locked vault,
-    # not an empty store, and must not read as "no account" (or worse, bootstrap).
+    # not an empty store, and must not read as "no account".
     chosen = account or os.environ.get(ACCOUNT_ENV_VAR)
     if not chosen:
         found = account_dirs()
@@ -421,7 +423,7 @@ def resolve_account(account: str | None) -> str:
     resolved = normalize_account(chosen)
     existing = known_accounts()
     resolved = account_of(resolved, load_account_aliases(), existing) or resolved
-    if existing and resolved not in existing:
+    if resolved not in existing:
         raise UnknownAccount(
             f"unknown account {resolved!r}: it has no store under {MAIL_ROOT} and "
             f"is not listed in {account_aliases_path().name}."

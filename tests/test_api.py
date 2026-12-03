@@ -170,10 +170,16 @@ def _account_folders(base: Path, *names: str, credential: bool = True) -> None:
             (folder / "imap.json").symlink_to(base / "gmail" / name / "imap.json")
 
 
+def _stores(*names: str) -> None:
+    """``<mail root>/<name>/`` for each name: the store the owner's ``mkdir`` makes."""
+    for name in names:
+        (env.MAIL_ROOT / name).mkdir()
+
+
 @pytest.fixture(name="state")
 def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A present, empty mail root (so any account bootstraps), no $WICKET_ACCOUNT, and a
-    ~/.config/wicket with no account folder yet."""
+    """A present, empty mail root (no store: a test makes the ones it names, `_stores`),
+    no $WICKET_ACCOUNT, and a ~/.config/wicket with no account folder yet."""
     monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -184,6 +190,7 @@ def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_resolve_account_takes_the_flag_first_and_normalizes_it(state: Path) -> None:
     _account_folders(state, "a@x.com", "b@y.com")
+    _stores("you@gmail.com")
     assert env.resolve_account("You+tag@Gmail.com") == "you@gmail.com"
 
 
@@ -191,6 +198,7 @@ def test_resolve_account_takes_the_env_var_without_the_flag(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _account_folders(state, "a@x.com", "b@y.com")
+    _stores("env@gmail.com", "flag@gmail.com")
     monkeypatch.setenv(env.ACCOUNT_ENV_VAR, "env@gmail.com")
     assert env.resolve_account(None) == "env@gmail.com"
     assert env.resolve_account("flag@gmail.com") == "flag@gmail.com"  # the flag wins
@@ -199,6 +207,7 @@ def test_resolve_account_takes_the_env_var_without_the_flag(
 def test_resolve_account_takes_the_only_account_folder(state: Path) -> None:
     _account_folders(state, "you@gmail.com")
     _account_folders(state, "empty@gmail.com", credential=False)  # no imap.json: none
+    _stores("you@gmail.com")
     assert env.resolve_account(None) == "you@gmail.com"
 
 
@@ -246,6 +255,7 @@ def test_an_empty_plain_imap_json_is_no_credentials_naming_it(
     folder = state / "accounts" / "you@gmail.com"
     folder.mkdir(parents=True)
     (folder / "imap.json").touch()
+    _stores("you@gmail.com")
     code, out, err = run_cli(
         root.main, [verb, "--mail-account", "you@gmail.com", "--non-interactive"]
     )
@@ -268,6 +278,7 @@ def test_a_linked_imap_json_that_is_not_a_json_object_is_no_credentials(
     """A link to a Gmail credential file that is empty or not an object is a malformed
     credential: no_credentials, naming the file."""
     _account_folders(state, "you@gmail.com")
+    _stores("you@gmail.com")
     target = state / "gmail" / "you@gmail.com" / "imap.json"
     target.parent.mkdir(parents=True)
     target.write_text(text, encoding="utf-8")
@@ -388,7 +399,7 @@ def test_a_folder_without_imap_json_still_resolves(
 def test_catalog_resolves_paths_and_passes_dry_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "mail").mkdir(exist_ok=True)
+    (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
     (tmp_path / "state" / "accounts" / "you@gmail.com").mkdir(parents=True)
@@ -435,7 +446,7 @@ def test_fetch_options_take_at_most_one_of_domains_or_query() -> None:
 def test_fetch_wires_query_and_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "mail").mkdir(exist_ok=True)
+    (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
     (tmp_path / "state" / "accounts" / "you@gmail.com").mkdir(parents=True)

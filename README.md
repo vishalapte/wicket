@@ -44,6 +44,9 @@ pip install -e .
 #    fetch and catalog. `python -m wicket.account create ... --apply` does the same.
 mkdir -p ~/.config/gmail/you@gmail.com ~/.config/wicket/accounts/you@gmail.com
 ln -s ~/.config/gmail/you@gmail.com/imap.json ~/.config/wicket/accounts/you@gmail.com/imap.json
+#    Make the account's store under the mail root ($WICKET_DATA_DIR, ~/.data/mail by
+#    default). wicket never makes one: a verb run for an account with no store exits 2.
+mkdir -p ~/.data/mail/you@gmail.com
 
 # 1. Observe the mailbox into a year-sharded manifest (headers only, no bodies).
 #    First run prompts for your Gmail address + app password (generate one at
@@ -545,7 +548,8 @@ designed to sit inside an encrypted (Cryptomator) vault; a *locked* vault leaves
 its mount point as an ordinary empty directory. If wicket read that as "a fresh,
 empty store" it would `mkdir` an account and write your mail **in plaintext**
 underneath the vault. So every verb refuses, and creates nothing, when the mail
-root is absent.
+root is absent. An empty mail root is no exception: it holds no store, so it accepts
+no account, and the first store is your `mkdir` like every other.
 
 The manifest is a rebuildable cache: `downloaded` is ground-truthed against the
 `.eml` on disk, so the whole
