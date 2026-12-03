@@ -282,9 +282,18 @@ def catalog(
     ``interactive=False`` is the default: a missing credential raises `AuthError`
     instead of blocking on a prompt. Raises `Halted` when a HALT is in force or the
     sweep wrote one, and `env.StoreBusy` when another process holds the store's lock.
+    ``options.mailbox`` without ``options.store_dir`` raises ``ValueError`` before any
+    credential or IMAP: a sweep proves deleted only what its mailbox lacks, so one
+    mailbox swept into the account's own manifest would mark the rest of each year
+    deleted.
     """
     opts = options if options is not None else CatalogOptions()
     resolved = _resolve(account)
+    if opts.mailbox is not None and opts.store_dir is None:
+        raise ValueError(
+            "catalog --mailbox needs --store-dir: one mailbox swept into the "
+            "account's own manifest would mark the rest of each year deleted"
+        )
     store = opts.store_dir
     if store is None:
         store = resolve_store_dir(resolved)

@@ -305,7 +305,16 @@ def test_catalog_refuses_mailbox_on_fastmail(
     run_cli: Callable[..., tuple[int, str, str]],
 ) -> None:
     code, _out, err = run_cli(
-        root.main, ["catalog", "--mail-account", ME, "--mailbox", "INBOX"]
+        root.main,
+        [
+            "catalog",
+            "--mail-account",
+            ME,
+            "--mailbox",
+            "INBOX",
+            "--store-dir",
+            str(env.MAIL_ROOT / "inbox"),
+        ],
     )
     assert code == 2 and "--mailbox is refused" in err
 

@@ -420,6 +420,76 @@ def test_catalog_resolves_paths_and_passes_dry_run(
     assert seen["creds_path"] == creds
 
 
+def _gmail_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scratch mail root and one Gmail account folder whose imap.json links to gmail/."""
+    (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
+    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
+    (tmp_path / "state" / "accounts" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "state" / "accounts" / "you@gmail.com" / "imap.json").symlink_to(
+        tmp_path / "gmail" / "you@gmail.com" / "imap.json"
+    )
+
+
+def test_catalog_mailbox_without_store_dir_is_refused_before_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_cli: Callable[..., tuple[int, str, str]],
+) -> None:
+    """One mailbox swept into the account's own manifest would mark the rest of each
+    year deleted, so ``--mailbox`` needs ``--store-dir``: exit 2, no credential read,
+    no sweep, no IMAP."""
+    _gmail_account(tmp_path, monkeypatch)
+
+    def untouched(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("catalog went past the refusal")
+
+    monkeypatch.setattr(root_api, "load_credentials", untouched)
+    monkeypatch.setattr(root_api, "sweep", untouched)
+    code, out, err = run_cli(
+        root.main,
+        ["catalog", "--mail-account", "you@gmail.com", "--mailbox", "Receipts"],
+    )
+    assert code == 2 and out == ""
+    assert "catalog --mailbox needs --store-dir" in err
+    assert not (tmp_path / "mail" / "you@gmail.com" / "manifest").exists()
+
+
+def test_catalog_mailbox_with_store_dir_sweeps_into_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_cli: Callable[..., tuple[int, str, str]],
+) -> None:
+    _gmail_account(tmp_path, monkeypatch)
+    seen: dict[str, object] = {}
+
+    def fake_sweep(**kwargs: object) -> dict[str, int]:
+        seen.update(kwargs)
+        return dict.fromkeys(catalog_lib.STAT_KEYS, 0)
+
+    monkeypatch.setattr(
+        root_api, "load_credentials", lambda _p, *, interactive: ("you@gmail.com", "pw")
+    )
+    monkeypatch.setattr(root_api, "sweep", fake_sweep)
+    store = tmp_path / "receipts"
+    code, _out, err = run_cli(
+        root.main,
+        [
+            "catalog",
+            "--mail-account",
+            "you@gmail.com",
+            "--mailbox",
+            "Receipts",
+            "--store-dir",
+            str(store),
+            "--years",
+            "2024",
+        ],
+    )
+    assert code == 0, err
+    assert seen["store_dir"] == store and seen["mailbox"] == "Receipts"
+
+
 # --- fetch() wiring + mutual exclusivity ----------------------------------
 
 
