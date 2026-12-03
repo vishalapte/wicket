@@ -245,9 +245,11 @@ def _sweep_years(store_dir: Path, options: CatalogOptions) -> list[int] | None:
     Explicit ``options.years`` win. ``options.full`` (or a first run with an
     empty store) returns ``None``, letting `lib.sweep` derive the full range from
     the oldest message in the mailbox. Otherwise sweep incrementally: from the
-    latest year already in the manifest through the current UTC year. The past
-    does not change, so older shards are left untouched and no mailbox scan is
-    needed to find the start.
+    latest year already in the manifest, or the current UTC year if that is
+    earlier, through the current UTC year. The past does not change, so older
+    shards are left untouched and no mailbox scan is needed to find the start. A
+    shard for a future year (a message whose ``Date:`` is in the future) cannot
+    empty the range, which `lib.sweep` would read as no years given and sweep all.
     """
     if options.years is not None:
         return options.years
@@ -256,7 +258,8 @@ def _sweep_years(store_dir: Path, options: CatalogOptions) -> list[int] | None:
     latest = latest_shard_year(store_dir)
     if latest is None:
         return None
-    return list(range(latest, datetime.now(timezone.utc).year + 1))
+    now = datetime.now(timezone.utc).year
+    return list(range(min(latest, now), now + 1))
 
 
 def catalog(
