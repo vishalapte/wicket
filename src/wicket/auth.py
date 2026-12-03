@@ -526,7 +526,7 @@ def open_mailbox(
     _require_capability(conn, provider, credentials_path)
     mailbox = mailbox or provider.all_mail or "INBOX"
     try:
-        typ, _ = conn.select(f'"{mailbox}"', readonly=readonly)
+        typ, _ = conn.select(imap_quote(mailbox), readonly=readonly)
         require_ok(typ, f"SELECT {mailbox!r}")
     except IMAP_FAILURES as exc:
         logout_quietly(conn)

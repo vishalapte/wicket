@@ -23,7 +23,7 @@ import wicket.root.lib.fetch as fetch_lib
 from wicket import auth, env
 from wicket.manifest import Row, load_store
 from wicket.message import message_stem
-from wicket.provider import FASTMAIL, GMAIL, parse_staged, provider_of
+from wicket.provider import FASTMAIL, GMAIL, imap_quote, parse_staged, provider_of
 from wicket.root import api as root_api
 
 ME = "you@enine.com"
@@ -268,6 +268,17 @@ def test_open_mailbox_connects_to_fastmail_and_examines_inbox(
     hosts = _connect(monkeypatch, fake)
     auth.open_mailbox(account, interactive=False, provider=FASTMAIL)
     assert hosts == ["imap.fastmail.com"] and fake.selects == [('"INBOX"', True)]
+
+
+def test_open_mailbox_quotes_a_name_as_select_folder_does(
+    account: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``"`` in a folder name is escaped, not sent as the end of the quoted string."""
+    fake = FakeFastmail()
+    _connect(monkeypatch, fake)
+    name = 'Receipts "2024"'
+    auth.open_mailbox(account, interactive=False, provider=FASTMAIL, mailbox=name)
+    assert fake.selects[-1][0] == imap_quote(name) == '"Receipts \\"2024\\""'
 
 
 def test_a_server_without_objectid_is_refused_with_no_halt(
