@@ -164,6 +164,39 @@ def test_relative_config_links_where_it_was_checked(
     assert link.resolve().parent == config.resolve()
 
 
+@pytest.mark.parametrize("name", ["../../escaped", "you+x@example.com"])
+def test_account_name_is_refused(
+    config: Path, tmp_path: Path, run_cli: Run, name: str
+) -> None:
+    code, out, err = run_cli(
+        cli.main, ["create", "--apply", name, "--config", str(config), "--json"]
+    )
+    assert (code, out) == (2, "")
+    assert json.loads(err)["code"] == "invalid_param_value"
+    assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("imap.json")) == []
+
+
+def test_a_non_canonical_name_is_refused_with_its_canonical_form(
+    config: Path, run_cli: Run
+) -> None:
+    argv = ["create", "--apply", "You+x@Example.com", "--config", str(config)]
+    code, out, err = run_cli(cli.main, argv)
+    assert (code, out) == (2, "")
+    assert "'you@example.com'" in err
+
+
+def test_delete_refuses_a_name_outside_the_accounts_folder(
+    config: Path, tmp_path: Path, run_cli: Run
+) -> None:
+    del config
+    outside = tmp_path / "escaped" / "imap.json"
+    outside.parent.mkdir()
+    outside.write_text("{}", encoding="utf-8")
+    code, out, _ = run_cli(cli.main, ["delete", "--apply", "../../escaped"])
+    assert (code, out) == (2, "")
+    assert outside.read_text(encoding="utf-8") == "{}"  # untouched
+
+
 # --- delete ------------------------------------------------------------------
 
 

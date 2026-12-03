@@ -26,6 +26,27 @@ from .lib import LinkRefused
 from .lib.results import CreateAccount, DeleteAccount, ListAccount
 
 
+def _checked(name: str) -> str:
+    """``name``, when it is one folder name in canonical form; refused otherwise.
+
+    A name holding ``/``, or ``.``, ``..`` or empty, would put the link outside its own
+    folder under the accounts dir. A name that is not `env.normalize_account`'s form
+    makes a folder no verb looks up. Refused, never rewritten, so the folder made is
+    always the name typed.
+    """
+    if "/" in name or name in {"", ".", ".."}:
+        raise LinkRefused(
+            f"account name {name!r} is not one folder name", "invalid_param_value"
+        )
+    canonical = env.normalize_account(name)
+    if name != canonical:
+        raise LinkRefused(
+            f"account name {name!r} is not in canonical form, which is {canonical!r}",
+            "invalid_param_value",
+        )
+    return name
+
+
 def _link(name: str) -> Path:
     """The account's ``imap.json``: ``~/.config/wicket/accounts/<name>/imap.json``."""
     return env.resolve_accounts_dir() / name / CREDENTIALS_FILENAME
@@ -57,7 +78,7 @@ def create_account(name: str, config: Path, apply: bool = False) -> CreateAccoun
     relative ``config`` is made absolute from the current directory, the folder checked,
     as a relative link target would be read from the account's folder instead.
     """
-    env.set_process_account(name)
+    env.set_process_account(_checked(name))
     folder = config.expanduser().absolute()
     target = folder / CREDENTIALS_FILENAME
     link = _link(name)
@@ -89,7 +110,7 @@ def delete_account(name: str, apply: bool = False) -> DeleteAccount:
     account; that name already there is refused, and nothing is moved. No ``imap.json``
     changes nothing; the folder itself is kept.
     """
-    env.set_process_account(name)
+    env.set_process_account(_checked(name))
     link = _link(name)
     if link.is_symlink():
         if apply:
