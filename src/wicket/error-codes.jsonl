@@ -2,9 +2,10 @@
 {"reason": "no_mail_root", "exit": 2, "when": "the mail root does not exist", "fix": "Unlock or mount the vault that holds the mail root, or set $WICKET_DATA_DIR to where it is. wicket never creates it."}
 {"reason": "no_account", "exit": 2, "when": "no account was named and the mail root holds several", "fix": "Pass --mail-account, or set $WICKET_ACCOUNT."}
 {"reason": "unknown_account", "exit": 2, "when": "the named account has no store", "fix": "Check the address. If it is another address of a known account, add it with python -m wicket.store create --store ACCOUNT --to ADDRESS --apply. If it is a new mailbox, mkdir its store under the mail root first; wicket never creates one."}
-{"reason": "bad_map", "exit": 2, "when": "an owner-authored map file is malformed", "fix": "Correct the file the message names, or edit it with python -m wicket.alias, wicket.store or wicket.exclude."}
+{"reason": "bad_map", "exit": 2, "when": "an owner-authored map file is malformed", "fix": "Correct the file the message names. python -m wicket.alias, wicket.store and wicket.exclude edit the maps they own; excluded_senders.json is edited by hand."}
 {"reason": "conflict", "exit": 2, "when": "what create would make already exists", "fix": "Use update to change it, or delete it first."}
 {"reason": "not_found", "exit": 2, "when": "what update or delete names does not exist", "fix": "Check the name, or use create to make it."}
+{"reason": "invalid_param_value", "exit": 2, "when": "an account name is not one folder name in canonical form", "fix": "Name the account as one folder: no /, lowercase, no +tag. When the message names the canonical form, type that."}
 {"reason": "account_mismatch", "exit": 2, "when": "the thread belongs to another account than the one named", "fix": "Run again with --mail-account <leader>, or pass --force to file it under the named account anyway."}
 {"reason": "halted", "exit": 2, "when": "the account has a HALT", "fix": "Read the cause in the account log. If the provider rejected the app password: make a new one, move aside the credential file the account's imap.json links to, and run the command once in a terminal to seed it again. Then run python -m wicket.halt clear --mail-account <account>."}
 {"reason": "busy", "exit": 2, "when": "another process holds the store's lock", "fix": "Wait for that process to finish, then run again."}

@@ -186,6 +186,17 @@ class SubjectMismatch(TypedDict):
     holder_subject: str
 
 
+class ReusedMessageId(TypedDict):
+    """A source file not filed and never trashed: its ``Message-ID`` is that of an
+    earlier file in the folder (``kept_file``, the one read), and its bytes differ."""
+
+    file: str
+    id: str
+    subject: str
+    kept_file: str
+    kept_subject: str
+
+
 class IngestStore(TypedDict):
     """One store's share of an ingest: what was filed there, and where."""
 
@@ -219,8 +230,11 @@ class IngestRoot(TypedDict):
     already holds a file with their stem) and ``subject_mismatches``. ``staged`` and
     ``single`` carry one
     store's counts at the top (``account`` ... ``added_by_year``); ``routed`` carries them
-    per store in ``accounts``. ``added_by_year`` is keyed by the year as a string. A returned
-    result never names a busy store: a routed run that skips one is refused.
+    per store in ``accounts``. ``routed`` and ``single`` carry ``dup`` (in-folder files with
+    the bytes of one already read) and ``reused_message_ids`` (in-folder files with its
+    ``Message-ID`` and other bytes: left in place). ``added_by_year`` is keyed by the year
+    as a string. A returned result never names a busy store: a routed run that skips one
+    is refused.
     """
 
     mode: Literal["staged", "routed", "single"]
@@ -240,6 +254,7 @@ class IngestRoot(TypedDict):
     files: NotRequired[int]
     unique: NotRequired[int]
     dup: NotRequired[int]
+    reused_message_ids: NotRequired[list[ReusedMessageId]]
     accounts: NotRequired[list[IngestStore]]
     unrouted: NotRequired[int]
     unrouted_threads: NotRequired[int]

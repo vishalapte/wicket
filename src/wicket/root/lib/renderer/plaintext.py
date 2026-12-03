@@ -27,6 +27,7 @@ from ..results import (
     IngestRoot,
     IngestStore,
     ReportRoot,
+    ReusedMessageId,
     SubjectMismatch,
 )
 
@@ -151,6 +152,21 @@ def mismatch_lines(mismatches: list[SubjectMismatch]) -> list[str]:
     return lines
 
 
+def reused_lines(reused: list[ReusedMessageId]) -> list[str]:
+    """Each source file kept in place: another file in the folder has its Message-ID."""
+    lines: list[str] = []
+    if reused:
+        lines.append(
+            f"  kept: {len(reused)} file(s) whose Message-ID an earlier file has, "
+            "with other content (not filed, not trashed):"
+        )
+    for m in reused:
+        lines.append(f"    {m['file']}  {m['id']}  (read: {m['kept_file']})")
+        lines.append(f"      this: {m['subject']}")
+        lines.append(f"      read: {m['kept_subject']}")
+    return lines
+
+
 def ingest_lines(result: IngestRoot) -> list[str]:
     """A ``--src`` run's summary: what was parsed, where it went, what was left.
 
@@ -161,6 +177,7 @@ def ingest_lines(result: IngestRoot) -> list[str]:
         f"read: {result['files']} file(s), {result['unique']} unique, "
         f"{result['dup']} in-folder dup(s)"
     ]
+    lines += reused_lines(result.get("reused_message_ids", []))
     stores = result["accounts"] if result["mode"] == "routed" else [_single(result)]
     for got in stores:
         by_year = ", ".join(f"{y}:{n}" for y, n in got["added_by_year"].items())

@@ -5,8 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from wicket.manifest import Row, message_file, read_shard, shard_path, write_shard
 from wicket.message import local_msgid
+from wicket.root.lib import catalog
 from wicket.root.lib.catalog import _fetch_rows_batch, _finalize_record, _merge_observed
 
 
@@ -204,6 +207,63 @@ def test_a_resweep_keeps_excluded(tmp_path: Path) -> None:
         read_shard(shard_path(tmp_path, 2024))["r@ba|gmail:19b"]["excluded"]
         == "duplicate of r@ba"
     )
+
+
+@pytest.mark.parametrize("skips", [0, 2])
+def test_a_year_with_a_parse_skip_merges_as_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skips: int
+) -> None:
+    """A reply catalog could not parse is a message it did not see, not one deleted.
+
+    The rows the year did see still merge; only absence stops proving deletion.
+    """
+    store = tmp_path / "manifest"
+    row: Row = {
+        "thread_id": "t",
+        "from": "sender@example.com",
+        "to": [],
+        "subject": "s",
+        "size": 1,
+        "labels": [],
+        "deleted": False,
+    }
+    write_shard(
+        shard_path(store, 2024),
+        {
+            "kept@example.com": {
+                **row,
+                "id": "kept@example.com",
+                "msgid": "1",
+                "date": "2024-03-01T00:00:00+00:00",
+                "downloaded": True,
+                "stem": "0123456789abcdef",
+            },
+            "seen@example.com": {
+                **row,
+                "id": "seen@example.com",
+                "msgid": "2",
+                "date": "2024-03-02T00:00:00+00:00",
+                "downloaded": False,
+            },
+        },
+    )
+    stats = dict.fromkeys(catalog.STAT_KEYS, 0)
+    stats["parse_skips"] = skips
+    new = _obs("18a", "2024-03-03T00:00:00+00:00", key="new@x")
+    monkeypatch.setattr(catalog, "_sweep_year", lambda **_kw: ([new], dict(stats)))
+    got = catalog.sweep(
+        store_dir=store,
+        credentials_path=tmp_path / "imap.json",
+        mailbox=None,
+        years=[2024],
+        dry_run=False,
+    )
+    assert got["parse_skips"] == skips
+    shard = read_shard(shard_path(store, 2024))
+    assert "new@x" in shard  # what the year saw merges either way
+    # a clean year proves absence: the archived row is tombstoned, the other dropped
+    assert shard["kept@example.com"]["deleted"] is (skips == 0)
+    assert ("seen@example.com" in shard) is (skips > 0)
 
 
 def test_a_dry_run_writes_nothing(tmp_path: Path) -> None:

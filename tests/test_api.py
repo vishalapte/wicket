@@ -20,6 +20,7 @@ from wicket.root.api import (
     report,
     sender_counts,
 )
+from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib.fetch import ThreadContext
 
 
@@ -326,6 +327,17 @@ def test_report_without_the_flag_refuses_an_absent_mail_root(
     assert "does not exist" in err
 
 
+def test_report_by_year_refuses_an_absent_mail_root(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A locked vault must not read as every account holding 0 messages."""
+    _account_folders(state, "a@x.com")
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "locked")
+    with pytest.raises(errors.ApiError) as refused:
+        root_api.report_root(by_year=True)
+    assert refused.value.reason == "no_mail_root"
+
+
 def test_resolve_state_dir_is_the_accounts_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -484,6 +496,46 @@ def test_sweep_years_incremental_full_and_explicit(tmp_path: Path) -> None:
     assert root_api._sweep_years(store, root_api.CatalogOptions(full=True)) is None
     # explicit years win over both
     assert root_api._sweep_years(store, root_api.CatalogOptions(years=[2024])) == [2024]
+
+
+def test_a_future_shard_does_not_turn_incremental_catalog_into_a_full_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shard past this year (a future ``Date:``) still leaves this year to sweep.
+
+    An empty list would read in `sweep` as no years given: it would ask the server for
+    its first year and sweep every year since.
+    """
+    store = tmp_path / "manifest"
+    write_shard(
+        shard_path(store, 2099),
+        {"a@x": {"id": "a@x", "date": "2099-01-01T00:00:00+00:00"}},
+    )
+    now = datetime.now(timezone.utc).year
+    years = root_api._sweep_years(store, root_api.CatalogOptions())
+    assert years == [now]
+
+    swept: list[int] = []
+
+    def opened(*_a: object, **_kw: object) -> None:
+        raise AssertionError("sweep asked the mailbox for its first year")
+
+    def sweep_year(
+        *, year: int, **_kw: object
+    ) -> tuple[list[dict[str, object]], dict[str, int]]:
+        swept.append(year)
+        return [], dict.fromkeys(catalog_lib.STAT_KEYS, 0)
+
+    monkeypatch.setattr(catalog_lib, "open_mailbox", opened)
+    monkeypatch.setattr(catalog_lib, "_sweep_year", sweep_year)
+    catalog_lib.sweep(
+        store_dir=store,
+        credentials_path=tmp_path / "imap.json",
+        mailbox=None,
+        years=years,
+        dry_run=False,
+    )
+    assert swept == [now]
 
 
 def test_fetch_reconciles_as_the_account_not_the_login(

@@ -35,8 +35,7 @@ bearing: doctrine
 > meaning, and the manifest stays year-sharded. A deliberate delete marks the row
 > `excluded` and keeps it (§6). §1, §3 and §6 are amended in place; the Examples
 > below are pre-amendment and show `path` in its old form
-> (`<folder>/<YYYY-MM>/<file>`). Not yet implemented: the code still writes `path`
-> under `archive/<folder>/`.
+> (`<folder>/<YYYY-MM>/<file>`).
 >
 > **Amended 2026-11-14 (no filing rank, no `domain`).** The owner: "filing rank goes
 > away because a thread is linked to every relevant domain", and "a ranked mapping
@@ -117,8 +116,7 @@ no usable `Message-ID`, the key is `"<provider>:<native-id>"` (e.g.
 > silently: usually a copy rewritten in transit, rarely a reused `Message-ID`; the
 > owner reads the report. Duplication exists only within an account: the same message in two accounts is
 > not a duplicate, each account keeps its own copy, and choosing a primary account
-> is not wicket's job. `msgid` and `thread_id` stay on the row for refetch. Not yet
-> implemented.
+> is not wicket's job. `msgid` and `thread_id` stay on the row for refetch.
 
 ### 2. One store, account-scoped, year-sharded
 
@@ -134,8 +132,8 @@ affected year(s).
 > **Amended 2026-07-13.** Two things named here have moved on; the decision
 > itself is unchanged.
 >
-> - **The mail root is no longer `~/mail`.** It is `~/.delphi/mail`, overridable
->   with `$WICKET_MAIL_ROOT`, so the tree can follow an encrypted vault. The verbs
+> - **The mail root is no longer `~/mail`.** It is `~/.data/mail`, overridable
+>   with `$WICKET_DATA_DIR`, so the tree can follow an encrypted vault. The verbs
 >   fail closed when it is absent rather than creating it — see
 >   [the README](../../README.md#where-data-lives).
 > - **A store is not always an account.** It is an account (a real mailbox) *or* a
@@ -184,10 +182,11 @@ A shard rewrite refreshes observation and preserves settlement already on the ro
   retrieval needs no separate file-downloader, and `--attachments` records their
   metadata.
 
-Every verb first runs the **reconcile**: load shards, reconcile `downloaded`
-against the dest tree, recompute `domain`. The reconcile is offline, deterministic, and
-idempotent, it cannot make the store worse, so it is always safe before a
-mutation. wicket only ever reads the mailbox (`SELECT` is read-only).
+`fetch` and `ingest --staged` first run the **reconcile**, except on a dry run: load
+shards and set each row's `downloaded` to whether its file is in `messages/`; it sets
+nothing else. `catalog`, `report` and `ingest --src` do not run it. The reconcile is
+offline, deterministic, and idempotent, it cannot make the store worse, so it is always
+safe before a mutation. wicket only ever reads the mailbox (`SELECT` is read-only).
 
 ### 5. `--force` and `--attachments` are verb-independent
 
@@ -277,7 +276,7 @@ not yet observed. All valid.
   (`--attachments`) on demand, independently, on either verb.
 - `catalog` shard rewrites merge-preserve settlement, so observation is a
   function of mailbox + prior settlement, not the mailbox alone.
-- Every verb pays one reconcile (offline, per-shard) before acting.
+- `fetch` and `ingest --staged` each pay one reconcile (offline, per-shard) before acting.
 
 ## Alternatives considered
 

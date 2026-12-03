@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -171,3 +172,58 @@ def test_each_map_override_names_its_file(
 ) -> None:
     monkeypatch.setenv(name, str(tmp_path / "new.json"))
     assert path_of(tmp_path) == tmp_path / "new.json"
+
+
+# --- the app-password file -------------------------------------
+
+
+def test_secret_is_never_readable_by_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[int] = []
+    real_chmod = os.chmod
+
+    def spy(path: str | os.PathLike[str], mode: int) -> None:
+        seen.append(stat.S_IMODE(os.stat(path).st_mode))
+        real_chmod(path, mode)
+
+    monkeypatch.setattr(os, "chmod", spy)
+    old = os.umask(0o022)
+    try:
+        env.write_secret(tmp_path / "imap.json", '{"app_password": "x"}')
+    finally:
+        os.umask(old)
+    assert all(mode & 0o077 == 0 for mode in seen), [oct(m) for m in seen]
+
+
+def test_secret_file_is_created_owner_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mode the file has the moment it exists, before any data is written."""
+    created: list[int] = []
+    real_open = os.open
+
+    def spy(path: str | os.PathLike[str], flags: int, mode: int = 0o777) -> int:
+        fd = real_open(path, flags, mode)
+        created.append(stat.S_IMODE(os.fstat(fd).st_mode))
+        return fd
+
+    monkeypatch.setattr(os, "open", spy)
+    old = os.umask(0o022)
+    try:
+        env.write_secret(tmp_path / "imap.json", '{"app_password": "x"}')
+    finally:
+        os.umask(old)
+    assert created and all(mode & 0o077 == 0 for mode in created), created
+    assert (tmp_path / "imap.json").read_text(
+        encoding="utf-8"
+    ) == '{"app_password": "x"}'
+
+
+def test_an_open_secret_file_is_tightened(tmp_path: Path) -> None:
+    path = tmp_path / "imap.json"
+    path.write_text("old, and longer than the new text", encoding="utf-8")
+    os.chmod(path, 0o644)
+    env.write_secret(path, "new")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert path.read_text(encoding="utf-8") == "new"
