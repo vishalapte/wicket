@@ -215,8 +215,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         default=None,
         help="IMAP mailbox to sweep (default: the provider's all-mail folder, "
         'Gmail\'s "[Gmail]/All Mail"; Fastmail has none, walks every folder and '
-        "refuses --mailbox, exit 2). Sweeping any other mailbox into the default "
-        "store dir would make shards lie about what exists, pass --store-dir too.",
+        "refuses --mailbox, exit 2). --mailbox needs --store-dir, else exit 2.",
     )
     p_catalog.add_argument(
         "--years",

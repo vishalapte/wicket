@@ -158,8 +158,9 @@ is a query over the row's `from`, `to`, `cc`, `bcc` and `attachments`.
 A message is linked to every domain it touches through its row's `from`, `to`, `cc`
 and `bcc`; there is no filing rank and no single `domain`. A filter by domain
 (`held_messages(domains=...)`) matches a row when any of those addresses, folded by
-`domain-aliases.json`, is in the set. A message whose row is `excluded` is skipped and
-counted, never filed.
+`domain-aliases.json`, is in the set. `held_messages` leaves out what `report` leaves
+out: a row marked `excluded`, on an excluded list, or from an excluded sender, as the
+maps say now. A message whose row is `excluded` is skipped and counted, never filed.
 
 ## CLI reference
 
@@ -175,7 +176,7 @@ Idempotent, incremental by default.
 | `--mail-account ACCOUNT` | Account address; scopes the manifest store. Gmail `+tag` aliases normalized. Default `$WICKET_ACCOUNT`, else the only account folder. |
 | `--store-dir DIR` | Override the manifest store dir. Default `<mail-root>/<account>/manifest/`. |
 | `--state-dir DIR` | The base holding `accounts/<account>/imap.json`. Default `~/.config/wicket/`. |
-| `--mailbox NAME` | IMAP mailbox to sweep. Default `"[Gmail]/All Mail"`. |
+| `--mailbox NAME` | IMAP mailbox to sweep. Default `"[Gmail]/All Mail"`. Needs `--store-dir`, else exit 2. |
 | `--years Y,Y` | Comma-separated years to replace, e.g. `2025, 2026`; four digits, 1970 or later. Omit for incremental. |
 | `--full` | Re-sweep every year from the oldest message through now (rebuild). |
 | `--threads N` | Concurrent year workers, one IMAP connection each. Default 4. |

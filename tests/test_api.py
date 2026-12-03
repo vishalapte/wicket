@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -98,6 +99,47 @@ def test_held_messages_matches_an_address_written_with_a_display_name(
     write_shard(shard, rows)
     got = list(held_messages(account="you@gmail.com", domains={"acme.com"}))
     assert [row["id"] for row, _ in got] == ["b@x"]
+
+
+def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One rule, as `report` leaves rows out: a message on an excluded list or from an
+    excluded sender is not handed to a consumer, with or without ``domains``."""
+    acct = "you@gmail.com"
+    (tmp_path / acct).mkdir()
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
+    (tmp_path / "excluded_senders.json").write_text(
+        json.dumps({"*": [{"domain": "example.net"}]})
+    )
+    (tmp_path / "excluded-lists.json").write_text(
+        json.dumps({"*": ["weekly.example.org"]})
+    )
+    rows = {}
+    for mid, sender, list_id in [
+        ("n1@example.net", "news@example.net", None),
+        ("l1@example.org", "list@example.org", "weekly.example.org"),
+        ("m1@example.org", "a@example.org", None),
+    ]:
+        stem, _ = _held(tmp_path / acct / "messages", mid, sender)
+        row = {
+            "id": mid,
+            "date": "2024-03-01T09:00:00+00:00",
+            "downloaded": True,
+            "stem": stem,
+            "from": sender,
+            "to": [acct],
+            "subject": "s",
+        }
+        if list_id:
+            row["list_id"] = list_id
+        rows[mid] = row
+    write_shard(shard_path(tmp_path / acct / "manifest", 2024), rows)
+
+    assert report(acct)["messages"] == 1
+    assert [r["id"] for r, _ in held_messages(account=acct)] == ["m1@example.org"]
+    touching = held_messages(account=acct, domains={"example.net", "example.org"})
+    assert [r["id"] for r, _ in touching] == ["m1@example.org"]
 
 
 def test_manifest_loads_whole_store(
@@ -429,6 +471,76 @@ def test_catalog_resolves_paths_and_passes_dry_run(
     assert seen["store_dir"] == tmp_path / "mail" / "you@gmail.com" / "manifest"
     creds = tmp_path / "state" / "accounts" / "you@gmail.com" / "imap.json"
     assert seen["creds_path"] == creds
+
+
+def _gmail_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scratch mail root and one Gmail account folder whose imap.json links to gmail/."""
+    (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
+    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
+    (tmp_path / "state" / "accounts" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "state" / "accounts" / "you@gmail.com" / "imap.json").symlink_to(
+        tmp_path / "gmail" / "you@gmail.com" / "imap.json"
+    )
+
+
+def test_catalog_mailbox_without_store_dir_is_refused_before_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_cli: Callable[..., tuple[int, str, str]],
+) -> None:
+    """One mailbox swept into the account's own manifest would mark the rest of each
+    year deleted, so ``--mailbox`` needs ``--store-dir``: exit 2, no credential read,
+    no sweep, no IMAP."""
+    _gmail_account(tmp_path, monkeypatch)
+
+    def untouched(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("catalog went past the refusal")
+
+    monkeypatch.setattr(root_api, "load_credentials", untouched)
+    monkeypatch.setattr(root_api, "sweep", untouched)
+    code, out, err = run_cli(
+        root.main,
+        ["catalog", "--mail-account", "you@gmail.com", "--mailbox", "Receipts"],
+    )
+    assert code == 2 and out == ""
+    assert "catalog --mailbox needs --store-dir" in err
+    assert not (tmp_path / "mail" / "you@gmail.com" / "manifest").exists()
+
+
+def test_catalog_mailbox_with_store_dir_sweeps_into_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_cli: Callable[..., tuple[int, str, str]],
+) -> None:
+    _gmail_account(tmp_path, monkeypatch)
+    seen: dict[str, object] = {}
+
+    def fake_sweep(**kwargs: object) -> dict[str, int]:
+        seen.update(kwargs)
+        return dict.fromkeys(catalog_lib.STAT_KEYS, 0)
+
+    monkeypatch.setattr(
+        root_api, "load_credentials", lambda _p, *, interactive: ("you@gmail.com", "pw")
+    )
+    monkeypatch.setattr(root_api, "sweep", fake_sweep)
+    store = tmp_path / "receipts"
+    code, _out, err = run_cli(
+        root.main,
+        [
+            "catalog",
+            "--mail-account",
+            "you@gmail.com",
+            "--mailbox",
+            "Receipts",
+            "--store-dir",
+            str(store),
+            "--years",
+            "2024",
+        ],
+    )
+    assert code == 0, err
+    assert seen["store_dir"] == store and seen["mailbox"] == "Receipts"
 
 
 # --- fetch() wiring + mutual exclusivity ----------------------------------

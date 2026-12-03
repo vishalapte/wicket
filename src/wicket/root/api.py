@@ -105,6 +105,7 @@ from wicket.exclusions import (
     excluded_for,
     excluded_lists_path,
     excluded_senders_path,
+    is_excluded,
     load_excluded_lists,
     load_excluded_senders,
     senders_for,
@@ -282,9 +283,18 @@ def catalog(
     ``interactive=False`` is the default: a missing credential raises `AuthError`
     instead of blocking on a prompt. Raises `Halted` when a HALT is in force or the
     sweep wrote one, and `env.StoreBusy` when another process holds the store's lock.
+    ``options.mailbox`` without ``options.store_dir`` raises ``ValueError`` before any
+    credential or IMAP: a sweep proves deleted only what its mailbox lacks, so one
+    mailbox swept into the account's own manifest would mark the rest of each year
+    deleted.
     """
     opts = options if options is not None else CatalogOptions()
     resolved = _resolve(account)
+    if opts.mailbox is not None and opts.store_dir is None:
+        raise ValueError(
+            "catalog --mailbox needs --store-dir: one mailbox swept into the "
+            "account's own manifest would mark the rest of each year deleted"
+        )
     store = opts.store_dir
     if store is None:
         store = resolve_store_dir(resolved)
@@ -518,16 +528,20 @@ def held_messages(
     Read-only (no IMAP, no credentials). Optionally restrict to the rows that touch
     one of ``domains`` (e.g. the airline domains a travel parser cares about): any
     address in ``from``/``to``/``cc``/``bcc``, folded by ``domain-aliases.json``. The
-    caller reads and parses the ``.eml``. A row marked ``excluded`` is skipped, and
-    the file is found by the row's ``stem`` under ``messages/``.
+    caller reads and parses the ``.eml``. A row is left out by the rule `report`
+    uses (`exclusions.is_excluded`): marked ``excluded``, on a list in
+    ``excluded-lists.json``, or from a sender in ``excluded_senders.json``, as the
+    maps say now (`_excluded`); a malformed map raises ``ValueError``, as it does
+    for `report`. The file is found by the row's ``stem`` under ``messages/``.
     """
     resolved = resolve_account(account)
     store = resolve_store_dir(resolved)
     rows = load_store(store)
     files = message_files(resolve_messages_dir(resolved))
     aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT)) if domains else {}
+    excluded = _excluded(resolved)
     for row in rows.values():
-        if not row.get("downloaded") or row.get("excluded"):
+        if not row.get("downloaded") or is_excluded(row, excluded):
             continue
         if domains is not None and not _touches(row, domains, aliases):
             continue

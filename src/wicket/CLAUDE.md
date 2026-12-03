@@ -130,8 +130,9 @@ duplicate it here. Bound by the racecar standards (resolver:
     `wicket.exclusions` too: `fetch` drops a match in planning by its `From:` and
     `Subject:` (`FetchRun.excluded_senders`), `ingest` skips it, `catalog`
     records it. `exclusions.sender_excluded` is the one match rule, and
-    `exclusions.is_excluded` the one row rule `report` leaves a row out by
-    (`excluded`, its `list_id`, or its sender on the maps now; `exclusions.Excluded`).
+    `exclusions.is_excluded` the one row rule `report` and `held_messages` leave a
+    row out by (`excluded`, its `list_id`, or its sender on the maps now;
+    `exclusions.Excluded`).
   - `root/lib/catalog.py`, `root/lib/fetch.py`, `root/lib/ingest.py`: per-verb
     worker modules. **`fetch` files nothing**: it gets bodies into
     `<store>/staging/` (`env.resolve_staging_dir`) and writes no `downloaded` or
