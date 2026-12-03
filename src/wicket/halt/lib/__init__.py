@@ -12,8 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-import wicket.env as env  # pylint: disable=consider-using-from-import
-from wicket import auth
+from wicket import auth, env
 from wicket.env import CREDENTIALS_FILENAME, normalize_account
 
 from .results import ClearRow, HaltRow, SetRow

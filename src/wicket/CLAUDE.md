@@ -137,7 +137,10 @@ duplicate it here. Bound by the racecar standards (resolver:
     worker modules. **`fetch` files nothing**: it gets bodies into
     `<store>/staging/` (`env.resolve_staging_dir`) and writes no `downloaded` or
     `stem`; `ingest` is the only filer, and `ingest --staged` files what fetch
-    got. Duplicates have one home, `<mail root>/.duplicates/<store>/`
+    got (`root/lib/staged.py`, which files with `root/lib/ingest.py`'s core). fetch's
+    IMAP FETCH commands and records are `root/lib/fetch_imap.py`; each verb's run
+    options (`CatalogOptions`, `FetchOptions`, `IngestOptions`) are `root/options.py`,
+    imported from `root/api.py`. Duplicates have one home, `<mail root>/.duplicates/<store>/`
     (`env.resolve_duplicates_dir`). **No argparse, no `if __name__ == "__main__"`, no CLI.**
     Strictly non-interactive; the IMAP workers parallelize with a per-worker
     connection (imaplib is not thread-safe across commands). `root/lib/ingest.py`
@@ -154,7 +157,9 @@ duplicate it here. Bound by the racecar standards (resolver:
   `wicket.root.lib.results` → `reconcile` → `filing` → shared
   (`auth`/`domains`/`message`/`manifest`) → `errors` → `env`, `provider` and
   `records` (the manifest row's one declaration, `Row`), downward only (acyclic).
-  The workers and nouns are independent siblings (no cross-imports). The face → api →
+  The workers and nouns are independent siblings (no cross-imports), but for
+  `root.lib.staged`, which files with `root.lib.ingest` one layer below it, beside
+  `root.lib.fetch_imap`; `root.options` sits beside `results`. The face → api →
   lib routing is convention, not a wall: the contract gates direction and
   acyclicity (defects); a face that bypasses its api is a reviewed
   convention-deviation, for the owner to judge. Top-level imports only; no

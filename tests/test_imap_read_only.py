@@ -145,7 +145,7 @@ class _Scan:
             for p in itertools.islice(itertools.product(*parts), MAX_RENDERINGS)
         ]
 
-    def _render(  # pylint: disable=too-many-return-statements,too-many-branches
+    def _render(
         self, expr: ast.expr, module: _Module, fn: ast.FunctionDef | None, depth: int
     ) -> list[str]:
         if isinstance(expr, ast.Constant):
@@ -157,6 +157,18 @@ class _Scan:
                     else str(value)
                 )
             ]
+        if isinstance(expr, ast.Name):
+            return self._render_name(expr, module, fn, depth)
+        if isinstance(expr, ast.Attribute):
+            return self._render_attribute(expr, depth)
+        if isinstance(expr, ast.Call):
+            return self._render_call(expr, module, fn, depth)
+        return self._render_composite(expr, module, fn, depth)
+
+    def _render_composite(
+        self, expr: ast.expr, module: _Module, fn: ast.FunctionDef | None, depth: int
+    ) -> list[str]:
+        """An f-string, a formatted value, a ``+`` of two strings, or a conditional."""
         if isinstance(expr, ast.JoinedStr):
             return self._concat(
                 [self.render(v, module, fn, depth) for v in expr.values]
@@ -174,27 +186,29 @@ class _Scan:
             return self.render(expr.body, module, fn, depth) + self.render(
                 expr.orelse, module, fn, depth
             )
-        if isinstance(expr, ast.Name):
-            if fn is not None:
-                local = _assignments(fn, walk=True).get(expr.id)
-                if local:
-                    return [s for v in local for s in self.render(v, module, fn, depth)]
-                if expr.id in _parameters(fn):
-                    return [UNREAD]
-            values = module.assigned.get(expr.id)
-            if values:
-                return [s for v in values for s in self.render(v, module, None, depth)]
-            return [UNREAD]
-        if isinstance(expr, ast.Attribute):
-            if expr.attr in self.attributes:
-                return [
-                    s
-                    for owner, value in self.attributes[expr.attr]
-                    for s in self.render(value, owner, None, depth)
-                ]
-            return [UNREAD]
-        if isinstance(expr, ast.Call):
-            return self._render_call(expr, module, fn, depth)
+        return [UNREAD]
+
+    def _render_name(
+        self, expr: ast.Name, module: _Module, fn: ast.FunctionDef | None, depth: int
+    ) -> list[str]:
+        if fn is not None:
+            local = _assignments(fn, walk=True).get(expr.id)
+            if local:
+                return [s for v in local for s in self.render(v, module, fn, depth)]
+            if expr.id in _parameters(fn):
+                return [UNREAD]
+        values = module.assigned.get(expr.id)
+        if values:
+            return [s for v in values for s in self.render(v, module, None, depth)]
+        return [UNREAD]
+
+    def _render_attribute(self, expr: ast.Attribute, depth: int) -> list[str]:
+        if expr.attr in self.attributes:
+            return [
+                s
+                for owner, value in self.attributes[expr.attr]
+                for s in self.render(value, owner, None, depth)
+            ]
         return [UNREAD]
 
     def _render_call(

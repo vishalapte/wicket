@@ -16,7 +16,8 @@ from wicket import manifest
 from wicket.manifest import read_shard, shard_path, write_shard
 from wicket.provider import GMAIL
 from wicket.reconcile import reconcile
-from wicket.root.lib.ingest import Target, ingest_staged
+from wicket.root.lib.ingest import Target
+from wicket.root.lib.staged import ingest_staged
 
 
 def test_downloaded_reflects_disk(tmp_path: Path) -> None:

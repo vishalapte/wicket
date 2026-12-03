@@ -168,7 +168,7 @@ def _non_interactive(verb: argparse.ArgumentParser) -> None:
     )
 
 
-def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
+def parser() -> argparse.ArgumentParser:
     """Build the parser without parsing: the audit and --help both read this."""
     p = NounParser(
         module="wicket",

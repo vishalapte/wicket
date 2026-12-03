@@ -115,6 +115,10 @@ def _always_held(_row: MailRow) -> bool:
     return True
 
 
+def _never_held(_row: MailRow) -> bool:
+    return False
+
+
 def _key(rows: dict[str, MailRow], gmail_id: str, sent: datetime | None = SENT) -> str:
     return mailbox_key(
         key="a@x",
@@ -189,10 +193,7 @@ def test_mailbox_key_never_links_anything_else(case: str) -> None:
     elif case == "no parseable Date":
         sent = None
     elif case == "file not held":
-
-        def held(_row: MailRow) -> bool:  # pylint: disable=function-redefined
-            return False
-
+        held = _never_held
     else:
         row["msgid"] = "17f"
     rows: dict[str, MailRow] = {"a@x": row}

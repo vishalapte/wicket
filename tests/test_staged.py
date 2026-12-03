@@ -40,9 +40,7 @@ def _main(argv: list[str] | None) -> int:
     return root.main(argv)
 
 
-def _stage(  # pylint: disable=too-many-arguments
-    mail: Path, thread: str, msgid: str, *, frm: str, to: str, mid: str
-) -> Path:
+def _stage(mail: Path, thread: str, msgid: str, *, frm: str, to: str, mid: str) -> Path:
     """Stage one body as fetch writes it: ``staging/<thread>/<msgid>@<INTERNALDATE>.eml``."""
     path = mail / ME / "staging" / thread / f"{msgid}@{JUL}.eml"
     path.parent.mkdir(parents=True, exist_ok=True)

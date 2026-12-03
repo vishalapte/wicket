@@ -406,7 +406,7 @@ def _sweep_year(
     return rows_for_year, stats
 
 
-def _merge_observed(  # pylint: disable=too-many-arguments
+def _merge_observed(
     *,
     store_dir: Path,
     messages_dir: Path | None,
@@ -574,13 +574,12 @@ def sweep(  # pylint: disable=too-many-arguments
             for year in targets
         }
         for future in as_completed(futures):
-            try:
-                rows, stats = future.result()
-            except Exception as exc:  # pylint: disable=broad-exception-caught
-                failure = (
-                    failure or exc
-                )  # re-raised once the finished years are written
+            # A year that failed is re-raised once the finished years are written; a
+            # BaseException that is no Exception is raised at once, by `result()`.
+            if isinstance(future.exception(), Exception):
+                failure = failure or future.exception()
                 continue
+            rows, stats = future.result()
             observed.extend(rows)
             per_year.append(stats)
             if not stats["parse_skips"]:  # an unparsed reply proves no absence

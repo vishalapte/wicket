@@ -10,6 +10,7 @@ from __future__ import annotations
 import imaplib
 import os
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -346,10 +347,9 @@ def test_fetch_stages_each_body_under_fastmail_from_its_own_folder(
     _connect(monkeypatch, fake)
     stats = fetch_lib.download(
         search=FASTMAIL.year_search(2026),
-        ctx=_ctx(),
+        ctx=replace(_ctx(), threads=1),
         credentials_path=account,
         limit=None,
-        threads=1,
     )
     assert stats["downloaded"] == 2 and not stats["halted"]
     staged = sorted(

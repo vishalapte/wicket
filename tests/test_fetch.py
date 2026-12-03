@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -23,12 +24,12 @@ from wicket.provider import GMAIL
 from wicket.records import Row
 from wicket.root.lib.fetch import (
     FetchRun,
-    Record,
     _plan,
     _store_rows,
     _write_links,
     download,
 )
+from wicket.root.lib.fetch_imap import Record
 
 ME = "you@gmail.com"
 
@@ -37,12 +38,13 @@ def test_build_domain_query_expands_and_orders() -> None:
     assert build_domain_query(["acme.com"]) == "{from:acme.com to:acme.com}"
 
 
-def _rec(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def _rec(
     uid: bytes,
     msgid: str,
     thr: str,
     dt: datetime,
     mid: str,
+    *,
     sent: datetime | None = None,
 ) -> Record:
     """A Gmail discovery record, in All Mail."""
@@ -93,7 +95,7 @@ def test_download_stages_the_body_and_writes_no_row(
     The write itself is `_write_month`'s, tested in test_fetch_run.py; here it is stubbed.
     """
     dt = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
-    rec = _rec(b"1", "18f2", "77", dt, "<a@acme>", dt)
+    rec = _rec(b"1", "18f2", "77", dt, "<a@acme>", sent=dt)
 
     def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
         return [rec], 1, 1
@@ -166,13 +168,14 @@ def test_got_is_staged_filed_excluded_and_duplicate(tmp_path: Path) -> None:
 
 
 def test_a_real_run_needs_a_staging_dir(tmp_path: Path) -> None:
+    given: dict[str, Any] = {
+        "dest": tmp_path,
+        "dry_run": False,
+        "store_dir": tmp_path / "manifest",
+        "duplicates_dir": tmp_path / ".duplicates",
+    }
     with pytest.raises(TypeError, match="staging_dir"):
-        FetchRun(  # type: ignore[call-arg]  # pylint: disable=no-value-for-parameter
-            dest=tmp_path,
-            dry_run=False,
-            store_dir=tmp_path / "manifest",
-            duplicates_dir=tmp_path / ".duplicates",
-        )
+        FetchRun(**given)
 
 
 # --- Linking a copy ingest already filed ---------------------------------
@@ -220,7 +223,7 @@ def _gmail_copy(
         "t1",
         internal,
         "<a@acme>",
-        sent,
+        sent=sent,
     )
     return _plan([rec], ctx, *_known(ctx))
 
@@ -283,7 +286,7 @@ def test_download_links_instead_of_duplicating(
         "t1",
         internal,
         "<a@acme>",
-        SENT,
+        sent=SENT,
     )
 
     def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
@@ -336,7 +339,7 @@ def test_a_dry_run_with_pending_and_linked_writes_nothing(
     """One message to download, one already filed by ingest: a dry run counts both."""
     dest, store = _ingested_store(tmp_path)
     internal = datetime(2024, 3, 1, 9, 0, 4, tzinfo=timezone.utc)
-    linked = _rec(b"1", "1a0f296bf69d52b0", "t1", internal, "<a@acme>", SENT)
+    linked = _rec(b"1", "1a0f296bf69d52b0", "t1", internal, "<a@acme>", sent=SENT)
     pending = _rec(b"2", "19a0", "t2", internal, "<b@x>")
 
     def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
@@ -379,8 +382,8 @@ def _two_reusing_one_message_id() -> list[Record]:
     """Two distinct Gmail messages a sender gave one Message-ID (as BA did in 2011)."""
     later = datetime(2024, 3, 2, 9, 0, tzinfo=timezone.utc)
     return [
-        _rec(b"2", "19b", "t2", later, "<r@ba>", later),
-        _rec(b"1", "18a", "t1", MAR, "<r@ba>", MAR),
+        _rec(b"2", "19b", "t2", later, "<r@ba>", sent=later),
+        _rec(b"1", "18a", "t1", MAR, "<r@ba>", sent=MAR),
     ]
 
 
@@ -441,7 +444,7 @@ def test_a_gmail_row_never_links_another_gmail_message(tmp_path: Path) -> None:
         "stem": "000000000000018a",
     }
     write_shard(shard_path(store, 2024), {"r@ba": row})
-    copy = _rec(b"3", "1c0", "t3", MAR, "<r@ba>", MAR)
+    copy = _rec(b"3", "1c0", "t3", MAR, "<r@ba>", sent=MAR)
     to_download, linked = _plan(
         [copy], _ctx(tmp_path, store), *_known(_ctx(tmp_path, store))
     )
@@ -474,7 +477,7 @@ def test_a_known_row_carries_its_shard_year(tmp_path: Path) -> None:
         shard_path(store, 2023),
         {"r@ba": {"id": "r@ba", "date": "2023-01-01T00:00:00+00:00", "msgid": "18a"}},
     )
-    rec = _rec(b"1", "18a", "t1", MAR, "<r@ba>", MAR)
+    rec = _rec(b"1", "18a", "t1", MAR, "<r@ba>", sent=MAR)
     pending, _linked = _plan(
         [rec], _ctx(tmp_path, store), *_known(_ctx(tmp_path, store))
     )

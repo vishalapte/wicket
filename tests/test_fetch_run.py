@@ -10,6 +10,7 @@ import imaplib
 import json
 import os
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from queue import Queue
@@ -25,6 +26,7 @@ from wicket.errors import ApiError
 from wicket.manifest import read_index
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
+from wicket.root.lib import fetch_imap
 
 
 @pytest.fixture(autouse=True)
@@ -261,7 +263,7 @@ def test_a_size_after_the_literal_is_read() -> None:
     def uid(*_args: object) -> tuple[str, list[object]]:
         return "OK", [(b"1 (UID 7 BODY[] {3}", b"abc"), b" RFC822.SIZE 9)"]
 
-    assert fetch_lib._fetch_bodies_batch(_imap(FakeConn(uid)), [b"7"]) == {
+    assert fetch_imap._fetch_bodies_batch(_imap(FakeConn(uid)), [b"7"]) == {
         b"7": (9, b"abc")
     }
 
@@ -358,9 +360,9 @@ def test_the_header_pass_carries_each_messages_size(tmp_path: Path) -> None:
         )
         return "OK", [(meta, b"\r\n"), b")"]
 
-    meta = fetch_lib._fetch_plan_metadata_batch(_imap(FakeConn(uid)), [b"7"], GMAIL)
+    meta = fetch_imap._fetch_plan_metadata_batch(_imap(FakeConn(uid)), [b"7"], GMAIL)
     assert "RFC822.SIZE" in sent[0] and meta[b"7"].size == 5_000_000
-    record = fetch_lib.Record(b"7", *meta[b"7"][:-1], "[Gmail]/All Mail", 5_000_000)
+    record = fetch_imap.Record(b"7", *meta[b"7"][:-1], "[Gmail]/All Mail", 5_000_000)
     pending, _linked = fetch_lib._plan([record], _ctx(tmp_path), {}, {})
     assert pending[0]["size"] == 5_000_000
 
@@ -474,11 +476,10 @@ def test_a_rejected_search_halts_the_pass(tmp_path: Path) -> None:
     counts, halt = fetch_lib._pass(
         conn=_imap(conn),
         search=GMAIL.year_search(2024),
-        ctx=_ctx(tmp_path),
+        ctx=replace(_ctx(tmp_path), threads=1),
         index=read_index(tmp_path / "manifest", tmp_path / "messages"),
         credentials_path=creds,
         limit=500,
-        threads=1,
     )
     assert halt is not None and counts["downloaded"] == 0
     assert 'event=halt.set cause="discovery' in _log()

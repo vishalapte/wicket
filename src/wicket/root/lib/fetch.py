@@ -36,19 +36,15 @@ Read-only on the mailbox (``SELECT`` is read-only). No CLI; the api
 
 from __future__ import annotations
 
-import email
-import email.policy
 import imaplib
 import logging
-import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
-from email.utils import parseaddr
 from pathlib import Path
 from queue import Queue
 from threading import Thread
-from typing import NamedTuple, cast
+from typing import cast
 
 from wicket.auth import (
     IMAP_FAILURES,
@@ -58,12 +54,9 @@ from wicket.auth import (
     first_year,
     folders,
     halt_in_force,
-    internaldate,
     logout_quietly,
     open_mailbox,
-    rfc822_size,
     throttle_halt,
-    uid_fetch,
     uid_search,
     visit,
     write_halt,
@@ -84,13 +77,19 @@ from wicket.manifest import (
 from wicket.message import (
     KeyRequest,
     mailbox_keys,
-    message_id_of,
     message_key,
-    sent_date,
 )
 from wicket.provider import Provider, Search, parse_staged
 from wicket.reconcile import reconcile
 from wicket.records import Row
+
+from .fetch_imap import (
+    Meta,
+    Record,
+    _fetch_bodies_batch,
+    _fetch_msgids_batch,
+    _fetch_plan_metadata_batch,
+)
 
 BATCH_SIZE = 500  # UIDs per IMAP FETCH; bounds memory + command size.
 # A month's bodies are fetched in slices of at most this many messages or this many
@@ -98,126 +97,9 @@ BATCH_SIZE = 500  # UIDs per IMAP FETCH; bounds memory + command size.
 # asked for. The owner's decision of 2026-12-03 (W21).
 BODY_SLICE_MESSAGES = 100
 BODY_SLICE_BYTES = 200_000_000
-_UID_RE = re.compile(rb"\bUID\s+(\d+)")
 # Progress, one record per step: a human message for stderr and an event for wicket.log
 # (`env.configure_logging`, which the CLI's `main()` calls).
 logger = logging.getLogger(__name__)
-
-
-class Meta(NamedTuple):
-    """A message's planning headers: its native id and thread, its INTERNALDATE in UTC,
-    its Message-ID, its ``Date:`` in UTC (``sent``; None when unreadable), its
-    ``From:`` address and ``Subject:`` (what `exclusions.sender_excluded` reads), and
-    its RFC822.SIZE (``size``; None when the reply carried none), which cuts the body
-    FETCH into slices."""
-
-    msgid: str
-    thread_id: str
-    internal_dt: datetime
-    message_id: str
-    sent: datetime | None
-    sender: str
-    subject: str
-    size: int | None = None
-
-
-class Record(NamedTuple):
-    """A discovery record: a message's UID, its `Meta`, and its folder (a UID means
-    something only in its folder)."""
-
-    uid: bytes
-    msgid: str
-    thread_id: str
-    internal_dt: datetime
-    message_id: str
-    sent: datetime | None
-    sender: str
-    subject: str
-    folder: str
-    size: int | None = None
-
-
-# --- IMAP FETCH parsing --------------------------------------------------
-
-
-def _fetch_msgids_batch(
-    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider
-) -> dict[bytes, str]:
-    """Cheap batched FETCH of just the native id. Returns ``{uid: msgid}``."""
-    items = f"({provider.id_item})"
-    out: dict[bytes, str] = {}
-    for entry in uid_fetch(conn, uids, items, f"UID FETCH {provider.id_item}"):
-        chunk = entry if isinstance(entry, bytes) else entry[0]
-        uid_match = _UID_RE.search(chunk)
-        msgid = provider.parse_id(chunk)
-        if uid_match and msgid:
-            out[uid_match.group(1)] = msgid
-    return out
-
-
-def _fetch_plan_metadata_batch(
-    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider
-) -> dict[bytes, Meta]:
-    """Batched header FETCH of msgid + thrid + date + size + Message-ID + Date + From +
-    Subject: ``{uid: Meta}``.
-
-    Headers only (no bodies); used to plan month buckets, the key, the send date that
-    links a copy the store already holds, the sender rules a message may match, and the
-    body FETCH's slices (``size``).
-    """
-    items = (
-        f"({provider.id_item} {provider.thread_item} INTERNALDATE RFC822.SIZE "
-        "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)])"
-    )
-    out: dict[bytes, Meta] = {}
-    for entry in uid_fetch(conn, uids, items, "UID FETCH headers"):
-        if not isinstance(entry, tuple):
-            continue
-        header, body = entry
-        uid_match = _UID_RE.search(header)
-        msgid = provider.parse_id(header)
-        thrid = provider.parse_thread(header)
-        internal_dt = internaldate(header)
-        if not (uid_match and msgid and thrid and internal_dt):
-            continue
-        parsed = email.message_from_bytes(body, policy=email.policy.default)
-        out[uid_match.group(1)] = Meta(
-            msgid,
-            thrid,
-            internal_dt,
-            message_id_of(body),
-            sent_date(parsed.get("Date")),
-            parseaddr(str(parsed.get("From", "") or ""))[1].lower(),
-            str(parsed.get("Subject", "") or ""),
-            rfc822_size(header),
-        )
-    return out
-
-
-def _fetch_bodies_batch(
-    conn: imaplib.IMAP4_SSL, uids: list[bytes]
-) -> dict[bytes, tuple[int | None, bytes]]:
-    """Batched FETCH of RFC822.SIZE and the full body. Returns ``{uid: (size, raw)}``.
-
-    ``size`` is the length the server says the message has, so a body shorter than it
-    is known to be truncated; None when the response did not carry it. The size may
-    arrive before the body literal or after it, so both are read.
-    """
-    out: dict[bytes, tuple[int | None, bytes]] = {}
-    last: bytes | None = None
-    items = "(RFC822.SIZE BODY.PEEK[])"
-    for entry in uid_fetch(conn, uids, items, "UID FETCH bodies"):
-        if isinstance(entry, tuple):
-            header, body = entry
-            uid_match = _UID_RE.search(header)
-            if uid_match:
-                last = uid_match.group(1)
-                out[last] = (rfc822_size(header), body or b"")
-        elif isinstance(entry, bytes) and last is not None:
-            size = rfc822_size(entry)
-            if size is not None and out[last][0] is None:
-                out[last] = (size, out[last][1])
-    return out
 
 
 # --- Run context ---------------------------------------------------------
@@ -235,7 +117,8 @@ class FetchRun:
     mailing lists the account never fetches (`Provider.exclude_list` over
     `exclusions.excluded_for`). ``excluded_senders`` is the account's sender rules
     (`exclusions.senders_for`): planning drops a message that matches one, by its
-    ``From:`` and ``Subject:``, before any body is downloaded.
+    ``From:`` and ``Subject:``, before any body is downloaded. ``threads`` is how many
+    month workers retrieve bodies at once, each on its own connection.
     """
 
     dest: Path
@@ -246,6 +129,7 @@ class FetchRun:
     provider: Provider
     exclude: Search = ()
     excluded_senders: tuple[SenderRule, ...] = ()
+    threads: int = DEFAULT_THREADS
 
 
 # --- Discovery + planning ------------------------------------------------
@@ -326,7 +210,7 @@ def _got(ctx: FetchRun, shards: dict[int, Shard]) -> tuple[Got, dict[str, StoreR
     return Got(msgids, _duplicate_stems(ctx.duplicates_dir), ctx.provider), rows
 
 
-def _discover_records(  # pylint: disable=too-many-locals
+def _discover_records(
     credentials_path: Path,
     search: Search,
     done: Got | set[str],
@@ -716,7 +600,7 @@ def _counts() -> dict[str, int]:
     return dict.fromkeys(COUNT_KEYS, 0)
 
 
-def _pass(  # pylint: disable=too-many-arguments
+def _pass(
     *,
     conn: imaplib.IMAP4_SSL | None,
     search: Search,
@@ -724,7 +608,6 @@ def _pass(  # pylint: disable=too-many-arguments
     index: StoreIndex,
     credentials_path: Path,
     limit: int | None,
-    threads: int,
 ) -> tuple[dict[str, int], Halted | None]:
     """One fetch pass: discover, plan, link, retrieve bodies into staging.
 
@@ -804,7 +687,7 @@ def _pass(  # pylint: disable=too-many-arguments
             credentials_path=credentials_path,
             by_month=by_month,
             ctx=ctx,
-            threads=threads,
+            threads=ctx.threads,
         )
     counts["downloaded"] = len(written)
     return counts, halt
@@ -856,7 +739,6 @@ def download(
     ctx: FetchRun,
     credentials_path: Path,
     limit: int | None,
-    threads: int = DEFAULT_THREADS,
 ) -> dict[str, object]:
     """Run one fetch pass over ``search`` (``--domains``, ``--query`` or ``--last``).
 
@@ -872,7 +754,6 @@ def download(
         index=index,
         credentials_path=credentials_path,
         limit=limit,
-        threads=threads,
     )
     return _result(counts, [{"year": None, "pass": 1, **counts}], halt)
 
@@ -935,7 +816,6 @@ def download_years(
     ctx: FetchRun,
     credentials_path: Path,
     limit: int | None,
-    threads: int = DEFAULT_THREADS,
     hooks: RunHooks | None = None,
     years: list[int] | None = None,
 ) -> dict[str, object]:
@@ -981,7 +861,6 @@ def download_years(
                 index=index,
                 credentials_path=credentials_path,
                 limit=run.budget,
-                threads=threads,
             )
             after = _got_count(ctx, index.shards)
             run.add(year, 1, counts, after)

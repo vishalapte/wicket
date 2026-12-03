@@ -16,7 +16,8 @@ import pytest
 from wicket.manifest import load_store, message_files
 from wicket.provider import GMAIL
 from wicket.root.lib import ingest
-from wicket.root.lib.ingest import Target, ingest_folder, ingest_staged
+from wicket.root.lib.ingest import Target, ingest_folder
+from wicket.root.lib.staged import ingest_staged
 
 ME = "you@gmail.com"
 BATCH = 200  # the owner's batch size (decision of 2026-12-03)

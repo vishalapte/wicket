@@ -13,6 +13,7 @@ from __future__ import annotations
 import imaplib
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -37,7 +38,8 @@ from wicket.exclusions import (
 from wicket.manifest import load_store, read_index, shard_path, write_shard
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
-from wicket.root.lib.fetch import FetchRun, Record, _fetch_plan_metadata_batch
+from wicket.root.lib.fetch import FetchRun
+from wicket.root.lib.fetch_imap import Record, _fetch_plan_metadata_batch
 from wicket.root.lib.renderer import plaintext
 
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
@@ -197,11 +199,10 @@ def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
     counts, _halt = fetch_lib._pass(
         conn=None,
         search=GMAIL.raw_search("q"),
-        ctx=ctx,
+        ctx=replace(ctx, threads=1),
         index=read_index(ctx.store_dir, ctx.dest),
         credentials_path=tmp_path / "imap.json",
         limit=None,
-        threads=1,
     )
     assert (counts["candidates"], counts["pending"], counts["linked"]) == (1, 1, 0)
 

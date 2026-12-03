@@ -280,7 +280,7 @@ def local_msgid(key: str) -> str:
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
 
 
-def mailbox_key(  # pylint: disable=too-many-arguments
+def mailbox_key(
     *,
     key: str,
     native_id: str,

@@ -50,7 +50,8 @@ mailbox owns, and topical grouping of mailbox-owned mail is a *view*
   `wicket.root.api` (the four verbs' api) → each verb's worker under
   `wicket.root.lib` → `reconcile` → `filing` → shared
   (`auth`/`domains`/`message`/`manifest`) → `errors` → `env`, downward only (acyclic). The
-  four workers are independent siblings (no cross-imports). The
+  workers are independent siblings (no cross-imports), but for `staged` (the
+  `--staged` filing), which builds on `ingest` one layer below. The
   face → api → lib routing (a face reaches the engine through its api, not the
   worker/shared directly) is the recommended **convention**, reviewed not
   walled: the contract gates defects (cycles, direction); it does not forbid

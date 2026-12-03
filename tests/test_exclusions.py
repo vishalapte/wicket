@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -207,11 +208,10 @@ def test_every_pass_appends_the_exclusion_to_its_search(
     fetch_lib._pass(
         conn=None,
         search=GMAIL.year_search(2026),
-        ctx=ctx,
+        ctx=replace(ctx, threads=1),
         index=read_index(ctx.store_dir, ctx.dest),
         credentials_path=tmp_path / "imap.json",
         limit=None,
-        threads=1,
     )
     assert searched == [GMAIL.year_search(2026) + GMAIL.exclude_list(LIST)]
 

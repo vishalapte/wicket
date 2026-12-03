@@ -14,6 +14,7 @@ import stat
 from collections.abc import Iterator
 from email.message import EmailMessage
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -146,28 +147,28 @@ def test_ingest_and_catalog_read_the_same_attachment_names() -> None:
 
 
 def test_a_file_name_sent_as_a_literal_is_read() -> None:
-    class Conn:  # pylint: disable=too-few-public-methods
-        """An IMAP connection whose reply sends a file name as a literal."""
+    """A file name the server sends as a literal is read into ``attachments``."""
 
-        def uid(self, _cmd: str, _uids: str, items: str) -> tuple[str, list[object]]:
-            """Answer the FETCH the way an IMAP server does."""
-            fields = items[items.index("HEADER.FIELDS") : items.index("])") + 1]
-            header = b"From: a@b.com\r\nCc: C <c@d.com>\r\nMessage-ID: <m@b>\r\n\r\n"
-            meta = (
-                b'1 (UID 7 X-GM-MSGID 1 X-GM-THRID 2 RFC822.SIZE 9 INTERNALDATE "06-Jul-2026'
-                b' 09:00:00 +0000" X-GM-LABELS () BODYSTRUCTURE ("APPLICATION" "PDF" NIL NIL'
-                b' NIL "BASE64" 4 NIL ("attachment" ("FILENAME" {9}'
-            )
-            return "OK", [
-                (meta, b'a "q".pdf'),
-                (
-                    b")) NIL NIL) BODY[" + fields.encode() + b" {%d}" % len(header),
-                    header,
-                ),
-                b")",
-            ]
+    def uid(_cmd: str, _uids: str, items: str) -> tuple[str, list[object]]:
+        """Answer the FETCH the way an IMAP server does."""
+        fields = items[items.index("HEADER.FIELDS") : items.index("])") + 1]
+        header = b"From: a@b.com\r\nCc: C <c@d.com>\r\nMessage-ID: <m@b>\r\n\r\n"
+        meta = (
+            b'1 (UID 7 X-GM-MSGID 1 X-GM-THRID 2 RFC822.SIZE 9 INTERNALDATE "06-Jul-2026'
+            b' 09:00:00 +0000" X-GM-LABELS () BODYSTRUCTURE ("APPLICATION" "PDF" NIL NIL'
+            b' NIL "BASE64" 4 NIL ("attachment" ("FILENAME" {9}'
+        )
+        return "OK", [
+            (meta, b'a "q".pdf'),
+            (
+                b")) NIL NIL) BODY[" + fields.encode() + b" {%d}" % len(header),
+                header,
+            ),
+            b")",
+        ]
 
-    rows, skips = _fetch_rows_batch(Conn(), [b"7"], provider=GMAIL)  # type: ignore[arg-type]
+    conn = SimpleNamespace(uid=uid)
+    rows, skips = _fetch_rows_batch(conn, [b"7"], provider=GMAIL)  # type: ignore[arg-type]
     assert not skips
     assert rows[0]["attachments"] == ['a "q".pdf']
     assert rows[0]["cc"] == ["c@d.com"] and rows[0]["bcc"] == []

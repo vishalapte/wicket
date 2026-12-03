@@ -16,6 +16,7 @@ import re
 import socket
 import sys
 import threading
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import Queue
@@ -32,7 +33,8 @@ from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import fetch as fetch_lib
-from wicket.root.lib.fetch import FetchRun, Record, download
+from wicket.root.lib.fetch import FetchRun, download
+from wicket.root.lib.fetch_imap import Record
 
 WORK = "work@corp.com"
 
@@ -557,11 +559,10 @@ def test_fetch_plan_and_month_carry_their_fields(
     fetch_lib._pass(
         conn=None,
         search=GMAIL.raw_search("q"),
-        ctx=ctx,
+        ctx=replace(ctx, threads=1),
         index=read_index(ctx.store_dir, ctx.dest),
         credentials_path=tmp_path / "c",
         limit=None,
-        threads=1,
     )
     assert _bodies() == [
         "level=info event=fetch.search matched=3 got=0 candidates=3",
