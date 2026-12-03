@@ -76,10 +76,12 @@ def parse_domain_routes(raw: object, path: Path) -> dict[str, str]:
     """The routes rule over a map already in memory; ``path`` names it in errors.
 
     `load_domain_routes` reads the file through this, and `wicket.store` checks a map it is
-    about to write through it. A domain listed under two stores is refused here.
+    about to write through it. A domain listed under two stores is refused here. Each
+    domain is lowercased, as `route_of` lowercases the address it looks up; a store name
+    is kept as written.
     """
     return flatten_aliases(
-        raw,
+        _lowercase(raw, keys=False),
         path,
         primary_ok=is_destination,
         alias_ok=lambda d: isinstance(d, str)
@@ -161,13 +163,34 @@ def parse_domain_aliases(raw: object, path: Path) -> dict[str, str]:
     """The alias rule over a map already in memory; ``path`` names it in errors.
 
     `load_domain_aliases` reads the file through this, and `wicket.alias` checks a map it is
-    about to write through it.
+    about to write through it. Every primary and alias is lowercased, as the lookups are.
     """
     return flatten_aliases(
-        raw,
+        _lowercase(raw, keys=True),
         path,
         primary_ok=lambda d: isinstance(d, str) and bool(DOMAIN_RE.match(d)),
         alias_ok=lambda d: isinstance(d, str)
         and bool(DOMAIN_RE.match(d) or WILDCARD_RE.match(d)),
         noun="domain",
     )
+
+
+def _lowercase(raw: object, *, keys: bool) -> object:
+    """``raw`` with every listed domain lowercased, and every key too when ``keys``.
+
+    A domain name does not depend on case, and every lookup lowercases first. This runs
+    before `flatten_aliases`, so ``Example.net`` and ``example.net`` under two stores are
+    refused there, and two keys that meet in lowercase share one list. A value that is
+    not a list, or an entry that is not a string, is passed on for the rule to refuse.
+    """
+    if not isinstance(raw, dict):
+        return raw
+    out: dict[object, object] = {}
+    for key, items in raw.items():
+        folded = key.lower() if keys and isinstance(key, str) else key
+        held = out.get(folded, [])
+        if not isinstance(items, list):
+            out[folded] = items
+        elif isinstance(held, list):
+            out[folded] = held + [i.lower() if isinstance(i, str) else i for i in items]
+    return out

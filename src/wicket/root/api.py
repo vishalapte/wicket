@@ -66,6 +66,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator, cast
 
+import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.auth import AuthError, Halted, load_credentials
 from wicket.domains import (
     canonical_domain,
@@ -78,7 +79,6 @@ from wicket.domains import (
 from wicket.env import (
     CREDENTIALS_FILENAME,
     DEFAULT_THREADS,
-    MAIL_ROOT,
     NotLinked,
     StoreBusy,
     account_dirs,
@@ -207,8 +207,8 @@ def bucket_rows(name: str) -> dict[str, list[tuple[str, Row]]]:
     that physically lives wherever its mailbox put it (`domains.load_domain_routes`
     decides membership; `domains.load_domain_aliases` folds the domain first).
     """
-    routes = load_domain_routes(domain_routes_path(MAIL_ROOT))
-    aliases = load_domain_aliases(domain_aliases_path(MAIL_ROOT))
+    routes = load_domain_routes(domain_routes_path(env.MAIL_ROOT))
+    aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
     found: dict[str, list[tuple[str, Row]]] = {}
     for account in sorted(known_accounts()):
         rows = report_lib.bucket_rows(
@@ -246,9 +246,11 @@ def _sweep_years(store_dir: Path, options: CatalogOptions) -> list[int] | None:
     Explicit ``options.years`` win. ``options.full`` (or a first run with an
     empty store) returns ``None``, letting `lib.sweep` derive the full range from
     the oldest message in the mailbox. Otherwise sweep incrementally: from the
-    latest year already in the manifest through the current UTC year. The past
-    does not change, so older shards are left untouched and no mailbox scan is
-    needed to find the start.
+    latest year already in the manifest, or the current UTC year if that is
+    earlier, through the current UTC year. The past does not change, so older
+    shards are left untouched and no mailbox scan is needed to find the start. A
+    shard for a future year (a message whose ``Date:`` is in the future) cannot
+    empty the range, which `lib.sweep` would read as no years given and sweep all.
     """
     if options.years is not None:
         return options.years
@@ -257,7 +259,8 @@ def _sweep_years(store_dir: Path, options: CatalogOptions) -> list[int] | None:
     latest = latest_shard_year(store_dir)
     if latest is None:
         return None
-    return list(range(latest, datetime.now(timezone.utc).year + 1))
+    now = datetime.now(timezone.utc).year
+    return list(range(min(latest, now), now + 1))
 
 
 def catalog(
@@ -381,8 +384,8 @@ def _excluded(account: str, state_dir: Path | None = None) -> Excluded:
     ``--state-dir`` run checks its own. A malformed map raises ``ValueError``.
     """
     accounts = [p.name for p in account_dirs(state_dir)]
-    lists = load_excluded_lists(excluded_lists_path(MAIL_ROOT), accounts)
-    senders = load_excluded_senders(excluded_senders_path(MAIL_ROOT), accounts)
+    lists = load_excluded_lists(excluded_lists_path(env.MAIL_ROOT), accounts)
+    senders = load_excluded_senders(excluded_senders_path(env.MAIL_ROOT), accounts)
     return Excluded(
         frozenset(excluded_for(account, lists)), tuple(senders_for(account, senders))
     )
@@ -443,7 +446,7 @@ def fetch(
     """
     resolved = _resolve(account)
     state = resolve_state_dir(resolved, options.state_dir)
-    alias_path = options.alias_file or domain_aliases_path(MAIL_ROOT)
+    alias_path = options.alias_file or domain_aliases_path(env.MAIL_ROOT)
     domain_aliases = load_domain_aliases(alias_path)
     credentials_path = state / CREDENTIALS_FILENAME
     load_credentials(credentials_path, interactive=interactive)
@@ -522,7 +525,7 @@ def held_messages(
     store = resolve_store_dir(resolved)
     rows = load_store(store)
     files = message_files(resolve_messages_dir(resolved))
-    aliases = load_domain_aliases(domain_aliases_path(MAIL_ROOT)) if domains else {}
+    aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT)) if domains else {}
     for row in rows.values():
         if not row.get("downloaded") or row.get("excluded"):
             continue
@@ -578,7 +581,7 @@ def _router(accounts: set[str]) -> AccountFor:
     A route to a bucket you never created resolves to nothing, so the thread
     stays unrouted instead of conjuring a directory.
     """
-    routes = load_domain_routes(domain_routes_path(MAIL_ROOT))
+    routes = load_domain_routes(domain_routes_path(env.MAIL_ROOT))
 
     def route(address: str) -> str | None:
         destination = route_of(address, routes)
@@ -813,7 +816,6 @@ def _accounts_view() -> AccountsView:
     without imap.json): downloaded, excluded, not downloaded and their total, each row
     sorted by `report_lib.row_state`, and its last download (`report_lib.last_download`
     over its messages/ and staging)."""
-    require_mail_root()
     rows: list[AccountCounts] = []
     for folder in account_folders():
         counts = report_lib.account_counts(
@@ -858,9 +860,11 @@ def report_root(
 ) -> ReportRoot:
     """Read-only reports over the manifest: a summary, senders, addresses, a bucket's
     view, every account by year, or, with no view and no ``mail_account``, every
-    account's counts."""
+    account's counts. Every view refuses first when the mail root is absent (a locked
+    vault), so none reads it as empty."""
     _named(mail_account)
     with refusing():
+        require_mail_root()
         if by_year:
             return {"view": "by_year", "by_year": _by_year_view()}
         if bucket:

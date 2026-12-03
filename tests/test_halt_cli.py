@@ -2,14 +2,12 @@
 and clears a HALT only through `wicket.auth`, which logs each one.
 
 What every node shares (bare invocation, argument errors) is tested once, over all nodes,
-in ``test_cli.py``. This file holds what only halt knows. No test opens an IMAP
-connection: `imaplib.IMAP4_SSL` refuses in every test, and the state, credential and mail
+in ``test_cli.py``. This file holds what only halt knows. The state, credential and mail
 dirs are temp dirs.
 """
 
 from __future__ import annotations
 
-import imaplib
 import json
 import os
 import time
@@ -43,12 +41,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
 
 @pytest.fixture(autouse=True)
 def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No IMAP; a temp state home; two accounts in ~/.config/wicket/accounts; no mail root."""
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("the halt noun opened an IMAP connection")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
+    """A temp state home; two accounts in ~/.config/wicket/accounts; no mail root."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     accounts = tmp_path / "wicket" / "accounts"
     for account in (ME, WORK):

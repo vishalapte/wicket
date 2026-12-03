@@ -29,6 +29,7 @@ from wicket.exclusions import (
     SenderRule,
     excluded_senders_path,
     is_excluded,
+    load_excluded_senders,
     parse_excluded_senders,
     sender_excluded,
     senders_for,
@@ -51,7 +52,6 @@ def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     mail = tmp_path / "mail"
     (mail / ME).mkdir(parents=True)
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     folder = tmp_path / "wicket" / "accounts" / ME
     folder.mkdir(parents=True)
@@ -101,6 +101,13 @@ def test_the_map_reads_rules_under_every_account_and_one_account() -> None:
 def test_a_malformed_map_refuses(raw: object) -> None:
     with pytest.raises(BadMap):
         parse_excluded_senders(raw, Path("m.json"), [ME])
+
+
+def test_bad_json_names_its_file(tmp_path: Path) -> None:
+    path = tmp_path / "excluded_senders.json"
+    path.write_text('{"*": [{"domain": "example.net",}]}', encoding="utf-8")
+    with pytest.raises(BadMap, match="excluded_senders.json"):
+        load_excluded_senders(path, ["you@example.com"])
 
 
 @pytest.mark.parametrize(

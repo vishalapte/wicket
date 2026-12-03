@@ -1,8 +1,7 @@
 """One writer per store (plan rule 9).
 
 `env.store_lock` holds ``<manifest dir>/.lock`` with a non-blocking ``flock``; a held
-lock is `env.StoreBusy` naming the holder's pid, which a face reports as a refusal, exit 2. No test
-here reaches the network: `imaplib.IMAP4_SSL` refuses in every test.
+lock is `env.StoreBusy` naming the holder's pid, which a face reports as a refusal, exit 2.
 """
 
 from __future__ import annotations
@@ -20,14 +19,6 @@ from wicket.root.lib.ingest import Target, ingest_folder, ingest_routed
 
 ME = "you@gmail.com"
 WORK = "work@corp.com"
-
-
-@pytest.fixture(autouse=True)
-def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise OSError("no network in tests")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
 
 
 @pytest.fixture(name="mail")
@@ -74,9 +65,14 @@ def test_fetch_on_a_locked_store_exits_2(
 
 
 def test_a_dry_run_fetch_takes_no_lock(
-    mail: Path, capsys: pytest.CaptureFixture[str]
+    mail: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """It writes nothing, so a busy store does not stop it (it fails offline here)."""
+
+    def unreachable(*_args: object, **_kwargs: object) -> None:
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", unreachable)
     with env.store_lock(mail / ME / "manifest"):
         code = _fetch(
             ["--mail-account", ME, "--query", "x", "--dry-run", "--non-interactive"]

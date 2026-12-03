@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
-from wicket import env, errors
+from wicket import env, errors, exclusions
 from wicket.manifest import message_file, read_shard, shard_path, write_shard
 from wicket.message import message_date, message_stem
+from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.api import (
     all_addresses,
@@ -117,6 +118,23 @@ def test_report_summarizes_store(
     assert counts["messages"] == 3
     assert counts["downloaded"] == 2
     assert counts["observed_only"] == 1
+
+
+def test_report_reads_maps_from_the_patched_mail_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mail = tmp_path / "mail"
+    (mail / "you@gmail.com" / "manifest").mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", mail)  # what tests/conftest.py does
+    seen: list[Path | None] = []
+
+    def spy(mail_root: Path | None = None) -> Path:
+        seen.append(mail_root)
+        return exclusions.excluded_lists_path(mail_root)
+
+    monkeypatch.setattr(root_api, "excluded_lists_path", spy)
+    report("you@gmail.com")
+    assert seen == [mail]
 
 
 def test_senders_ranked_by_count(
@@ -310,6 +328,17 @@ def test_report_without_the_flag_refuses_an_absent_mail_root(
     assert "does not exist" in err
 
 
+def test_report_by_year_refuses_an_absent_mail_root(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A locked vault must not read as every account holding 0 messages."""
+    _account_folders(state, "a@x.com")
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "locked")
+    with pytest.raises(errors.ApiError) as refused:
+        root_api.report_root(by_year=True)
+    assert refused.value.reason == "no_mail_root"
+
+
 def test_resolve_state_dir_is_the_accounts_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -468,6 +497,47 @@ def test_sweep_years_incremental_full_and_explicit(tmp_path: Path) -> None:
     assert root_api._sweep_years(store, root_api.CatalogOptions(full=True)) is None
     # explicit years win over both
     assert root_api._sweep_years(store, root_api.CatalogOptions(years=[2024])) == [2024]
+
+
+def test_a_future_shard_does_not_turn_incremental_catalog_into_a_full_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shard past this year (a future ``Date:``) still leaves this year to sweep.
+
+    An empty list would read in `sweep` as no years given: it would ask the server for
+    its first year and sweep every year since.
+    """
+    store = tmp_path / "manifest"
+    write_shard(
+        shard_path(store, 2099),
+        {"a@x": {"id": "a@x", "date": "2099-01-01T00:00:00+00:00"}},
+    )
+    now = datetime.now(timezone.utc).year
+    years = root_api._sweep_years(store, root_api.CatalogOptions())
+    assert years == [now]
+
+    swept: list[int] = []
+
+    def opened(*_a: object, **_kw: object) -> None:
+        raise AssertionError("sweep asked the mailbox for its first year")
+
+    def sweep_year(
+        *, year: int, **_kw: object
+    ) -> tuple[list[dict[str, object]], dict[str, int]]:
+        swept.append(year)
+        return [], dict.fromkeys(catalog_lib.STAT_KEYS, 0)
+
+    monkeypatch.setattr(catalog_lib, "open_mailbox", opened)
+    monkeypatch.setattr(catalog_lib, "_sweep_year", sweep_year)
+    catalog_lib.sweep(
+        store_dir=store,
+        credentials_path=tmp_path / "imap.json",
+        mailbox=None,
+        years=years,
+        dry_run=False,
+        provider=GMAIL,
+    )
+    assert swept == [now]
 
 
 def test_fetch_reconciles_as_the_account_not_the_login(

@@ -329,7 +329,6 @@ def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     link.parent.mkdir(parents=True)
     link.symlink_to(target)
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     return mail
 

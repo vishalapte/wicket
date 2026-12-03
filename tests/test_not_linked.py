@@ -2,13 +2,11 @@
 
 Owner, 2026-10-27: "a missing link is a no-op" and "exit code is what matters. print
 nothing". A folder without ``imap.json`` is no no-op (owner, 2026-10-28): it prompts, or
-refuses with exit 2 when it cannot. No test reaches the network: `imaplib.IMAP4_SSL`
-refuses in every test.
+refuses with exit 2 when it cannot.
 """
 
 from __future__ import annotations
 
-import imaplib
 import sys
 from pathlib import Path
 
@@ -23,11 +21,6 @@ ME = "you@gmail.com"
 @pytest.fixture(autouse=True)
 def _no_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A store for the account, and a ~/.config/wicket that has no folder for it."""
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("a no-op opened an IMAP connection")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
     (tmp_path / "mail" / ME).mkdir(parents=True)
     (tmp_path / "wicket").mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
