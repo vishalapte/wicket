@@ -2,7 +2,6 @@
 
 The year loop is tested with the pass stubbed (`root.lib.fetch._pass`) and the store's
 downloaded count simulated; the month workers and body checks with a fake connection.
-No test reaches the network: `imaplib.IMAP4_SSL` refuses in every test.
 """
 
 from __future__ import annotations
@@ -31,10 +30,6 @@ ME = "you@gmail.com"
 
 @pytest.fixture(autouse=True)
 def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise OSError("no network in tests")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
 
 

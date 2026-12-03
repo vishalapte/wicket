@@ -125,7 +125,7 @@ def _imap(fake: FakeFastmail) -> imaplib.IMAP4_SSL:
 @pytest.fixture(name="account")
 def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The vishal@enine.com shape: an account folder named for its store, linked into
-    ``fastmail/<login>/``; a store of that name; the network refused."""
+    ``fastmail/<login>/``; a store of that name."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     login = tmp_path / "fastmail" / LOGIN / "imap.json"
     login.parent.mkdir(parents=True)
@@ -138,11 +138,6 @@ def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise OSError("no network in tests")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
     return folder / "imap.json"
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import imaplib
 import logging
 import os
 import sys
@@ -45,6 +46,20 @@ def _no_real_mail_root(
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path_factory.mktemp("mail-root"))
     for name in [name for name in os.environ if name.startswith("WICKET_")]:
         monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def _no_imap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse every IMAP connection, so no test reaches a real server.
+
+    A test that needs a server installs its own fake with ``monkeypatch.setattr``,
+    which wins for that test.
+    """
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a test opened an IMAP connection")
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
 
 
 @pytest.fixture(autouse=True)

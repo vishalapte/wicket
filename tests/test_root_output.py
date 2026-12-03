@@ -4,8 +4,7 @@ One test per render and refusal branch of ``catalog``, ``fetch``, ``ingest`` and
 ``report``, run through ``wicket.__main__.main`` with ``sys.argv`` set, as the console
 script runs it. The worker under each api is replaced by a function returning the stats a
 real run returns, so the pin is the face and the api, never the mailbox. The mail root,
-``~/.config/wicket/accounts``, the state home and the credentials are temp dirs, and
-`imaplib.IMAP4_SSL` refuses in every test.
+``~/.config/wicket/accounts``, the state home and the credentials are temp dirs.
 """
 
 from __future__ import annotations
@@ -48,11 +47,6 @@ FIX_NO_CREDENTIALS = (
 @pytest.fixture(name="mail")
 def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A mail root with one store, its account folder and imap.json link, and credentials."""
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("a pinned run opened an IMAP connection")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
     mail = tmp_path / "mail"
     (mail / ME).mkdir(parents=True)
     (tmp_path / "gmail" / ME).mkdir(parents=True)

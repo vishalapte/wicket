@@ -11,7 +11,6 @@ list of pairs. No test opens an IMAP connection or reads the mail root.
 
 from __future__ import annotations
 
-import imaplib
 import json
 import os
 from collections.abc import Callable
@@ -32,12 +31,7 @@ Run = Callable[..., tuple[int, str, str]]
 
 @pytest.fixture(name="config")
 def _config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """No IMAP; ~/.config/wicket not yet made; one account's config folder."""
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError("the account noun opened an IMAP connection")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
+    """~/.config/wicket not yet made; one account's config folder."""
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     folder = tmp_path / "gmail" / "you@gmail.com"
     folder.mkdir(parents=True)
