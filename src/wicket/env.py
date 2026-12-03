@@ -931,6 +931,16 @@ def store_lock(manifest_dir: Path) -> Iterator[None]:
 
 
 def write_secret(path: Path, data: str) -> None:
-    """Write owner-only (`0600`) text, replacing any existing file."""
-    path.write_text(data, encoding="utf-8")
-    os.chmod(path, 0o600)
+    """Write owner-only (`0600`) text, replacing any existing file.
+
+    The file is created ``0600`` and an existing one is made ``0600`` before a byte is
+    written, so the secret is never readable by anyone else, even for a moment.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except OSError:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(data)
