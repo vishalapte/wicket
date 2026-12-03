@@ -310,6 +310,17 @@ def test_report_without_the_flag_refuses_an_absent_mail_root(
     assert "does not exist" in err
 
 
+def test_report_by_year_refuses_an_absent_mail_root(
+    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A locked vault must not read as every account holding 0 messages."""
+    _account_folders(state, "a@x.com")
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "locked")
+    with pytest.raises(errors.ApiError) as refused:
+        root_api.report_root(by_year=True)
+    assert refused.value.reason == "no_mail_root"
+
+
 def test_resolve_state_dir_is_the_accounts_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

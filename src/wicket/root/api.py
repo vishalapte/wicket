@@ -815,7 +815,6 @@ def _accounts_view() -> AccountsView:
     without imap.json): downloaded, excluded, not downloaded and their total, each row
     sorted by `report_lib.row_state`, and its last download (`report_lib.last_download`
     over its messages/ and staging)."""
-    require_mail_root()
     rows: list[AccountCounts] = []
     for folder in account_folders():
         counts = report_lib.account_counts(
@@ -860,9 +859,11 @@ def report_root(
 ) -> ReportRoot:
     """Read-only reports over the manifest: a summary, senders, addresses, a bucket's
     view, every account by year, or, with no view and no ``mail_account``, every
-    account's counts."""
+    account's counts. Every view refuses first when the mail root is absent (a locked
+    vault), so none reads it as empty."""
     _named(mail_account)
     with refusing():
+        require_mail_root()
         if by_year:
             return {"view": "by_year", "by_year": _by_year_view()}
         if bucket:
