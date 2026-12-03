@@ -419,9 +419,10 @@ def _merge_observed(  # pylint: disable=too-many-arguments
     Rows are keyed in the provider's order with ``mailbox_key``, so a message already
     recorded keeps its row and a second message sharing its Message-ID gets its
     own. Each row merges into the shard its key already lives in, else its own
-    INTERNALDATE year. A swept year's shard merges as a complete catalog (absence
-    proves deletion); a shard that only receives a row from another year's
-    sweep merges incompletely, so nothing in it is dropped or tombstoned.
+    INTERNALDATE year. A year in ``swept`` (swept with every reply parsed) merges
+    as a complete catalog (absence proves deletion); any other shard that receives
+    a row (another year's sweep, or a year with a parse skip) merges incompletely,
+    so nothing in it is dropped or tombstoned.
     Returns how many shards were merged.
     """
     prior: dict[int, Shard] = read_shards(store_dir)
@@ -502,8 +503,9 @@ def sweep(  # pylint: disable=too-many-arguments
     Returns a stats dict for the CLI to print. Keys (`STAT_KEYS`): ``messages`` (rows
     written/counted), ``shards`` (year shards), ``removed`` (always 0;
     stale-shard removal is not yet implemented), ``parse_skips`` (FETCH
-    responses that could
-    not be parsed into a row), ``label_misses`` (rows recorded with
+    responses that could not be parsed into a row; a year with any merges as an
+    incomplete catalog, so no row in it is marked deleted or dropped),
+    ``label_misses`` (rows recorded with
     ``labels: null``), ``boundary_drops`` (rows a worker discarded because
     their UTC year belongs to the adjacent worker — expected, the widened
     windows overlap by design).
@@ -580,7 +582,8 @@ def sweep(  # pylint: disable=too-many-arguments
                 continue
             observed.extend(rows)
             per_year.append(stats)
-            swept.add(futures[future])
+            if not stats["parse_skips"]:  # an unparsed reply proves no absence
+                swept.add(futures[future])
     shards = _merge_observed(
         store_dir=store_dir,
         messages_dir=messages_dir,
