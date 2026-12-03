@@ -315,6 +315,35 @@ def test_got_counts_every_got_match_when_max_caps_the_rest(
     assert "3 got, 2 to fetch (5 beyond --max)" in caplog.text
 
 
+def test_a_dry_run_with_pending_and_linked_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One message to download, one already filed by ingest: a dry run counts both."""
+    dest, store = _ingested_store(tmp_path)
+    internal = datetime(2024, 3, 1, 9, 0, 4, tzinfo=timezone.utc)
+    linked = _rec(b"1", "1a0f296bf69d52b0", "t1", internal, "<a@acme>", SENT)
+    pending = _rec(b"2", "19a0", "t2", internal, "<b@x>")
+
+    def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
+        return [linked, pending], 2, 2
+
+    def no_retrieve(**_kwargs: object) -> None:
+        raise AssertionError("a dry run must not download")
+
+    monkeypatch.setattr(fetch_lib, "_discover_records", discover)
+    monkeypatch.setattr(fetch_lib, "_retrieve_months", no_retrieve)
+    before = read_shard(shard_path(store, 2024))
+    stats = download(
+        search=GMAIL.raw_search("q"),
+        ctx=_context(dest, tmp_path, dry_run=True),
+        credentials_path=tmp_path / "c",
+        limit=None,
+    )
+    assert (stats["pending"], stats["linked"], stats["downloaded"]) == (1, 1, 0)
+    assert read_shard(shard_path(store, 2024)) == before  # no link written
+    assert not (tmp_path / "staging").exists()
+
+
 # --- one row per Gmail message ---------------------------------------------
 
 MAR = datetime(2024, 3, 1, 9, 0, tzinfo=timezone.utc)
