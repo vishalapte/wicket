@@ -445,7 +445,6 @@ def _archived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     mail = tmp_path / "mail"
     (mail / ME).mkdir(parents=True)
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)  # bound by name at import
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     src = tmp_path / "export"
     _eml(src, "a", frm="them@acme.com", to=ME)
