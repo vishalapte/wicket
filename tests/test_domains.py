@@ -5,12 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from wicket.domains import (
     canonical_domain,
     expand_domain,
     load_domain_aliases,
+    parse_domain_aliases,
+    parse_domain_routes,
     route_of,
 )
+from wicket.env import BadMap
 
 
 def test_exact_alias_takes_precedence() -> None:
@@ -65,3 +70,21 @@ def test_load_accepts_wildcard_alias(tmp_path: Path) -> None:
     loaded = load_domain_aliases(f)
     assert loaded["*.delta.com"] == "delta.com"
     assert canonical_domain("g.delta.com", loaded) == "delta.com"
+
+
+def test_mixed_case_domain_entries_match(tmp_path: Path) -> None:
+    routes = parse_domain_routes({"shopping": ["Example.net"]}, tmp_path / "r.json")
+    assert route_of("a@example.net", routes) == "shopping"
+    aliases = parse_domain_aliases(
+        {"Example.org": ["t.example.org"]}, tmp_path / "a.json"
+    )
+    routes = parse_domain_routes({"travel": ["example.org"]}, tmp_path / "r.json")
+    assert route_of("x@t.example.org", routes, aliases) == "travel"
+
+
+def test_one_domain_in_two_cases_under_two_stores_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(BadMap, match="aliased to both"):
+        parse_domain_routes(
+            {"shopping": ["Example.net"], "travel": ["example.net"]},
+            tmp_path / "r.json",
+        )
