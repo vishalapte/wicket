@@ -300,7 +300,9 @@ to the store it belongs to.
 now, or already in the store), its `.eml` is **moved to `~/.Trash`** — the archive
 is the record, the source folder is a volatile inbox. Nothing is ever unlinked:
 the Trash is the undo. A message whose thread could not be routed always keeps its
-file. `--dry-run` moves nothing.
+file. A file whose `Message-ID` an earlier file in the folder has, with other content,
+is a different message: it is not filed, keeps its file, and is listed in the summary
+(`reused_message_ids` under `--json`). `--dry-run` moves nothing.
 
 | Flag | Meaning |
 |---|---|
