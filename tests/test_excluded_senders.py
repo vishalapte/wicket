@@ -37,6 +37,7 @@ from wicket.manifest import load_store, shard_path, write_shard
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib.fetch import FetchRun, Record, _fetch_plan_metadata_batch
+from wicket.root.lib.renderer import plaintext
 
 ME = "you@gmail.com"
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
@@ -380,6 +381,28 @@ def test_report_counts_a_row_from_an_excluded_sender_as_excluded(mail: Path) -> 
     assert "no-reply-x@mail.anthropic.com" not in dict(root_api.sender_counts(ME))
     _write_map(mail, {})  # the rule removed: its row counts again, with no catalog
     assert root_api.report(ME)["messages"] == 2
+
+
+def test_the_summary_says_its_excluded_count_holds_excluded_senders(
+    mail: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The one excluded row is on no list and not marked: only its sender excludes it."""
+    write_shard(
+        shard_path(mail / ME / "manifest", 2026),
+        {
+            "a@x": {
+                "id": "a@x",
+                "date": "2026-01-01T00:00:00+00:00",
+                "from": "no-reply-x@mail.anthropic.com",
+                "subject": LOGIN_MAIL,
+            }
+        },
+    )
+    _write_map(mail, {"*": [RULE]})
+    plaintext.print_report(root_api.report_root(mail_account=ME))
+    line = next(x for x in capsys.readouterr().out.splitlines() if "excluded" in x)
+    assert line.split()[:2] == ["excluded", "1"]
+    assert "excluded senders" in line
 
 
 def test_report_refuses_a_malformed_senders_map(mail: Path) -> None:

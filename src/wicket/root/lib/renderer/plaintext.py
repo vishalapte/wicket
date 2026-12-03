@@ -385,7 +385,8 @@ def print_report(result: ReportRoot) -> None:
         print(f"    still in mailbox {counts['downloaded_present']:>8}")
         print(f"  observed only      {counts['observed_only']:>8}  (not held)")
         print(
-            f"  excluded           {counts['excluded']:>8}  (duplicates, excluded lists)"
+            f"  excluded           {counts['excluded']:>8}  "
+            "(marked excluded, excluded lists, excluded senders)"
         )
         print(f"  distinct senders   {counts['senders']:>8}")
         print(f"  distinct addresses {counts['addresses']:>8}")

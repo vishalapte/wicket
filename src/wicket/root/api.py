@@ -175,8 +175,9 @@ def _resolve(account: str | None) -> str:
 def report(account: str | None = None) -> dict[str, int]:
     """One-screen counts for ``account``'s manifest (messages, held, addresses).
 
-    Each report reads the excluded-lists map (`_excluded`), so a row on an excluded
-    list is left out; a malformed map raises ``ValueError``, as it does for fetch.
+    Each report reads the excluded-lists and excluded-senders maps (`_excluded`), so a
+    row on an excluded list or from an excluded sender is left out; a malformed map
+    raises ``ValueError``, as it does for fetch.
     """
     resolved = resolve_account(account)
     return report_lib.summary(resolve_store_dir(resolved), _excluded(resolved))
