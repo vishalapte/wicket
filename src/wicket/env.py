@@ -276,14 +276,14 @@ def read_json_map(path: Path) -> object:
     """The JSON at ``path``, or ``{}`` when the file is absent: every map loader's read.
 
     The caller's own rule checks what comes back; a file that is not JSON raises
-    `BadMap`, a ``ValueError``, with the decoder's text.
+    `BadMap`, a ``ValueError``, with its path and the decoder's text.
     """
     if not path.exists():
         return {}
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        raise BadMap(str(exc)) from exc
+        raise BadMap(f"{path}: {exc}") from exc
 
 
 def account_aliases_path(mail_root: Path | None = None) -> Path:
