@@ -82,7 +82,6 @@ def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         tmp_path / "gmail" / ME / "imap.json"
     )
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
-    monkeypatch.setattr(api, "MAIL_ROOT", tmp_path / "mail")  # bound by name at import
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
     monkeypatch.setattr(api, "load_credentials", lambda *_a, **_k: (ME, "pw"))

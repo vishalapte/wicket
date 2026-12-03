@@ -136,7 +136,6 @@ def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     mail = tmp_path / "mail"
     (mail / ME).mkdir(parents=True)
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
 

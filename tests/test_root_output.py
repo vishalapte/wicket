@@ -64,8 +64,6 @@ def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         tmp_path / "gmail" / ME / "imap.json"
     )
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
-    # Each api binds the mail root by name at import: point every binding at the temp one.
-    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)

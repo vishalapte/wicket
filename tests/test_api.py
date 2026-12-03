@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
-from wicket import env, errors
+from wicket import env, errors, exclusions
 from wicket.manifest import message_file, read_shard, shard_path, write_shard
 from wicket.message import message_date, message_stem
 from wicket.root import api as root_api
@@ -116,6 +116,23 @@ def test_report_summarizes_store(
     assert counts["messages"] == 3
     assert counts["downloaded"] == 2
     assert counts["observed_only"] == 1
+
+
+def test_report_reads_maps_from_the_patched_mail_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mail = tmp_path / "mail"
+    (mail / "you@gmail.com" / "manifest").mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", mail)  # what tests/conftest.py does
+    seen: list[Path | None] = []
+
+    def spy(mail_root: Path | None = None) -> Path:
+        seen.append(mail_root)
+        return exclusions.excluded_lists_path(mail_root)
+
+    monkeypatch.setattr(root_api, "excluded_lists_path", spy)
+    report("you@gmail.com")
+    assert seen == [mail]
 
 
 def test_senders_ranked_by_count(

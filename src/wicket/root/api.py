@@ -66,6 +66,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator, cast
 
+import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.auth import AuthError, Halted, load_credentials
 from wicket.domains import (
     canonical_domain,
@@ -78,7 +79,6 @@ from wicket.domains import (
 from wicket.env import (
     CREDENTIALS_FILENAME,
     DEFAULT_THREADS,
-    MAIL_ROOT,
     NotLinked,
     StoreBusy,
     account_dirs,
@@ -206,8 +206,8 @@ def bucket_rows(name: str) -> dict[str, list[tuple[str, Row]]]:
     that physically lives wherever its mailbox put it (`domains.load_domain_routes`
     decides membership; `domains.load_domain_aliases` folds the domain first).
     """
-    routes = load_domain_routes(domain_routes_path(MAIL_ROOT))
-    aliases = load_domain_aliases(domain_aliases_path(MAIL_ROOT))
+    routes = load_domain_routes(domain_routes_path(env.MAIL_ROOT))
+    aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
     found: dict[str, list[tuple[str, Row]]] = {}
     for account in sorted(known_accounts()):
         rows = report_lib.bucket_rows(
@@ -380,8 +380,8 @@ def _excluded(account: str, state_dir: Path | None = None) -> Excluded:
     ``--state-dir`` run checks its own. A malformed map raises ``ValueError``.
     """
     accounts = [p.name for p in account_dirs(state_dir)]
-    lists = load_excluded_lists(excluded_lists_path(MAIL_ROOT), accounts)
-    senders = load_excluded_senders(excluded_senders_path(MAIL_ROOT), accounts)
+    lists = load_excluded_lists(excluded_lists_path(env.MAIL_ROOT), accounts)
+    senders = load_excluded_senders(excluded_senders_path(env.MAIL_ROOT), accounts)
     return Excluded(
         frozenset(excluded_for(account, lists)), tuple(senders_for(account, senders))
     )
@@ -442,7 +442,7 @@ def fetch(
     """
     resolved = _resolve(account)
     state = resolve_state_dir(resolved, options.state_dir)
-    alias_path = options.alias_file or domain_aliases_path(MAIL_ROOT)
+    alias_path = options.alias_file or domain_aliases_path(env.MAIL_ROOT)
     domain_aliases = load_domain_aliases(alias_path)
     credentials_path = state / CREDENTIALS_FILENAME
     load_credentials(credentials_path, interactive=interactive)
@@ -521,7 +521,7 @@ def held_messages(
     store = resolve_store_dir(resolved)
     rows = load_store(store)
     files = message_files(resolve_messages_dir(resolved))
-    aliases = load_domain_aliases(domain_aliases_path(MAIL_ROOT)) if domains else {}
+    aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT)) if domains else {}
     for row in rows.values():
         if not row.get("downloaded") or row.get("excluded"):
             continue
@@ -577,7 +577,7 @@ def _router(accounts: set[str]) -> AccountFor:
     A route to a bucket you never created resolves to nothing, so the thread
     stays unrouted instead of conjuring a directory.
     """
-    routes = load_domain_routes(domain_routes_path(MAIL_ROOT))
+    routes = load_domain_routes(domain_routes_path(env.MAIL_ROOT))
 
     def route(address: str) -> str | None:
         destination = route_of(address, routes)
