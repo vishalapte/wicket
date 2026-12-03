@@ -267,6 +267,105 @@ def test_a_size_after_the_literal_is_read() -> None:
     }
 
 
+class SlicedBodies:
+    """A body FETCH that records the UIDs of each command and answers each with a tiny
+    body whose RFC822.SIZE is its own length; ``fail_on`` (1-based) rejects that command.
+    """
+
+    def __init__(self, fail_on: int | None = None) -> None:
+        self.commands: list[list[bytes]] = []
+        self.fail_on = fail_on
+
+    def __call__(self, *args: object) -> tuple[str, list[object]]:
+        assert args[0] == "FETCH" and args[2] == "(RFC822.SIZE BODY.PEEK[])"
+        uids = [u.encode() for u in str(args[1]).split(",")]
+        self.commands.append(uids)
+        if len(self.commands) == self.fail_on:
+            return "NO", [b"[THROTTLED]"]
+        data: list[object] = []
+        for n, u in enumerate(uids, 1):
+            head = f"{n} (UID {u.decode()} RFC822.SIZE 1 BODY[] {{1}}"
+            data += [(head.encode(), b"x"), b")"]
+        return "OK", data
+
+
+def _sized(n: int, size: int | None, month: str = "2025-03") -> list[Row]:
+    return [{**_entry(str(u).encode(), month), "size": size} for u in range(1, n + 1)]
+
+
+def test_a_month_is_fetched_in_slices_bounded_by_the_byte_cap(tmp_path: Path) -> None:
+    """744 messages of 5 MB (one an hour for 31 days): 40 to a slice, never one FETCH."""
+    bodies = SlicedBodies()
+    pending = _sized(24 * 31, 5_000_000)
+    result = fetch_lib._write_month(
+        _imap(FakeConn(bodies)), "2025-03", pending, _ctx(tmp_path), _creds(tmp_path)
+    )
+    sizes = {cast(bytes, e["uid"]): cast(int, e["size"]) for e in pending}
+    assert [len(c) for c in bodies.commands] == [40] * 18 + [24]
+    for command in bodies.commands:
+        assert len(command) <= fetch_lib.BODY_SLICE_MESSAGES
+        assert sum(sizes[u] for u in command) <= fetch_lib.BODY_SLICE_BYTES
+    assert len(result.written) == 744 and result.halt is None
+    assert len(list((tmp_path / "staging").rglob("*.eml"))) == 744
+
+
+def test_a_month_is_fetched_in_slices_bounded_by_the_count_cap(tmp_path: Path) -> None:
+    """Small mail, and mail whose size the header pass did not carry, is cut at 100."""
+    bodies = SlicedBodies()
+    pending = [
+        {**e, "size": 10 if i < 150 else None} for i, e in enumerate(_sized(250, 0))
+    ]
+    fetch_lib._write_month(
+        _imap(FakeConn(bodies)), "2025-03", pending, _ctx(tmp_path), _creds(tmp_path)
+    )
+    assert [len(c) for c in bodies.commands] == [100, 100, 50]
+
+
+def test_a_message_over_the_byte_cap_is_fetched_alone() -> None:
+    big = fetch_lib.BODY_SLICE_BYTES + 1
+    entries = [{"uid": b"1", "size": 10}, {"uid": b"2", "size": big}, {"uid": b"3"}]
+    slices = list(fetch_lib._slices(cast(list[Row], entries)))
+    assert [[e["uid"] for e in s] for s in slices] == [[b"1"], [b"2"], [b"3"]]
+
+
+def test_a_failed_slice_keeps_the_slices_staged_before_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The third FETCH is rejected: the month HALTs, and its first 200 bodies stay staged."""
+    creds = _creds(tmp_path)
+    bodies = SlicedBodies(fail_on=3)
+    monkeypatch.setattr(fetch_lib, "open_mailbox", lambda *_a, **_k: FakeConn(bodies))
+    written, failed, halt = fetch_lib._retrieve_months(
+        credentials_path=creds,
+        by_month={"2025-03": _sized(250, 10)},
+        ctx=_ctx(tmp_path),
+        threads=1,
+    )
+    assert [len(c) for c in bodies.commands] == [100, 100, 50]
+    assert (len(written), failed) == (200, 1)
+    assert len(list((tmp_path / "staging").rglob("*.eml"))) == 200
+    assert halt is not None and halt.line.startswith("month 2025-03")
+
+
+def test_the_header_pass_carries_each_messages_size(tmp_path: Path) -> None:
+    """Planning reads RFC822.SIZE, and each pending entry carries it to the slicer."""
+    sent: list[str] = []
+
+    def uid(*args: object) -> tuple[str, list[object]]:
+        sent.append(str(args[2]))
+        meta = (
+            b'1 (UID 7 X-GM-MSGID 18f2 X-GM-THRID 77 INTERNALDATE "30-Jan-2026 '
+            b'17:26:16 +0000" RFC822.SIZE 5000000 BODY[HEADER.FIELDS (MESSAGE-ID)] {1}'
+        )
+        return "OK", [(meta, b"\r\n"), b")"]
+
+    meta = fetch_lib._fetch_plan_metadata_batch(_imap(FakeConn(uid)), [b"7"], GMAIL)
+    assert "RFC822.SIZE" in sent[0] and meta[b"7"].size == 5_000_000
+    record = fetch_lib.Record(b"7", *meta[b"7"][:-1], "[Gmail]/All Mail", 5_000_000)
+    pending, _linked = fetch_lib._plan([record], _ctx(tmp_path), {})
+    assert pending[0]["size"] == 5_000_000
+
+
 def test_a_failed_month_halts_and_the_rest_are_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -357,8 +456,8 @@ def test_a_worker_checks_the_stop_before_each_month(
     work.put(None)
     real_write = fetch_lib._write_month
 
-    def write_then_halt(*args: object) -> object:
-        out = real_write(*args)  # type: ignore[arg-type]
+    def write_then_halt(*args: object, **kw: object) -> object:
+        out = real_write(*args, **kw)  # type: ignore[arg-type]
         auth.write_halt(creds, "elsewhere")  # another worker halted
         return out
 

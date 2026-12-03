@@ -19,15 +19,16 @@ HALT (`wicket.auth.write_halt`). A pass:
    (a message in two folders is one, found in the first);
    drop msgids already **got** (a downloaded or excluded row's, a staged body's,
    a duplicate's under ``<mail root>/.duplicates/<store>/``); header FETCH (msgid,
-   thrid, date, Message-ID, Date) for the rest.
+   thrid, date, size, Message-ID, Date) for the rest.
 2. Plan: key each message by ``message.mailbox_key``, so two Gmail messages sharing
    a Message-ID get two rows, and give it its staged path. No thread is dropped: a
    fetch gets anything not excluded. A message the
    store already holds under another name (ingest filed it: same ``id``, same send
    date) is linked, its native msgid written onto that row, and not downloaded
    again. A row the owner marked ``excluded`` is never downloaded.
-3. Retrieve (``threads`` worker connections, one whole month each): batched body
-   FETCH, write each ``.eml`` into staging. No row is settled.
+3. Retrieve (``threads`` worker connections, one whole month each): body FETCH in
+   slices bounded by count and RFC822.SIZE, each slice's ``.eml`` written into staging
+   before the next is asked for. No row is settled.
 
 Read-only on the mailbox (``SELECT`` is read-only). No CLI; the api
 (``wicket.root.api``) seeds credentials and calls ``download()``.
@@ -40,7 +41,7 @@ import email.policy
 import imaplib
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from email.utils import parseaddr
@@ -93,6 +94,11 @@ from wicket.provider import Provider, Search, parse_staged
 from wicket.reconcile import reconcile
 
 BATCH_SIZE = 500  # UIDs per IMAP FETCH; bounds memory + command size.
+# A month's bodies are fetched in slices of at most this many messages or this many
+# bytes of RFC822.SIZE, whichever comes first; each slice is staged before the next is
+# asked for. The owner's decision of 2026-12-03 (W21).
+BODY_SLICE_MESSAGES = 100
+BODY_SLICE_BYTES = 200_000_000
 _UID_RE = re.compile(rb"\bUID\s+(\d+)")
 # Progress, one record per step: a human message for stderr and an event for wicket.log
 # (`env.configure_logging`, which the CLI's `main()` calls).
@@ -101,8 +107,10 @@ logger = logging.getLogger(__name__)
 
 class Meta(NamedTuple):
     """A message's planning headers: its native id and thread, its INTERNALDATE in UTC,
-    its Message-ID, its ``Date:`` in UTC (``sent``; None when unreadable), and its
-    ``From:`` address and ``Subject:`` (what `exclusions.sender_excluded` reads)."""
+    its Message-ID, its ``Date:`` in UTC (``sent``; None when unreadable), its
+    ``From:`` address and ``Subject:`` (what `exclusions.sender_excluded` reads), and
+    its RFC822.SIZE (``size``; None when the reply carried none), which cuts the body
+    FETCH into slices."""
 
     msgid: str
     thread_id: str
@@ -111,6 +119,7 @@ class Meta(NamedTuple):
     sent: datetime | None
     sender: str
     subject: str
+    size: int | None = None
 
 
 class Record(NamedTuple):
@@ -126,6 +135,7 @@ class Record(NamedTuple):
     sender: str
     subject: str
     folder: str
+    size: int | None = None
 
 
 # --- IMAP FETCH parsing --------------------------------------------------
@@ -149,14 +159,15 @@ def _fetch_msgids_batch(
 def _fetch_plan_metadata_batch(
     conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider
 ) -> dict[bytes, Meta]:
-    """Batched header FETCH of msgid + thrid + date + Message-ID + Date + From + Subject:
-    ``{uid: Meta}``.
+    """Batched header FETCH of msgid + thrid + date + size + Message-ID + Date + From +
+    Subject: ``{uid: Meta}``.
 
     Headers only (no bodies); used to plan month buckets, the key, the send date that
-    links a copy the store already holds, and the sender rules a message may match.
+    links a copy the store already holds, the sender rules a message may match, and the
+    body FETCH's slices (``size``).
     """
     items = (
-        f"({provider.id_item} {provider.thread_item} INTERNALDATE "
+        f"({provider.id_item} {provider.thread_item} INTERNALDATE RFC822.SIZE "
         "BODY.PEEK[HEADER.FIELDS (MESSAGE-ID DATE FROM SUBJECT)])"
     )
     out: dict[bytes, Meta] = {}
@@ -179,6 +190,7 @@ def _fetch_plan_metadata_batch(
             sent_date(parsed.get("Date")),
             parseaddr(str(parsed.get("From", "") or ""))[1].lower(),
             str(parsed.get("Subject", "") or ""),
+            rfc822_size(header),
         )
     return out
 
@@ -360,7 +372,11 @@ def _discover_records(  # pylint: disable=too-many-locals
     finally:
         if own:
             logout_quietly(conn)
-    records = [Record(uid, *meta[(f, uid)], f) for f, uid in new if (f, uid) in meta]
+    records = [
+        Record(uid, *meta[(f, uid)][:-1], f, meta[(f, uid)].size)
+        for f, uid in new
+        if (f, uid) in meta
+    ]
     return records, total, len(new)
 
 
@@ -400,8 +416,9 @@ def _plan(
     owner marked ``excluded`` is left out (`_pass` has already dropped one matching a
     sender rule). ``rows`` is the store as ``_store_rows`` returns
     it. Each entry carries ``uid`` / ``folder`` / ``month``, its key, native ``msgid``
-    and ``date``, its ``path`` under the staging dir, and ``shard_year`` when its key
-    already has a row (a link writes back there).
+    and ``date``, its RFC822.SIZE (``size``, None when unknown), its ``path`` under the
+    staging dir, and ``shard_year`` when its key already has a row (a link writes back
+    there).
 
     ``mailbox_key`` keys a message to a row carrying another msgid only when that
     row is the copy ingest filed (no native id, file on disk, same send time), so
@@ -424,6 +441,7 @@ def _plan(
             "id": id_,
             "msgid": rec.msgid,
             "date": dt.isoformat(),
+            "size": rec.size,
             "path": ctx.provider.staged_name(rec.thread_id, rec.msgid, dt),
         }
         if found is not None:
@@ -472,40 +490,66 @@ class _Month:
     refused: AuthError | None = None
 
 
+def _slices(entries: list[Row]) -> Iterator[list[Row]]:
+    """``entries`` (one folder's, in plan order) cut into body FETCH slices.
+
+    A slice holds at most `BODY_SLICE_MESSAGES` messages and at most `BODY_SLICE_BYTES`
+    of their RFC822.SIZE, whichever comes first; a message larger than the byte cap is
+    a slice alone. An entry with no size counts as 0, so the count cap still bounds it.
+    """
+    out: list[Row] = []
+    total = 0
+    for entry in entries:
+        size = cast(int | None, entry.get("size")) or 0
+        if out and (len(out) >= BODY_SLICE_MESSAGES or total + size > BODY_SLICE_BYTES):
+            yield out
+            out, total = [], 0
+        out.append(entry)
+        total += size
+    if out:
+        yield out
+
+
 def _write_month(
     conn: imaplib.IMAP4_SSL,
     month: str,
     pending: list[Row],
     ctx: FetchRun,
     credentials_path: Path,
+    *,
+    written: list[Row] | None = None,
 ) -> _Month:
-    """Fetch a month's pending bodies, one batched FETCH per folder, and stage each .eml.
+    """Fetch a month's pending bodies, one slice at a time, and stage each .eml.
 
-    A month of automated mail is ~100-200 messages, so a month of one folder is one
-    BODY.PEEK[] round-trip; a provider with no all-mail folder selects each folder
-    (read-only) first. A body that is empty or shorter than its RFC822.SIZE is
-    never written (a staged ``.eml`` is filed as it is, so a truncated one would be
-    archived truncated) and writes a HALT. A message the response omits has
-    left the mailbox since discovery and is simply not written.
+    Each folder's pending messages are fetched in slices (`_slices`: at most
+    `BODY_SLICE_MESSAGES` messages or `BODY_SLICE_BYTES` of RFC822.SIZE), and a slice's
+    bodies are written before the next slice is asked for, so a month holds one slice in
+    memory and a failed slice leaves the earlier ones staged. A provider with no
+    all-mail folder selects each folder (read-only) first. A body that is empty or
+    shorter than its RFC822.SIZE is never written (a staged ``.eml`` is filed as it is,
+    so a truncated one would be archived truncated); once the month's slices are done,
+    any such body writes a HALT. A message the response omits has left the mailbox
+    since discovery and is simply not written. ``written`` is the caller's list to
+    append each staged entry to, so a month that fails partway still reports what it
+    staged; None starts a new one.
     """
-    bodies: dict[tuple[str, bytes], tuple[int | None, bytes]] = {}
+    written = [] if written is None else written
     in_month = dict.fromkeys(str(e["folder"]) for e in pending)
-    for folder in visit(conn, ctx.provider, in_month):
-        uids = [cast(bytes, e["uid"]) for e in pending if e["folder"] == folder]
-        for uid, body in _fetch_bodies_batch(conn, uids).items():
-            bodies[(folder, uid)] = body
-    written: list[Row] = []
     short = 0
-    for entry in pending:
-        got = bodies.get((str(entry["folder"]), cast(bytes, entry["uid"])))
-        if got is None:
-            continue
-        size, raw = got
-        if not raw or (size is not None and len(raw) < size):
-            short += 1
-            continue
-        write_eml(ctx.staging_dir / str(entry["path"]), raw)
-        written.append(entry)
+    for folder in visit(conn, ctx.provider, in_month):
+        for part in _slices([e for e in pending if e["folder"] == folder]):
+            uids = [cast(bytes, e["uid"]) for e in part]
+            bodies = _fetch_bodies_batch(conn, uids)
+            for entry in part:
+                got = bodies.get(cast(bytes, entry["uid"]))
+                if got is None:
+                    continue
+                size, raw = got
+                if not raw or (size is not None and len(raw) < size):
+                    short += 1
+                    continue
+                write_eml(ctx.staging_dir / str(entry["path"]), raw)
+                written.append(entry)
     halt = None
     if short:
         halt = write_halt(
@@ -551,11 +595,16 @@ def _month_worker(
             if conn is None or halt_in_force(credentials_path) is not None:
                 results_q.put(_Month(month, [], skipped=True, refused=refused))
                 continue
+            written: list[Row] = []  # what the month staged, kept if a slice fails
             try:
-                results_q.put(_write_month(conn, month, pending, ctx, credentials_path))
+                results_q.put(
+                    _write_month(
+                        conn, month, pending, ctx, credentials_path, written=written
+                    )
+                )
             except IMAP_FAILURES as exc:
                 halt = throttle_halt(credentials_path, f"month {month}", exc)
-                results_q.put(_Month(month, [], halt=halt))
+                results_q.put(_Month(month, written, halt=halt))
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 # Not an IMAP failure (a disk error, a bug), but still a failed month:
                 # it HALTs like any other, and the result is posted so nothing hangs.
@@ -563,7 +612,7 @@ def _month_worker(
                     credentials_path,
                     f"month {month} failed: {type(exc).__name__}",
                 )
-                results_q.put(_Month(month, [], halt=halt))
+                results_q.put(_Month(month, written, halt=halt))
     finally:
         if conn is not None:
             logout_quietly(conn)
