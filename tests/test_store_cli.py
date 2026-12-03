@@ -105,6 +105,18 @@ def test_an_address_already_in_another_store_refuses_and_writes_neither(
     assert _files(root) == before
 
 
+def test_an_address_that_already_is_an_account_refuses_and_writes_neither(
+    root: Path,
+) -> None:
+    (root / "you@example.com").mkdir()
+    before = _files(root)
+    with pytest.raises(ApiError, match="already is the account 'you@example.com'"):
+        api.create_store(
+            "travel", from_=["ba.com"], to=["you+travel@example.com"], apply=True
+        )
+    assert _files(root) == before
+
+
 def test_an_explicit_domain_and_another_stores_wildcard_coexist(root: Path) -> None:
     api.create_store("travel", from_=["*.delta.com"], apply=True)
     api.create_store("shopping", from_=["t.delta.com"], apply=True)

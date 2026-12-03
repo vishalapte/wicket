@@ -18,7 +18,7 @@ import socket
 import sys
 import threading
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -296,27 +296,69 @@ def load_account_aliases(path: Path | None = None) -> dict[str, str]:
 
     Keys are concrete addresses and ``*@domain`` wildcards; a primary is an
     account address or a bucket name. Only exceptions appear: an address that
-    already names a store resolves to itself and is not in here. Missing file is
+    already names a store resolves to itself, and listing it refuses
+    (`parse_account_aliases`, against `known_accounts`). Missing file is
     silent (the map is optional); a malformed one raises.
     """
     file = path or account_aliases_path()
-    return parse_account_aliases(read_json_map(file), file)
+    return parse_account_aliases(read_json_map(file), file, known_accounts())
 
 
-def parse_account_aliases(raw: object, path: Path) -> dict[str, str]:
+def parse_account_aliases(
+    raw: object, path: Path, accounts: Collection[str]
+) -> dict[str, str]:
     """The account-alias rule over a map already in memory; ``path`` names it in errors.
 
     `load_account_aliases` reads the file through this, and `wicket.store` checks a map it
     is about to write through it, so a file the writer saves is one the reader accepts.
+    Every primary and alias is normalized first (`_normalized`), as the lookups are, so
+    the conflict check sees what a lookup sees. ``accounts`` is the stores that exist
+    (`known_accounts`); an alias that normalizes to one of them is refused.
     """
-    mapping = flatten_aliases(
-        raw,
+    return flatten_aliases(
+        _normalized(raw, path, accounts),
         path,
         primary_ok=lambda p: _is_address(p) or _is_bucket(p),
         alias_ok=lambda a: _is_address(a) or _is_wildcard(a),
         noun="address",
     )
-    return {normalize_account(k): normalize_account(v) for k, v in mapping.items()}
+
+
+def _normalized(raw: object, path: Path, accounts: Collection[str]) -> object:
+    """``raw`` with every primary and alias through `normalize_account`.
+
+    A lookup normalizes the address first, so ``you+travel@example.com`` can only ever
+    match ``you@example.com``. An alias that normalizes to an account in ``accounts``
+    would take that account over (`account_of` reads the map first), so it is refused:
+    the address already is that account. This runs before `flatten_aliases`, so
+    ``Burner@example.net`` and ``burner@example.net`` under two primaries are refused
+    there, and two keys that meet once normalized share one list (`domains._lowercase`
+    does the same for the domain maps). A value that is not a list, or an entry that is
+    not a string, is passed on for the rule to refuse.
+    """
+    if not isinstance(raw, dict):
+        return raw
+    out: dict[object, object] = {}
+    for key, items in raw.items():
+        primary = normalize_account(key) if isinstance(key, str) else key
+        if not isinstance(items, list):
+            out[primary] = items
+            continue
+        normalized: list[object] = []
+        for item in items:
+            if not isinstance(item, str):
+                normalized.append(item)
+                continue
+            address = normalize_account(item)
+            if address in accounts:
+                raise BadMap(
+                    f"{path}: {item!r} under {key!r} already is the account {address!r}"
+                )
+            normalized.append(address)
+        held = out.get(primary, [])
+        if isinstance(held, list):
+            out[primary] = held + normalized
+    return out
 
 
 def alias_target(address: str, aliases: dict[str, str]) -> str | None:

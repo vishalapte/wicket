@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -52,6 +53,37 @@ def test_load_account_aliases_rejects_non_address(tmp_path: Path) -> None:
     _aliases(tmp_path, {"a@x.com": ["not-an-address"]})
     with pytest.raises(ValueError, match="invalid alias address"):
         load_account_aliases(account_aliases_path(tmp_path))
+
+
+def test_aliases_are_normalized_before_the_conflict_check(tmp_path: Path) -> None:
+    # A lookup lowercases, so two primaries claiming one address in two cases would
+    # leave the result to key order.
+    with pytest.raises(env.BadMap, match="aliased to both"):
+        env.parse_account_aliases(
+            {
+                "you@example.com": ["Burner@example.net"],
+                "travel": ["burner@example.net"],
+            },
+            tmp_path / ACCOUNT_ALIASES_FILENAME,
+            set(),
+        )
+
+
+@pytest.mark.parametrize(
+    "alias", ["you+travel@example.com", "You@Example.com", "you@example.com"]
+)
+def test_an_alias_of_an_existing_account_is_refused(
+    alias: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "you@example.com").mkdir()
+    (tmp_path / "travel").mkdir()
+    _aliases(tmp_path, {"travel": [alias]})
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
+    # The address already is the account; as an alias it would take the whole account
+    # over to travel.
+    said = f"{alias!r} under 'travel' already is the account 'you@example.com'"
+    with pytest.raises(env.BadMap, match=re.escape(said)):
+        resolve_account("you@example.com")
 
 
 def test_resolve_account_maps_an_alias_to_its_primary(

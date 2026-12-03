@@ -61,7 +61,7 @@ def _change(
             changes[routes_path] = routes
         if to:
             accounts = edit(accounts, store, to)
-            parse_account_aliases(accounts, accounts_path)
+            parse_account_aliases(accounts, accounts_path, env.known_accounts())
             changes[accounts_path] = accounts
     if apply:
         write_maps(changes)
