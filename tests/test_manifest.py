@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
 import pytest
 
 from wicket.manifest import (
+    EML_MODE,
     Row,
     latest_shard_year,
     load_store,
@@ -183,3 +185,51 @@ def test_write_eml_archives_read_only_and_never_overwrites(tmp_path: Path) -> No
     with pytest.raises(FileExistsError):
         write_eml(target, b"changed")
     assert target.read_bytes().endswith(b"body")  # the archived message is untouched
+
+
+def test_a_leftover_tmp_blocks_no_later_write(tmp_path: Path) -> None:
+    """A run killed between the chmod and the rename once left a read-only fixed name."""
+    target = tmp_path / "messages" / "2026" / "07" / "0123456789abcdef.eml"
+    target.parent.mkdir(parents=True)
+    leftover = target.with_name(target.name + ".tmp")
+    leftover.write_bytes(b"")
+    os.chmod(leftover, EML_MODE)
+    write_eml(target, b"Subject: a\n\nbody\n")
+    assert target.read_bytes() == b"Subject: a\n\nbody\n"
+
+
+def test_a_failed_write_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "2026" / "07" / "0123456789abcdef.eml"
+
+    def fail(_src: object, _dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        write_eml(target, b"body")
+    assert not list(target.parent.iterdir())  # no target, no temp file
+
+
+def test_the_file_is_fsynced_before_the_rename_and_the_dir_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "2026" / "07" / "0123456789abcdef.eml"
+    steps: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd: int) -> None:
+        steps.append(
+            "fsync dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync file"
+        )
+        real_fsync(fd)
+
+    def replace(src: str, dst: str) -> None:
+        steps.append("rename")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    write_eml(target, b"body")
+    assert steps == ["fsync file", "rename", "fsync dir"]
