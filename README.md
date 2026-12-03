@@ -92,11 +92,13 @@ IMAP, and `ingest` that files a local export offline. These are subcommands of
 one CLI, not separate dotted modules: the `wicket` console script and `python
 -m wicket` are the same dispatcher (`wicket <verb> ...` == `python -m wicket
 <verb> ...`); bare `python -m wicket` (or `wicket` with no args) prints this
-list. The four owner-authored maps below are edited through three **nouns**, each
-its own module: `python -m wicket.alias <list|create|update|delete>` and
-`python -m wicket.store <list|create|delete>`. A third noun, `python -m wicket.halt
-<list|set|clear>`, operates the HALT (below), and a fourth, `python -m wicket.account
-<list|create|delete>`, an account's folder in `~/.config/wicket/accounts`.
+list. Of the five owner-authored maps below, four are edited through three **nouns**,
+each its own module: `python -m wicket.alias <list|create|update|delete>`,
+`python -m wicket.store <list|create|delete>` and `python -m wicket.exclude
+<list|create|delete>`; `excluded_senders.json` is edited by hand. A fourth noun,
+`python -m wicket.halt <list|set|clear>`, operates the HALT (below), and a fifth,
+`python -m wicket.account <list|create|delete>`, an account's folder in
+`~/.config/wicket/accounts`.
 
 | Verb | What it does |
 |---|---|

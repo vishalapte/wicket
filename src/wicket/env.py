@@ -264,7 +264,7 @@ def map_path(env_var: str, filename: str, mail_root: Path | None = None) -> Path
 
     The variable names the file directly (any name, any location, a leading ``~``
     expanded) and wins over ``mail_root``, which defaults to `MAIL_ROOT`. The one home of
-    that rule for all four maps.
+    that rule for all five maps.
     """
     override = os.environ.get(env_var)
     if override:
