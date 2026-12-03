@@ -53,10 +53,12 @@ def create_account(name: str, config: Path, apply: bool = False) -> CreateAccoun
 
     The same link already there changes nothing. A missing ``config`` folder and an
     ``imap.json`` naming another target are refused, and nothing is written. The target
-    file need not exist yet: the first interactive fetch writes it through the link.
+    file need not exist yet: the first interactive fetch writes it through the link. A
+    relative ``config`` is made absolute from the current directory, the folder checked,
+    as a relative link target would be read from the account's folder instead.
     """
     env.set_process_account(name)
-    folder = config.expanduser()
+    folder = config.expanduser().absolute()
     target = folder / CREDENTIALS_FILENAME
     link = _link(name)
     if link.is_symlink() or link.exists():

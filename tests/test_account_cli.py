@@ -155,6 +155,15 @@ def test_create_refuses_a_config_path_that_does_not_exist(
     assert not (tmp_path / "wicket").exists()  # nothing written
 
 
+def test_relative_config_links_where_it_was_checked(
+    config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    api.create_account("you@gmail.com", config.relative_to(tmp_path), apply=True)
+    link = env.resolve_accounts_dir() / "you@gmail.com" / "imap.json"
+    assert link.resolve().parent == config.resolve()
+
+
 # --- delete ------------------------------------------------------------------
 
 
