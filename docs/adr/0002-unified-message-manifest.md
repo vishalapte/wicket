@@ -186,7 +186,8 @@ A shard rewrite refreshes observation and preserves settlement already on the ro
 shards and set each row's `downloaded` to whether its file is in `messages/`; it sets
 nothing else. `catalog`, `report` and `ingest --src` do not run it. The reconcile is
 offline, deterministic, and idempotent, it cannot make the store worse, so it is always
-safe before a mutation. wicket only ever reads the mailbox (`SELECT` is read-only).
+safe before a mutation. It rewrites a shard only when one of its rows changed, and the
+verb reads the store from the same load afterwards (`manifest.StoreIndex`). wicket only ever reads the mailbox (`SELECT` is read-only).
 
 ### 5. `--force` and `--attachments` are verb-independent
 

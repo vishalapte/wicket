@@ -10,7 +10,15 @@ import pytest
 
 import wicket.root.lib.fetch as fetch_lib
 from wicket.filing import build_domain_query
-from wicket.manifest import Row, message_file, read_shard, shard_path, write_shard
+from wicket.manifest import (
+    Row,
+    message_file,
+    read_index,
+    read_shard,
+    read_shards,
+    shard_path,
+    write_shard,
+)
 from wicket.message import message_stem
 from wicket.provider import GMAIL
 from wicket.root.lib.fetch import (
@@ -41,6 +49,12 @@ def _rec(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     return Record(uid, msgid, thr, dt, mid, sent, "", "", GMAIL.all_mail or "")
 
 
+def _known(ctx: FetchRun) -> tuple[dict[str, fetch_lib.StoreRow], dict[str, Path]]:
+    """The store's rows and its message files, as a run reads them (`read_index`)."""
+    index = read_index(ctx.store_dir, ctx.dest)
+    return _store_rows(index.shards)[1], index.files
+
+
 def _context(dest: Path, root: Path, *, dry_run: bool) -> FetchRun:
     """A run whose manifest, staging and duplicates dirs sit under ``root``."""
     return FetchRun(
@@ -62,7 +76,7 @@ def test_plan_stages_every_message_and_computes_no_domain(tmp_path: Path) -> Non
         # fetch used to drop a thread sent to two domains; it now reads no address
         _rec(b"2", "19a0", "78", dt, "<b@x>"),
     ]
-    pending, _linked = _plan(records, ctx, _store_rows(ctx.store_dir)[1])
+    pending, _linked = _plan(records, ctx, *_known(ctx))
     assert [e["path"] for e in pending] == [
         "77/18f2@20240301T093000Z.eml",
         "78/19a0@20240301T093000Z.eml",
@@ -146,9 +160,9 @@ def test_got_is_staged_filed_excluded_and_duplicate(tmp_path: Path) -> None:
         duplicates_dir=dups,
         provider=GMAIL,
     )
-    got = fetch_lib._got(ctx)[0]
+    got = fetch_lib._got(ctx, read_shards(ctx.store_dir))[0]
     assert len(got) == 4 and all(m in got for m in ("a1", "b2", "d4", "e5"))
-    assert fetch_lib._got_count(ctx) == 4
+    assert fetch_lib._got_count(ctx, read_shards(ctx.store_dir)) == 4
 
 
 def test_a_real_run_needs_a_staging_dir(tmp_path: Path) -> None:
@@ -208,12 +222,12 @@ def _gmail_copy(
         "<a@acme>",
         sent,
     )
-    return _plan([rec], ctx, _store_rows(store)[1])
+    return _plan([rec], ctx, *_known(ctx))
 
 
 def test_held_maps_rows_by_id_with_shard_year(tmp_path: Path) -> None:
     _dest, store = _ingested_store(tmp_path)
-    msgids, by_id = _store_rows(store)
+    msgids, by_id = _store_rows(read_shards(store))
     assert msgids == {"068d2a33a1af5856"}
     assert set(by_id) == {"a@acme"}
     assert by_id["a@acme"][1] == 2024
@@ -249,7 +263,7 @@ def test_split_downloads_when_not_the_same_send(tmp_path: Path, case: str) -> No
 def test_write_links_records_only_the_gmail_msgid(tmp_path: Path) -> None:
     dest, store = _ingested_store(tmp_path)
     _, linked = _gmail_copy(dest, store)
-    _write_links(store, linked)
+    _write_links(store, linked, read_shards(store))
     row = read_shard(shard_path(store, 2024))["a@acme"]
     assert row["msgid"] == "1a0f296bf69d52b0"
     assert row["stem"] == INGESTED and row["thread_id"] == "local"
@@ -291,7 +305,7 @@ def test_download_links_instead_of_duplicating(
     assert sorted(p.name for p in dest.rglob("*.eml")) == [f"{INGESTED}.eml"]
     row = read_shard(shard_path(store, 2024))["a@acme"]
     assert row["msgid"] == "1a0f296bf69d52b0" and row["stem"] == INGESTED
-    assert _store_rows(store)[0] >= {
+    assert _store_rows(read_shards(store))[0] >= {
         "1a0f296bf69d52b0"
     }  # next run's prefilter skips it
 
@@ -373,7 +387,9 @@ def _two_reusing_one_message_id() -> list[Record]:
 def test_two_messages_one_message_id_get_two_rows(tmp_path: Path) -> None:
     store = tmp_path / "manifest"
     pending, _linked = _plan(
-        _two_reusing_one_message_id(), _ctx(tmp_path, store), _store_rows(store)[1]
+        _two_reusing_one_message_id(),
+        _ctx(tmp_path, store),
+        *_known(_ctx(tmp_path, store)),
     )
     keys = {e["msgid"]: e["id"] for e in pending}
     assert keys == {"18a": "r@ba", "19b": "r@ba|gmail:19b"}  # first arrival keeps it
@@ -383,7 +399,9 @@ def test_a_filed_pair_keeps_its_keys_next_run(tmp_path: Path) -> None:
     """Once ingest has filed both (rows downloaded), the next run keys them alike."""
     store = tmp_path / "manifest"
     pending, _linked = _plan(
-        _two_reusing_one_message_id(), _ctx(tmp_path, store), _store_rows(store)[1]
+        _two_reusing_one_message_id(),
+        _ctx(tmp_path, store),
+        *_known(_ctx(tmp_path, store)),
     )
     rows: dict[str, Row] = {}
     for e in pending:
@@ -398,13 +416,15 @@ def test_a_filed_pair_keeps_its_keys_next_run(tmp_path: Path) -> None:
         }
     write_shard(shard_path(store, 2024), rows)
     again, _linked = _plan(
-        _two_reusing_one_message_id(), _ctx(tmp_path, store), _store_rows(store)[1]
+        _two_reusing_one_message_id(),
+        _ctx(tmp_path, store),
+        *_known(_ctx(tmp_path, store)),
     )
     assert {e["msgid"]: e["id"] for e in again} == {
         "18a": "r@ba",
         "19b": "r@ba|gmail:19b",
     }
-    assert _store_rows(store)[0] == {
+    assert _store_rows(read_shards(store))[0] == {
         "18a",
         "19b",
     }  # the prefilter holds both: nothing flips
@@ -422,7 +442,9 @@ def test_a_gmail_row_never_links_another_gmail_message(tmp_path: Path) -> None:
     }
     write_shard(shard_path(store, 2024), {"r@ba": row})
     copy = _rec(b"3", "1c0", "t3", MAR, "<r@ba>", MAR)
-    to_download, linked = _plan([copy], _ctx(tmp_path, store), _store_rows(store)[1])
+    to_download, linked = _plan(
+        [copy], _ctx(tmp_path, store), *_known(_ctx(tmp_path, store))
+    )
     assert not linked and [e["id"] for e in to_download] == ["r@ba|gmail:1c0"]
 
 
@@ -436,9 +458,11 @@ def test_an_excluded_row_is_never_downloaded(tmp_path: Path) -> None:
         "downloaded": False,
     }
     write_shard(shard_path(store, 2024), {"r@ba|gmail:19b": excluded})
-    assert "19b" in _store_rows(store)[0]  # the prefilter skips it
+    assert "19b" in _store_rows(read_shards(store))[0]  # the prefilter skips it
     pending, _linked = _plan(
-        _two_reusing_one_message_id(), _ctx(tmp_path, store), _store_rows(store)[1]
+        _two_reusing_one_message_id(),
+        _ctx(tmp_path, store),
+        *_known(_ctx(tmp_path, store)),
     )
     assert [e["msgid"] for e in pending] == ["18a"]  # and _plan drops it too
 
@@ -451,5 +475,7 @@ def test_a_known_row_carries_its_shard_year(tmp_path: Path) -> None:
         {"r@ba": {"id": "r@ba", "date": "2023-01-01T00:00:00+00:00", "msgid": "18a"}},
     )
     rec = _rec(b"1", "18a", "t1", MAR, "<r@ba>", MAR)
-    pending, _linked = _plan([rec], _ctx(tmp_path, store), _store_rows(store)[1])
+    pending, _linked = _plan(
+        [rec], _ctx(tmp_path, store), *_known(_ctx(tmp_path, store))
+    )
     assert pending[0]["id"] == "r@ba" and pending[0]["shard_year"] == 2023

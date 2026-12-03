@@ -28,6 +28,7 @@ import json
 import os
 import tempfile
 from collections.abc import Collection, Iterator
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -161,6 +162,25 @@ def latest_shard_year(store_dir: Path) -> int | None:
 def read_shards(store_dir: Path) -> dict[int, Shard]:
     """Every year shard of a store by its UTC year, oldest first; empty if none."""
     return {int(path.stem): read_shard(path) for path in store_shards(store_dir)}
+
+
+@dataclass(frozen=True)
+class StoreIndex:
+    """A store read once: every year shard (``shards``, by UTC year) and every message
+    file by stem (``files``, `message_files`).
+
+    A verb that reconciles reads it once (`read_index`); the reconcile fixes its rows in
+    place, and every later step reads the store from it instead of from disk again. A
+    step that writes a shard puts the shard it wrote back into ``shards``.
+    """
+
+    shards: dict[int, Shard]
+    files: dict[str, Path]
+
+
+def read_index(store_dir: Path, messages_dir: Path) -> StoreIndex:
+    """The store's `StoreIndex`: one read of its shards, one walk of ``messages_dir``."""
+    return StoreIndex(read_shards(store_dir), message_files(messages_dir))
 
 
 def load_store(store_dir: Path) -> Shard:

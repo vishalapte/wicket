@@ -72,11 +72,11 @@ from wicket.env import DEFAULT_THREADS, event
 from wicket.exclusions import SenderRule, sender_excluded
 from wicket.manifest import (
     Row,
+    Shard,
+    StoreIndex,
     is_held,
     merge_settlement,
-    message_files,
-    read_shard,
-    read_shards,
+    read_index,
     shard_path,
     staged_files,
     write_eml,
@@ -256,8 +256,8 @@ class FetchRun:
 StoreRow = tuple[Row, int]
 
 
-def _store_rows(store_dir: Path) -> tuple[set[str], dict[str, StoreRow]]:
-    """Every row in the store, from one pass over its shards.
+def _store_rows(shards: dict[int, Shard]) -> tuple[set[str], dict[str, StoreRow]]:
+    """Every row in the store, from its shards (the run's `manifest.StoreIndex`).
 
     Returns ``(msgids, rows)``: the Gmail msgids fetch must not download (the
     cheap prefilter before any header FETCH) -- every downloaded row's and every
@@ -267,7 +267,7 @@ def _store_rows(store_dir: Path) -> tuple[set[str], dict[str, StoreRow]]:
     """
     msgids: set[str] = set()
     by_id: dict[str, StoreRow] = {}
-    for year, shard in read_shards(store_dir).items():
+    for year, shard in shards.items():
         for id_, row in shard.items():
             if row.get("msgid") and (row.get("downloaded") or row.get("excluded")):
                 msgids.add(str(row["msgid"]))
@@ -316,12 +316,12 @@ def _is_hex(text: str) -> bool:
     return bool(text) and all(c in "0123456789abcdef" for c in text)
 
 
-def _got(ctx: FetchRun) -> tuple[Got, dict[str, StoreRow]]:
+def _got(ctx: FetchRun, shards: dict[int, Shard]) -> tuple[Got, dict[str, StoreRow]]:
     """What the run must not get again (`Got`), and the store's rows (see `_store_rows`).
 
     Staged mail has no row field (a catalog merge would drop one), so the disk says.
     """
-    msgids, rows = _store_rows(ctx.store_dir)
+    msgids, rows = _store_rows(shards)
     msgids |= _staged_msgids(ctx.staging_dir, ctx.provider)
     return Got(msgids, _duplicate_stems(ctx.duplicates_dir), ctx.provider), rows
 
@@ -381,16 +381,19 @@ def _discover_records(  # pylint: disable=too-many-locals
 
 
 def _mailbox_keys(
-    records: list[Record], rows: dict[str, StoreRow], dest: Path, provider: Provider
+    records: list[Record],
+    rows: dict[str, StoreRow],
+    files: dict[str, Path],
+    provider: Provider,
 ) -> dict[str, str]:
     """Each record's manifest key, by native msgid (``message.mailbox_key``).
 
     Keyed in the provider's order (Gmail's: its arrival order) against a working copy
     of the store's rows that each keying updates, so two messages with one
-    Message-ID in one run get two keys, the first to arrive keeping the bare one.
+    Message-ID in one run get two keys, the first to arrive keeping the bare one;
+    ``files`` is the store's message files by stem.
     """
     work: dict[str, MailRow] = {id_: row for id_, (row, _year) in rows.items()}
-    files = message_files(dest)
     requests = [
         KeyRequest(
             message_key(
@@ -408,24 +411,27 @@ def _mailbox_keys(
 
 
 def _plan(
-    records: list[Record], ctx: FetchRun, rows: dict[str, StoreRow]
+    records: list[Record],
+    ctx: FetchRun,
+    rows: dict[str, StoreRow],
+    files: dict[str, Path],
 ) -> tuple[list[Row], list[Row]]:
     """Key each record and give it its staged path: ``(pending, linked)``.
 
     No thread is dropped (fetch files nothing); only a message keyed to a row the
     owner marked ``excluded`` is left out (`_pass` has already dropped one matching a
-    sender rule). ``rows`` is the store as ``_store_rows`` returns
-    it. Each entry carries ``uid`` / ``folder`` / ``month``, its key, native ``msgid``
-    and ``date``, its RFC822.SIZE (``size``, None when unknown), its ``path`` under the
-    staging dir, and ``shard_year`` when its key already has a row (a link writes back
-    there).
+    sender rule). ``rows`` is the store as ``_store_rows`` returns it, and ``files`` its
+    message files by stem. Each entry carries ``uid`` / ``folder`` / ``month``, its key,
+    native ``msgid`` and ``date``, its RFC822.SIZE (``size``, None when unknown), its
+    ``path`` under the staging dir, and ``shard_year`` when its key already has a row
+    (a link writes back there).
 
     ``mailbox_key`` keys a message to a row carrying another msgid only when that
     row is the copy ingest filed (no native id, file on disk, same send time), so
     such an entry is ``linked``: its msgid is recorded on that row and nothing is
     downloaded. Every other entry is ``pending``, downloaded into staging.
     """
-    keys = _mailbox_keys(records, rows, ctx.dest, ctx.provider)
+    keys = _mailbox_keys(records, rows, files, ctx.provider)
     pending: list[Row] = []
     linked: list[Row] = []
     for rec in sorted(records, key=lambda r: r.internal_dt):
@@ -453,20 +459,20 @@ def _plan(
     return pending, linked
 
 
-def _write_links(store_dir: Path, linked: list[Row]) -> None:
+def _write_links(store_dir: Path, linked: list[Row], shards: dict[int, Shard]) -> None:
     """Record each linked message's native msgid on the row already holding it.
 
-    Only ``msgid`` is written, into the held row's own shard: its ``stem``, ``date``
-    and ``thread_id`` stay as they were filed, and the next run's msgid prefilter now
-    sees the message as held.
+    Only ``msgid`` is written, into the held row's own shard (merged from ``shards``,
+    the run's, and put back there): its ``stem``, ``date`` and ``thread_id`` stay as
+    they were filed, and the next pass's msgid prefilter sees the message as held.
     """
     by_year: dict[int, list[Row]] = {}
     for entry in linked:
         by_year.setdefault(cast(int, entry["shard_year"]), []).append(entry)
     for year, entries in by_year.items():
-        path = shard_path(store_dir, year)
         links = {str(e["id"]): {"msgid": e["msgid"]} for e in entries}
-        write_shard(path, merge_settlement(read_shard(path), links))
+        shards[year] = merge_settlement(shards.get(year, {}), links)
+        write_shard(shard_path(store_dir, year), shards[year])
 
 
 # --- Per-month body fetch + write ----------------------------------------
@@ -521,9 +527,8 @@ def _write_month(
 ) -> _Month:
     """Fetch a month's pending bodies, one slice at a time, and stage each .eml.
 
-    Each folder's pending messages are fetched in slices (`_slices`: at most
-    `BODY_SLICE_MESSAGES` messages or `BODY_SLICE_BYTES` of RFC822.SIZE), and a slice's
-    bodies are written before the next slice is asked for, so a month holds one slice in
+    Each folder's pending messages are fetched in slices (`_slices`), and a slice's
+    bodies are written before the next is asked for, so a month holds one slice in
     memory and a failed slice leaves the earlier ones staged. A provider with no
     all-mail folder selects each folder (read-only) first. A body that is empty or
     shorter than its RFC822.SIZE is never written (a staged ``.eml`` is filed as it is,
@@ -711,11 +716,12 @@ def _counts() -> dict[str, int]:
     return dict.fromkeys(COUNT_KEYS, 0)
 
 
-def _pass(
+def _pass(  # pylint: disable=too-many-arguments
     *,
     conn: imaplib.IMAP4_SSL | None,
     search: Search,
     ctx: FetchRun,
+    index: StoreIndex,
     credentials_path: Path,
     limit: int | None,
     threads: int,
@@ -728,10 +734,10 @@ def _pass(
     budget by. ``conn`` is the run's discovery connection, or None to open one for
     this pass. Returns the pass's counts and the HALT it stopped on (None when it ran
     clean). A body written before a HALT stays staged: it is got, and ``ingest --staged``
-    files it.
+    files it. ``index`` is the run's read of the store (`_prepare`).
     """
     counts = _counts()
-    done, rows = _got(ctx)
+    done, rows = _got(ctx, index.shards)
     try:
         records, total, unheld = _discover_records(
             credentials_path,
@@ -768,7 +774,7 @@ def _pass(
             dry_run=ctx.dry_run,
         ),
     )
-    pending, linked = _plan(records, ctx, rows)
+    pending, linked = _plan(records, ctx, rows, index.files)
     counts.update(
         matched=total,
         got=got,
@@ -780,7 +786,7 @@ def _pass(
         return counts, None
 
     if linked:
-        _write_links(ctx.store_dir, linked)
+        _write_links(ctx.store_dir, linked, index.shards)
 
     written: list[Row] = []
     halt: Halted | None = None
@@ -830,14 +836,18 @@ def _result(
 # --- Top-level workers ---------------------------------------------------
 
 
-def _prepare(ctx: FetchRun) -> None:
-    """Reconcile the store against its messages dir (ADR 0002); a dry run writes nothing.
+def _prepare(ctx: FetchRun) -> StoreIndex:
+    """Read the store once and reconcile it against its messages dir (ADR 0002); a dry
+    run reconciles nothing and writes nothing.
 
     The reconcile ground-truths ``downloaded`` against disk, so the got set and
-    linking see a true store. Once per run, not per pass.
+    linking see a true store. Once per run: every pass reads the store from the index
+    returned (fetch writes no ``messages/`` file; `_write_links` keeps its shards).
     """
+    index = read_index(ctx.store_dir, ctx.dest)
     if not ctx.dry_run:
-        reconcile(ctx.store_dir, ctx.dest)
+        reconcile(ctx.store_dir, ctx.dest, index)
+    return index
 
 
 def download(
@@ -854,11 +864,12 @@ def download(
     non-interactive. A throttle in the pass writes the HALT and returns
     ``halted: True`` with the pass's counts.
     """
-    _prepare(ctx)
+    index = _prepare(ctx)
     counts, halt = _pass(
         conn=None,
         search=search,
         ctx=ctx,
+        index=index,
         credentials_path=credentials_path,
         limit=limit,
         threads=threads,
@@ -910,13 +921,13 @@ def _year_order(first: int, this_year: int) -> list[int]:
     return recent + list(range(first, this_year - 1))
 
 
-def _got_count(ctx: FetchRun) -> int:
+def _got_count(ctx: FetchRun, shards: dict[int, Shard]) -> int:
     """How many Gmail messages are got (`_got`), recorded after each year's pass.
 
     Staged mail counts, so a fetch-only run sees its own progress before any
     ``ingest --staged`` files it.
     """
-    return len(_got(ctx)[0])
+    return len(_got(ctx, shards)[0])
 
 
 def download_years(
@@ -943,7 +954,7 @@ def download_years(
     the HALT's first line and file when a throttle stopped the run.
     """
     hooks = hooks or RunHooks()
-    _prepare(ctx)
+    index = _prepare(ctx)
     run = _Run(totals=_counts(), passes=[], budget=limit)
     try:
         conn = open_mailbox(credentials_path, interactive=False, provider=ctx.provider)
@@ -967,11 +978,12 @@ def download_years(
                 conn=conn,
                 search=ctx.provider.year_search(year),
                 ctx=ctx,
+                index=index,
                 credentials_path=credentials_path,
                 limit=run.budget,
                 threads=threads,
             )
-            after = _got_count(ctx)
+            after = _got_count(ctx, index.shards)
             run.add(year, 1, counts, after)
             hooks.log(
                 "fetch.year",

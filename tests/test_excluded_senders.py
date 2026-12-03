@@ -34,7 +34,7 @@ from wicket.exclusions import (
     sender_excluded,
     senders_for,
 )
-from wicket.manifest import load_store, shard_path, write_shard
+from wicket.manifest import load_store, read_index, shard_path, write_shard
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib.fetch import FetchRun, Record, _fetch_plan_metadata_batch
@@ -216,6 +216,7 @@ def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
         conn=None,
         search=GMAIL.raw_search("q"),
         ctx=ctx,
+        index=read_index(ctx.store_dir, ctx.dest),
         credentials_path=tmp_path / "imap.json",
         limit=None,
         threads=1,

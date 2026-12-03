@@ -65,12 +65,12 @@ from wicket.filing import (
 )
 from wicket.manifest import (
     Row,
+    StoreIndex,
     is_held,
     merge_settlement,
     message_file,
-    message_files,
+    read_index,
     read_shard,
-    read_shards,
     shard_path,
     staged_files,
     write_eml,
@@ -283,14 +283,18 @@ class Existing:
     messages_dir: Path
 
 
-def _load_existing(store_dir: Path, messages_dir: Path) -> Existing:
-    """Every row already in the store, which are archived, and their shards."""
+def _load_existing(index: StoreIndex, messages_dir: Path) -> Existing:
+    """Every row already in the store, which are archived, and their shards.
+
+    ``index`` is the store as read (`manifest.read_index`): ``ingest --staged`` passes
+    the one its reconcile fixed, so the store is read once a run.
+    """
     rows: dict[str, Row] = {}
     shard_of: dict[str, int] = {}
-    files = message_files(messages_dir)
+    files = index.files
     held: set[str] = set()
     holder: dict[str, str] = {}
-    for year, shard in read_shards(store_dir).items():
+    for year, shard in index.shards.items():
         for id_, row in shard.items():
             rows[id_] = row
             shard_of[id_] = year
@@ -698,7 +702,9 @@ def _file_into(
     `_skip_reason` names is skipped and counted: not filed, and its source file is not
     trashed. Returns the stats and the ids durably in the store (see below).
     """
-    existing = _load_existing(target.store_dir, target.messages_dir)
+    existing = _load_existing(
+        read_index(target.store_dir, target.messages_dir), target.messages_dir
+    )
     skip = {str(m["id"]): _skip_reason(m, existing, target) for m in messages}
     kept = [m for m in messages if skip[str(m["id"])] is None]
     thread_ids = _place_threads(_by_thread(kept, thread_of), existing)
@@ -763,7 +769,9 @@ def _held_anywhere(
     archived, or a file with its stem and its Subject is on disk there."""
     held: set[str] = set()
     for target in targets.values() if messages else ():
-        existing = _load_existing(target.store_dir, target.messages_dir)
+        existing = _load_existing(
+            read_index(target.store_dir, target.messages_dir), target.messages_dir
+        )
         for m in messages:
             mid, stem = str(m["id"]), str(m["stem"])
             # Another Subject at its stem is a reused Message-ID: not held.
@@ -1065,10 +1073,14 @@ def _staged_into(
     *,
     staging_dir: Path,
     dry_run: bool,
+    index: StoreIndex,
 ) -> dict[str, object]:
-    """Decide, and unless ``dry_run`` write, the filing of every staged body."""
+    """Decide, and unless ``dry_run`` write, the filing of every staged body.
+
+    ``index`` is the store as the run read it (and reconciled it, unless ``dry_run``).
+    """
     run = _StagedRun()
-    existing = _load_existing(target.store_dir, target.messages_dir)
+    existing = _load_existing(index, target.messages_dir)
     messages = _load_staged(found, run)
     _key_staged(messages, existing)
     to_file: list[dict[str, object]] = []
@@ -1136,8 +1148,14 @@ def ingest_staged(
     found = list(staged_files(staging_dir))
     idle = dry_run or not found
     with _lock(target.store_dir, idle=idle):
+        index = read_index(target.store_dir, target.messages_dir)
         if not idle:
-            reconcile(target.store_dir, target.messages_dir)
+            reconcile(target.store_dir, target.messages_dir, index)
         return _staged_into(
-            target, found, duplicates_dir, staging_dir=staging_dir, dry_run=idle
+            target,
+            found,
+            duplicates_dir,
+            staging_dir=staging_dir,
+            dry_run=idle,
+            index=index,
         )

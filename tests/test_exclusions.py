@@ -28,7 +28,7 @@ from wicket.exclusions import (
     normalize_list_id,
     parse_excluded_lists,
 )
-from wicket.manifest import load_store, shard_path, write_shard
+from wicket.manifest import load_store, read_index, shard_path, write_shard
 from wicket.provider import FASTMAIL, GMAIL
 from wicket.root import api as root_api
 
@@ -222,6 +222,7 @@ def test_every_pass_appends_the_exclusion_to_its_search(
         conn=None,
         search=GMAIL.year_search(2026),
         ctx=ctx,
+        index=read_index(ctx.store_dir, ctx.dest),
         credentials_path=tmp_path / "imap.json",
         limit=None,
         threads=1,

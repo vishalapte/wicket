@@ -26,6 +26,7 @@ import pytest
 import wicket.halt.__main__ as halt_cli
 from wicket import auth, env
 from wicket.errors import ApiError
+from wicket.manifest import read_index
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
@@ -549,7 +550,7 @@ def test_fetch_plan_and_month_carry_their_fields(
             else:
                 results_q.put(fetch_lib._Month(month, rows))
 
-    monkeypatch.setattr(fetch_lib, "_got", lambda _ctx: (set(), {}))
+    monkeypatch.setattr(fetch_lib, "_got", lambda _ctx, _shards: (set(), {}))
     monkeypatch.setattr(
         fetch_lib, "_discover_records", lambda *_a, **_k: (_records(3), 3, 3)
     )
@@ -567,6 +568,7 @@ def test_fetch_plan_and_month_carry_their_fields(
         conn=None,
         search=GMAIL.raw_search("q"),
         ctx=ctx,
+        index=read_index(ctx.store_dir, ctx.dest),
         credentials_path=tmp_path / "c",
         limit=None,
         threads=1,

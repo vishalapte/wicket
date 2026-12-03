@@ -21,7 +21,7 @@ import wicket.__main__ as root
 import wicket.root.lib.fetch as fetch_lib
 from wicket import auth, env
 from wicket.errors import ApiError
-from wicket.manifest import Row
+from wicket.manifest import Row, read_index
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
 
@@ -93,7 +93,7 @@ class Years:
         self.halt_on: int | None = None
         self.conn = FakeConn()
         monkeypatch.setattr(fetch_lib, "_pass", self._pass)
-        monkeypatch.setattr(fetch_lib, "_got_count", lambda _ctx: self.rows)
+        monkeypatch.setattr(fetch_lib, "_got_count", lambda _ctx, _shards: self.rows)
         monkeypatch.setattr(fetch_lib, "open_mailbox", lambda *_a, **_k: self.conn)
         monkeypatch.setattr(fetch_lib, "first_year", lambda *_a: 2022)
         monkeypatch.setattr(fetch_lib, "reconcile", lambda *_a: {})
@@ -362,7 +362,7 @@ def test_the_header_pass_carries_each_messages_size(tmp_path: Path) -> None:
     meta = fetch_lib._fetch_plan_metadata_batch(_imap(FakeConn(uid)), [b"7"], GMAIL)
     assert "RFC822.SIZE" in sent[0] and meta[b"7"].size == 5_000_000
     record = fetch_lib.Record(b"7", *meta[b"7"][:-1], "[Gmail]/All Mail", 5_000_000)
-    pending, _linked = fetch_lib._plan([record], _ctx(tmp_path), {})
+    pending, _linked = fetch_lib._plan([record], _ctx(tmp_path), {}, {})
     assert pending[0]["size"] == 5_000_000
 
 
@@ -476,6 +476,7 @@ def test_a_rejected_search_halts_the_pass(tmp_path: Path) -> None:
         conn=_imap(conn),
         search=GMAIL.year_search(2024),
         ctx=_ctx(tmp_path),
+        index=read_index(tmp_path / "manifest", tmp_path / "messages"),
         credentials_path=creds,
         limit=500,
         threads=1,
