@@ -312,6 +312,22 @@ def test_excluded_mail_does_not_spend_a_whole_mailbox_runs_max(
     assert stats["pending"] == 2  # UIDs 3 and 4
 
 
+def test_fetch_hands_the_senders_map_to_the_worker(
+    mail: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write_map(mail, {"*": [RULE]})
+    seen: dict[str, object] = {}
+
+    def fake_download(**kwargs: object) -> dict[str, object]:
+        seen.update(kwargs)
+        return {"downloaded": 0, "failed": 0, "got": 0, "passes": [], "halted": False}
+
+    monkeypatch.setattr(root_api, "load_credentials", lambda *_a, **_k: (ME, "pw"))
+    monkeypatch.setattr(root_api, "download", fake_download)
+    root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
+    assert cast(FetchRun, seen["ctx"]).excluded_senders == RULES
+
+
 # --- ingest -------------------------------------------------------------------------
 
 

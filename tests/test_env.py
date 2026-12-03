@@ -161,6 +161,7 @@ def test_a_tilde_in_the_mail_root_override_is_expanded(tmp_path: Path) -> None:
         (domains.domain_routes_path, "WICKET_DOMAIN_ROUTES"),
         (domains.domain_aliases_path, "WICKET_DOMAIN_ALIASES"),
         (exclusions.excluded_lists_path, "WICKET_EXCLUDED_LISTS"),
+        (exclusions.excluded_senders_path, "WICKET_EXCLUDED_SENDERS"),
     ],
 )
 def test_each_map_override_names_its_file(
