@@ -12,7 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from wicket import env
 from wicket.env import account_of
+from wicket.errors import BAD_REQUEST, ApiError
 from wicket.manifest import (
     load_store,
     message_files,
@@ -21,6 +23,7 @@ from wicket.manifest import (
     write_shard,
 )
 from wicket.message import message_stem
+from wicket.root import api as root_api
 from wicket.root.lib.ingest import (
     Target,
     check_account_matches,
@@ -77,7 +80,7 @@ def _target(
 def _parsed(folder: Path) -> list[dict[str, object]]:
     from wicket.root.lib.ingest import _dedup_folder
 
-    messages, _, _ = _dedup_folder(sorted(folder.glob("*.eml")))
+    messages, _, _, _ = _dedup_folder(sorted(folder.glob("*.eml")))
     return messages
 
 
@@ -433,6 +436,135 @@ def test_dry_run_trashes_nothing(
     assert (src / "mine.eml").exists()
 
 
+# --- a source inside the mail root ------------------------------------------
+
+
+@pytest.fixture(name="archived")
+def _archived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """ME's store under a scratch mail root, holding one filed message: its file."""
+    mail = tmp_path / "mail"
+    (mail / ME).mkdir(parents=True)
+    monkeypatch.setattr(env, "MAIL_ROOT", mail)
+    monkeypatch.setattr(root_api, "MAIL_ROOT", mail)  # bound by name at import
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    src = tmp_path / "export"
+    _eml(src, "a", frm="them@acme.com", to=ME)
+    root_api.ingest_root(mail_account=ME, src=src, no_delete=True)
+    held = list(message_files(mail / ME / "messages").values())
+    assert len(held) == 1
+    return held[0]
+
+
+@pytest.mark.parametrize("mail_account", [ME, None], ids=["single", "routed"])
+@pytest.mark.parametrize("no_delete", [False, True], ids=["trash", "no-delete"])
+@pytest.mark.parametrize("where", ["month", "store", "root", "link"])
+def test_a_src_inside_the_mail_root_is_refused(
+    archived: Path,
+    tmp_path: Path,
+    mail_account: str | None,
+    no_delete: bool,
+    where: str,
+) -> None:
+    """Every file under the mail root is archived: ingesting it would trash the archive."""
+    link = tmp_path / "link"
+    link.symlink_to(archived.parent)
+    src = {
+        "month": archived.parent,
+        "store": tmp_path / "mail" / ME,
+        "root": tmp_path / "mail",
+        "link": link,  # resolved: a symlink into the archive is inside it
+    }[where]
+    with pytest.raises(ApiError) as caught:
+        root_api.ingest_root(mail_account=mail_account, src=src, no_delete=no_delete)
+    assert caught.value.reason == BAD_REQUEST
+    assert "is inside the mail root" in str(caught.value)
+    assert archived.exists()
+    assert not (tmp_path / ".Trash").exists()
+
+
+def test_a_src_beside_the_mail_root_is_ingested(archived: Path, tmp_path: Path) -> None:
+    """A sibling whose name starts like the mail root's is not inside it."""
+    src = tmp_path / "mail-export"
+    _eml(src, "b", frm="them@acme.com", to=ME)
+    result = root_api.ingest_root(mail_account=ME, src=src)
+    assert result["added"] == 1
+    assert archived.exists()
+
+
+def _reused(folder: Path, name: str, subject: str, body: str) -> Path:
+    """A message whose Message-ID is ``<reused@example.com>`` whatever its content."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.eml"
+    path.write_text(
+        "Message-ID: <reused@example.com>\n"
+        "From: sender@example.com\n"
+        f"To: {ME}\n"
+        "Date: Mon, 06 Jul 2026 09:00:00 +0000\n"
+        f"Subject: {subject}\n\n{body}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_a_reused_message_id_with_other_content_keeps_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second message under one Message-ID is in no store, so it never leaves the folder."""
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    src = tmp_path / "export"
+    _reused(src, "a", "Invoice 1", "first message")
+    _reused(src, "b", "Invoice 2", "a different message, same Message-ID")
+    target = _target(tmp_path)
+
+    stats = ingest_folder(
+        src=src, target=target, account_for=_account_for(), to_trash=True
+    )
+    assert (stats["added"], stats["dup"], stats["trashed"]) == (1, 0, 1)
+    assert len(message_files(target.messages_dir)) == 1  # only "Invoice 1" filed
+    assert not (src / "a.eml").exists()  # filed -> trashed
+    assert (src / "b.eml").exists()  # in no store -> kept
+    assert stats["reused_message_ids"] == [
+        {
+            "file": "b.eml",
+            "id": "reused@example.com",
+            "subject": "Invoice 2",
+            "kept_file": "a.eml",
+            "kept_subject": "Invoice 1",
+        }
+    ]
+
+
+def test_a_routed_run_keeps_a_reused_message_id_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    src = tmp_path / "src"
+    _reused(src, "a", "Invoice 1", "first message")
+    _reused(src, "b", "Invoice 2", "a different message, same Message-ID")
+
+    stats = _routed(tmp_path, to_trash=True)
+    assert (stats["added"], stats["dup"], stats["trashed"]) == (1, 0, 1)
+    assert (src / "b.eml").exists()
+    reused: list[dict[str, object]] = stats["reused_message_ids"]  # type: ignore[assignment]
+    assert [m["file"] for m in reused] == ["b.eml"]
+
+
+def test_an_identical_copy_in_the_folder_is_a_dup_and_trashed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    src = tmp_path / "export"
+    _reused(src, "a", "Invoice 1", "first message")
+    _reused(src, "b", "Invoice 1", "first message")  # the same bytes
+
+    stats = ingest_folder(
+        src=src, target=_target(tmp_path), account_for=_account_for(), to_trash=True
+    )
+    assert (stats["added"], stats["dup"], stats["trashed"]) == (1, 1, 2)
+    assert stats["reused_message_ids"] == []
+    assert not list(src.glob("*.eml"))  # the message is filed, so both copies go
+
+
 def test_mail_you_sent_routes_to_the_account_you_sent_it_from(tmp_path: Path) -> None:
     # Every recipient is a counterparty, so a recipients-only tally would strand
     # this thread. The sender is the owner.
@@ -680,3 +812,43 @@ def test_render_names_the_already_archived_share(
     out = capsys.readouterr().out
     # 7 read, 4 added, 7 trashed only adds up once the 3 are named.
     assert f"added 4 to {ME} (2026:4); 3 already archived" in out
+
+
+def test_render_names_each_file_kept_for_a_reused_message_id(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    print_ingest(
+        {
+            "mode": "single",
+            "dry_run": False,
+            "to_trash": True,
+            "account": ME,
+            "files": 2,
+            "unique": 1,
+            "dup": 0,
+            "reused_message_ids": [
+                {
+                    "file": "b.eml",
+                    "id": "reused@example.com",
+                    "subject": "Invoice 2",
+                    "kept_file": "a.eml",
+                    "kept_subject": "Invoice 1",
+                }
+            ],
+            "unrouted": 0,
+            "trashed": 1,
+            "added": 1,
+            "added_by_year": {"2026": 1},
+            "skipped": 0,
+            "excluded": 0,
+            "excluded_lists": 0,
+            "excluded_senders": 0,
+            "filed": {},
+            "copies": 0,
+            "subject_mismatches": [],
+        }
+    )
+    out = capsys.readouterr().out
+    assert "kept: 1 file(s) whose Message-ID an earlier file has" in out
+    assert "    b.eml  reused@example.com  (read: a.eml)\n" in out
+    assert "      this: Invoice 2\n      read: Invoice 1\n" in out

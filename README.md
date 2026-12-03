@@ -302,11 +302,13 @@ to the store it belongs to.
 now, or already in the store), its `.eml` is **moved to `~/.Trash`** — the archive
 is the record, the source folder is a volatile inbox. Nothing is ever unlinked:
 the Trash is the undo. A message whose thread could not be routed always keeps its
-file. `--dry-run` moves nothing.
+file. A file whose `Message-ID` an earlier file in the folder has, with other content,
+is a different message: it is not filed, keeps its file, and is listed in the summary
+(`reused_message_ids` under `--json`). `--dry-run` moves nothing.
 
 | Flag | Meaning |
 |---|---|
-| `--src PATH` | What to ingest: a folder of `.eml` (a flat drag-export; not recursive), or a single `.eml` file. Exactly one of `--src` / `--staged`. A routed run skips, and names, a destination store another process holds (exit 2); its source files stay. |
+| `--src PATH` | What to ingest: a folder of `.eml` (a flat drag-export; not recursive), or a single `.eml` file. Exactly one of `--src` / `--staged`. Refused (exit 2) when it is the mail root or lies under it, since everything there is already archived. A routed run skips, and names, a destination store another process holds (exit 2); its source files stay. |
 | `--staged` | File what `wicket fetch` got into `<mail-root>/<account>/staging/` for one account (`--mail-account`, `$WICKET_ACCOUNT`, or the only account folder). No routing, no account check, nothing trashed. |
 | `--mail-account ACCOUNT` | Send **every** thread to this one store instead of routing each. A *destination, not a filter*: it does not select which messages are ingested, so naming the wrong one files the whole folder into the wrong store. Refused when the folder is plainly addressed elsewhere (see `--force`). Omit it to route. |
 | `--source {local}` | Export profile. Only `local` today (RFC822 `.eml` on disk); reserves the flag for future kinds. |

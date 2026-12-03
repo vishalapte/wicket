@@ -51,7 +51,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, cast
 
-from wicket.env import StoreBusy, store_lock
+from wicket.env import StoreBusy, require_mail_root, store_lock
 from wicket.exclusions import NOTHING, Excluded, normalize_list_id, sender_excluded
 from wicket.filing import (
     AccountFor,
@@ -184,24 +184,41 @@ def check_account_matches(
 
 def _dedup_folder(
     files: list[Path],
-) -> tuple[list[dict[str, object]], int, dict[str, list[Path]]]:
+) -> tuple[
+    list[dict[str, object]], int, dict[str, list[Path]], list[dict[str, object]]
+]:
     """Parse every file, keeping the first of each portable id; count the rest.
 
-    Also returns every source file per id, including the duplicates dropped here:
-    two files holding the same message are both redundant once it is archived, so
-    both are eligible for the trash.
+    A later file is a duplicate, counted and dropped, only when its bytes are the kept
+    file's. Also returns every source file per id, including the duplicates dropped
+    here: two files holding the same message are both redundant once it is archived,
+    so both are eligible for the trash. A later file with the same id and other bytes
+    is a different message under a reused ``Message-ID``: it is not filed, not
+    recorded under the id (so never trashed), and returned last, one entry per file
+    (``file``, ``id``, ``subject``, ``kept_file``, ``kept_subject``) for the owner.
     """
-    seen: dict[str, dict[str, object]] = {}
+    seen: dict[str, tuple[Path, dict[str, object]]] = {}
     files_by_id: dict[str, list[Path]] = {}
+    reused: list[dict[str, object]] = []
     dup = 0
     for path, parsed in ((p, _parse_eml(p)) for p in files):
         mid = str(parsed["id"])
-        files_by_id.setdefault(mid, []).append(path)
-        if mid in seen:
+        kept_path, kept = seen.setdefault(mid, (path, parsed))
+        if kept_path != path and parsed["raw"] != kept["raw"]:
+            reused.append(
+                {
+                    "file": path.name,
+                    "id": mid,
+                    "subject": str(parsed["subject"]),
+                    "kept_file": kept_path.name,
+                    "kept_subject": str(kept["subject"]),
+                }
+            )
+            continue
+        if kept_path != path:
             dup += 1
-        else:
-            seen[mid] = parsed
-    return list(seen.values()), dup, files_by_id
+        files_by_id.setdefault(mid, []).append(path)
+    return [parsed for _, parsed in seen.values()], dup, files_by_id, reused
 
 
 def trash(paths: list[Path], trash_dir: Path | None = None) -> int:
@@ -518,10 +535,16 @@ def source_files(src: Path) -> list[Path]:
     """The ``.eml`` ``src`` names: a flat folder's, or the one file it points at.
 
     A single message is a folder of one, so ``src`` takes either and every caller
-    downstream sees the same list. Raises ``FileNotFoundError`` when the path does
-    not exist or holds no ``.eml``, and ``ValueError`` when it is a file that is
-    not one (pointing at a ``.pdf`` should say so, not file an empty message).
+    downstream sees the same list. Raises ``ValueError`` when ``src`` is the mail root
+    (`env.require_mail_root`, which refuses an absent one) or lies under it: everything
+    there is archived already, so each file would count as durable and go to the Trash.
+    Raises ``FileNotFoundError`` when the path does not exist or holds no ``.eml``, and
+    ``ValueError`` when it is a file that is not one (pointing at a ``.pdf`` should say
+    so, not file an empty message).
     """
+    root = require_mail_root().resolve()
+    if src.resolve().is_relative_to(root):
+        raise ValueError(f"{src} is inside the mail root {root}")
     if src.is_dir():
         files = sorted(src.glob("*.eml"))
         if not files:
@@ -552,7 +575,7 @@ def ingest_folder(
     another process holds the store's lock.
     """
     files = source_files(src)
-    messages, dup, files_by_id = _dedup_folder(files)
+    messages, dup, files_by_id, reused = _dedup_folder(files)
     complaint = check_account_matches(messages, target.account, account_for)
     if complaint and not force:
         raise complaint
@@ -570,6 +593,7 @@ def ingest_folder(
     stats["files"] = len(files)
     stats["unique"] = len(messages)
     stats["dup"] = dup
+    stats["reused_message_ids"] = reused
     stats["unrouted"] = 0  # a single-target run files everything it parsed
     stats["trashable"] = trashable
     stats["trashed"] = trashed
@@ -731,7 +755,7 @@ def ingest_routed(  # pylint: disable=too-many-locals
     trashed, and ``busy`` names it with the holder's pid.
     """
     files = source_files(src)
-    messages, dup, files_by_id = _dedup_folder(files)
+    messages, dup, files_by_id, reused = _dedup_folder(files)
     thread_of = assign_threads(messages)
     members_by_thread = _by_thread(messages, thread_of)
     routed, unrouted = route_threads(members_by_thread, account_for, route_for)
@@ -765,6 +789,7 @@ def ingest_routed(  # pylint: disable=too-many-locals
         "files": len(files),
         "unique": len(messages),
         "dup": dup,
+        "reused_message_ids": reused,
         "accounts": per_account,
         "added": total("added"),
         "skipped": total("skipped"),

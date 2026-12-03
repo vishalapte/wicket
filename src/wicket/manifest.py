@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from collections.abc import Collection, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,18 +63,38 @@ EML_MODE = 0o444
 def write_eml(path: Path, raw: bytes) -> None:
     """Archive one message at ``path``, read-only (``-r--r--r--``), never overwriting.
 
-    The one way a verb writes an ``.eml``. It writes a temporary file beside the
-    target, makes it read-only, and renames it into place, so a crash leaves no
-    partial or writable ``.eml``; an existing file is never replaced
-    (``FileExistsError``), because an archived message is never mutated.
+    The one way a verb writes an ``.eml``. It writes a temporary file with a unique
+    name beside the target (``<name>.<random>.tmp``), fsyncs it, makes it read-only,
+    renames it into place, and fsyncs the directory, so a crash leaves no partial or
+    writable ``.eml`` and a returned write is on disk before a caller deletes its
+    source. On any error the temporary file is removed; one a crash leaves behind
+    blocks no later write. An existing file is never replaced (``FileExistsError``),
+    because an archived message is never mutated.
     """
     if path.exists():
         raise FileExistsError(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(raw)
-    os.chmod(tmp, EML_MODE)
-    os.replace(tmp, path)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(raw)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(tmp, EML_MODE)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)  # gone already once the rename lands
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(directory: Path) -> None:
+    """Flush ``directory``'s entries to disk, so a rename into it survives a power loss."""
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def staged_files(staging_dir: Path) -> Iterator[tuple[Path, str]]:
