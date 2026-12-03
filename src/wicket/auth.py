@@ -38,7 +38,7 @@ from wicket.env import (
     resolve_halt_path,
     write_secret,
 )
-from wicket.provider import GMAIL, Provider, Search, imap_quote, provider_of
+from wicket.provider import Provider, Search, imap_quote, provider_of
 
 # What an IMAP command raises when it is rejected (``IMAP4.error``, raised by the
 # workers for any answer that is not OK), aborted (``IMAP4.abort``, a subclass) or
@@ -305,7 +305,7 @@ def _list_name(raw: bytes) -> str:
     return text
 
 
-def folders(conn: imaplib.IMAP4_SSL, provider: Provider = GMAIL) -> list[str]:
+def folders(conn: imaplib.IMAP4_SSL, provider: Provider) -> list[str]:
     """The folders a whole-mailbox pass walks, in the server's LIST order.
 
     A provider with an all-mail folder walks only that one. Otherwise every folder
@@ -360,7 +360,7 @@ def visit(
         yield name
 
 
-def first_year(conn: imaplib.IMAP4_SSL, provider: Provider = GMAIL) -> int | None:
+def first_year(conn: imaplib.IMAP4_SSL, provider: Provider) -> int | None:
     """UTC year of the oldest message the provider's whole-mailbox pass walks (None if empty).
 
     With an all-mail folder (selected by `open_mailbox`), the INTERNALDATE of its
@@ -477,7 +477,7 @@ def open_mailbox(
     credentials_path: Path,
     *,
     interactive: bool,
-    provider: Provider = GMAIL,
+    provider: Provider,
     mailbox: str | None = None,
     readonly: bool = True,
 ) -> imaplib.IMAP4_SSL:

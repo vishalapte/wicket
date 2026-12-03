@@ -7,6 +7,7 @@ from pathlib import Path
 
 from wicket.manifest import Row, message_file, read_shard, shard_path, write_shard
 from wicket.message import local_msgid
+from wicket.provider import GMAIL
 from wicket.root.lib.catalog import _fetch_rows_batch, _finalize_record, _merge_observed
 
 
@@ -24,7 +25,7 @@ def test_finalize_record_unified_schema() -> None:
         b"Subject: Invoice 1023\r\n"
         b"Message-ID: <CAa+1X@mail.gmail.com>\r\n\r\n"
     )
-    row = _finalize_record(_meta(), header_block)
+    row = _finalize_record(_meta(), header_block, provider=GMAIL)
     assert row is not None
     assert row["id"] == "caa+1x@mail.gmail.com"
     assert row["msgid"] == "ffffffffffffffff"
@@ -39,7 +40,7 @@ def test_finalize_record_unified_schema() -> None:
 
 def test_finalize_record_without_message_id_falls_back_to_provider_key() -> None:
     header_block = b"From: a@x.com\r\nSubject: Hi\r\n\r\n"
-    row = _finalize_record(_meta(), header_block)
+    row = _finalize_record(_meta(), header_block, provider=GMAIL)
     assert row is not None
     assert row["id"] == "gmail:ffffffffffffffff"
     assert row["to"] == []
@@ -48,7 +49,10 @@ def test_finalize_record_without_message_id_falls_back_to_provider_key() -> None
 def test_finalize_record_skips_unparseable_metadata() -> None:
     # Missing X-GM-MSGID → no row.
     assert (
-        _finalize_record(b"1 (UID 7 RFC822.SIZE 10)", b"From: a@x.com\r\n\r\n") is None
+        _finalize_record(
+            b"1 (UID 7 RFC822.SIZE 10)", b"From: a@x.com\r\n\r\n", provider=GMAIL
+        )
+        is None
     )
 
 
@@ -98,6 +102,7 @@ def _merge(
         observed=observed,
         swept=swept,
         dry_run=False,
+        provider=GMAIL,
     )
 
 
@@ -213,6 +218,7 @@ def test_a_dry_run_writes_nothing(tmp_path: Path) -> None:
         observed=[_obs("18a", "2024-03-01T00:00:00+00:00")],
         swept={2024},
         dry_run=True,
+        provider=GMAIL,
     )
     assert not list(tmp_path.iterdir())
 
@@ -238,7 +244,7 @@ class _Conn:
 
 def test_the_header_fetch_asks_for_date_and_parses_it() -> None:
     conn = _Conn()
-    rows, skips = _fetch_rows_batch(conn, [b"7"])  # type: ignore[arg-type]
+    rows, skips = _fetch_rows_batch(conn, [b"7"], provider=GMAIL)  # type: ignore[arg-type]
     assert "DATE" in conn.items and not skips
     assert rows[0]["id"] == "r@ba"  # the marker matched, so the header block was read
     assert rows[0]["_sent"] == SENT
@@ -248,12 +254,12 @@ def test_the_header_fetch_records_list_id_and_finds_a_long_marker() -> None:
     # The marker with LIST-ID plus a real-size literal suffix (" {NNNN}") is longer than
     # the 64 bytes the parser once looked in; it must still be found.
     conn = _Conn(b"List-Id: Made of meat <Made-of-Meat.googlegroups.com>\r\n")
-    rows, skips = _fetch_rows_batch(conn, [b"7"])  # type: ignore[arg-type]
+    rows, skips = _fetch_rows_batch(conn, [b"7"], provider=GMAIL)  # type: ignore[arg-type]
     assert "LIST-ID" in conn.items and not skips
     assert rows[0]["id"] == "r@ba" and rows[0]["from"] == "news@ba.com"
     assert rows[0]["list_id"] == "made-of-meat.googlegroups.com"
 
 
 def test_a_message_with_no_list_id_gets_no_list_id_key() -> None:
-    rows, _ = _fetch_rows_batch(_Conn(), [b"7"])  # type: ignore[arg-type]
+    rows, _ = _fetch_rows_batch(_Conn(), [b"7"], provider=GMAIL)  # type: ignore[arg-type]
     assert "list_id" not in rows[0]  # absent, never null

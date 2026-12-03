@@ -562,6 +562,7 @@ def test_fetch_plan_and_month_carry_their_fields(
         store_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
+        provider=GMAIL,
     )
     fetch_lib._pass(
         conn=None,
@@ -593,6 +594,7 @@ def test_catalog_plan_year_and_discover_carry_their_fields(
             mailbox=None,
             years=[2024],
             dry_run=dry_run,
+            provider=GMAIL,
         )
     monkeypatch.setattr(catalog_lib, "open_mailbox", lambda *_a, **_k: object())
     monkeypatch.setattr(catalog_lib, "first_year", lambda *_a: None)
@@ -603,6 +605,7 @@ def test_catalog_plan_year_and_discover_carry_their_fields(
         mailbox=None,
         years=None,
         dry_run=False,
+        provider=GMAIL,
     )
     assert _bodies() == [
         "level=info event=catalog.plan years=1 first=2024 last=2024 threads=1 "

@@ -178,6 +178,7 @@ def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         excluded_senders=RULES,
+        provider=GMAIL,
     )
     dt = datetime(2026, 1, 30, 17, 26, tzinfo=timezone.utc)
     folder = GMAIL.all_mail or ""
@@ -274,6 +275,7 @@ def _news_run(
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         excluded_senders=NEWS,
+        provider=GMAIL,
     )
 
 

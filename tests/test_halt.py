@@ -122,7 +122,7 @@ def _plant(text: str, *, hours_old: float = 0.0, account: str = ACCOUNT) -> Path
 def test_open_mailbox_refuses_past_a_halt(state: Path, connects: Net) -> None:
     halt = _plant("", hours_old=3)
     with pytest.raises(auth.Halted) as refused:
-        auth.open_mailbox(state, interactive=False)
+        auth.open_mailbox(state, interactive=False, provider=GMAIL)
     assert connects == []  # no connection was even attempted
     assert refused.value.line.startswith("halted since ")
     assert refused.value.path == halt
@@ -133,7 +133,7 @@ def test_a_halt_never_expires(state: Path, connects: Net) -> None:
     for text in ("", "throttled at 2019 chunk 3 2026-10-22 08:00\n"):
         halt = _plant(text, hours_old=500)
         with pytest.raises(auth.Halted):
-            auth.open_mailbox(state, interactive=False)
+            auth.open_mailbox(state, interactive=False, provider=GMAIL)
         assert halt.exists() and connects == [] and _log() == ""
 
 
@@ -167,7 +167,7 @@ def test_a_rejected_app_password_logs_what_happened_and_no_page(
         FakeConn(login_error="[AUTHENTICATIONFAILED] Invalid credentials (Failure)")
     )
     with pytest.raises(auth.Halted) as refused:
-        auth.open_mailbox(state, interactive=False)
+        auth.open_mailbox(state, interactive=False, provider=GMAIL)
     assert _halt_file().read_text() == ""
     last = _log().splitlines()[-1]
     assert last.endswith(
@@ -224,7 +224,7 @@ def test_a_rejected_login_or_select_writes_a_halt(
 ) -> None:
     connects.next.append(conn)
     with pytest.raises(auth.Halted):
-        auth.open_mailbox(state, interactive=False)
+        auth.open_mailbox(state, interactive=False, provider=GMAIL)
     assert _halt_file().is_file()
 
 
@@ -245,7 +245,7 @@ def test_a_connect_timeout_writes_a_halt(
 
     monkeypatch.setattr(imaplib, "IMAP4_SSL", times_out)
     with pytest.raises(auth.Halted):
-        auth.open_mailbox(state, interactive=False)
+        auth.open_mailbox(state, interactive=False, provider=GMAIL)
     assert _halt_file().is_file()
 
 
@@ -259,7 +259,7 @@ def test_an_unreachable_host_is_no_halt(
 
     monkeypatch.setattr(imaplib, "IMAP4_SSL", unreachable)
     with pytest.raises(auth.AuthError) as error:
-        auth.open_mailbox(state, interactive=False)
+        auth.open_mailbox(state, interactive=False, provider=GMAIL)
     assert not isinstance(error.value, getattr(auth, "Halted", ()))
     assert isinstance(error.value, auth.Unreachable)
     assert not _halt_file().exists()
@@ -275,11 +275,16 @@ def test_first_year_is_the_lowest_uids_internaldate() -> None:
             return "OK", [b"5 9 12"]
         return "OK", [b'5 (UID 5 INTERNALDATE "03-Feb-2007 23:10:00 -0800")']
 
-    assert auth.first_year(_imap(FakeConn(uid=uid))) == 2007  # UTC: 04-Feb-2007 07:10
+    assert (
+        auth.first_year(_imap(FakeConn(uid=uid)), provider=GMAIL) == 2007
+    )  # UTC: 04-Feb-2007 07:10
     assert asked[1][1] == "5"
-    assert auth.first_year(_imap(FakeConn(uid=lambda *_a: ("OK", [b""])))) is None
+    assert (
+        auth.first_year(_imap(FakeConn(uid=lambda *_a: ("OK", [b""]))), provider=GMAIL)
+        is None
+    )
     with pytest.raises(imaplib.IMAP4.error):
-        auth.first_year(_imap(FakeConn(uid=lambda *_a: ("NO", [b""]))))
+        auth.first_year(_imap(FakeConn(uid=lambda *_a: ("NO", [b""]))), provider=GMAIL)
 
 
 # --- the one door: every HALT set and cleared is logged (owner, 2026-10-27) ----

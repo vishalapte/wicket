@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
+import inspect
 from datetime import date
 
+import wicket.root.lib.catalog as catalog_lib
+import wicket.root.lib.fetch as fetch_lib
+from wicket import auth
 from wicket.provider import GMAIL, imap_quote
 from wicket.root.lib.catalog import _fetch_items
 
@@ -51,3 +56,23 @@ def test_gmail_catalog_fetches_its_items_and_the_list_id_header() -> None:
 
 def test_imap_quote_escapes_backslash_and_quote() -> None:
     assert imap_quote('a\\b"c') == '"a\\\\b\\"c"'
+
+
+def test_nothing_chooses_a_provider_for_its_caller() -> None:
+    """A call that leaves out ``provider`` is a TypeError, never Gmail's IMAP on any account."""
+    found = []
+    for module in (auth, catalog_lib, fetch_lib):
+        for name, obj in vars(module).items():
+            if getattr(obj, "__module__", None) != module.__name__:
+                continue
+            if dataclasses.is_dataclass(obj):
+                if any(
+                    f.name == "provider" and f.default is not dataclasses.MISSING
+                    for f in dataclasses.fields(obj)
+                ):
+                    found.append(f"{module.__name__}.{name}")
+            elif inspect.isfunction(obj):
+                param = inspect.signature(obj).parameters.get("provider")
+                if param is not None and param.default is not inspect.Parameter.empty:
+                    found.append(f"{module.__name__}.{name}")
+    assert found == []

@@ -188,6 +188,7 @@ def test_every_pass_appends_the_exclusion_to_its_search(
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         exclude=GMAIL.exclude_list(LIST),
+        provider=GMAIL,
     )
     monkeypatch.setattr(fetch_lib, "_discover_records", discover)
     fetch_lib._pass(

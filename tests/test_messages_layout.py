@@ -21,6 +21,7 @@ import pytest
 from wicket import env
 from wicket.manifest import Row, load_store, merge_catalog, message_files
 from wicket.message import attachment_names, message_date, message_stem
+from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib import ingest as ingest_lib
 from wicket.root.lib.catalog import _attachments, _fetch_rows_batch
@@ -166,7 +167,7 @@ def test_a_file_name_sent_as_a_literal_is_read() -> None:
                 b")",
             ]
 
-    rows, skips = _fetch_rows_batch(Conn(), [b"7"])  # type: ignore[arg-type]
+    rows, skips = _fetch_rows_batch(Conn(), [b"7"], provider=GMAIL)  # type: ignore[arg-type]
     assert not skips
     assert rows[0]["attachments"] == ['a "q".pdf']
     assert rows[0]["cc"] == ["c@d.com"] and rows[0]["bcc"] == []

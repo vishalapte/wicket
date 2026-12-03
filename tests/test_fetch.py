@@ -49,6 +49,7 @@ def _context(dest: Path, root: Path, *, dry_run: bool) -> FetchRun:
         store_dir=root / "manifest",
         staging_dir=root / "staging",
         duplicates_dir=root / ".duplicates",
+        provider=GMAIL,
     )
 
 
@@ -142,6 +143,7 @@ def test_got_is_staged_filed_excluded_and_duplicate(tmp_path: Path) -> None:
         store_dir=store,
         staging_dir=staging,
         duplicates_dir=dups,
+        provider=GMAIL,
     )
     got = fetch_lib._got(ctx)[0]
     assert len(got) == 4 and all(m in got for m in ("a1", "b2", "d4", "e5"))
@@ -325,6 +327,7 @@ def _ctx(dest: Path, store: Path) -> FetchRun:
         store_dir=store,
         staging_dir=dest / "staging",
         duplicates_dir=dest / ".duplicates",
+        provider=GMAIL,
     )
 
 

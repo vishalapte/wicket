@@ -26,6 +26,7 @@ from wicket import auth, env
 from wicket.errors import ApiError
 from wicket.halt import __main__ as cli
 from wicket.halt import api
+from wicket.provider import GMAIL
 
 ME = "you@gmail.com"
 WORK = "work@corp.com"
@@ -135,7 +136,9 @@ def test_a_set_halt_never_expires(run_cli: Run) -> None:
     old = time.time() - 500 * 3600
     os.utime(_halt(), (old, old))
     with pytest.raises(auth.Halted):
-        auth.open_mailbox(env.DEFAULT_STATE_DIR / ME / "imap.json", interactive=False)
+        auth.open_mailbox(
+            env.DEFAULT_STATE_DIR / ME / "imap.json", interactive=False, provider=GMAIL
+        )
     assert _halt().exists()
     assert not any("cleared" in line for line in _log())
 

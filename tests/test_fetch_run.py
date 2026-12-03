@@ -84,6 +84,7 @@ def _ctx(tmp_path: Path, *, dry_run: bool = False) -> fetch_lib.FetchRun:
         store_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
+        provider=GMAIL,
     )
 
 

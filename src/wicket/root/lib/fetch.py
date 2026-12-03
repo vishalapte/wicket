@@ -89,7 +89,7 @@ from wicket.message import (
     message_key,
     sent_date,
 )
-from wicket.provider import GMAIL, Provider, Search, parse_staged
+from wicket.provider import Provider, Search, parse_staged
 from wicket.reconcile import reconcile
 
 BATCH_SIZE = 500  # UIDs per IMAP FETCH; bounds memory + command size.
@@ -132,7 +132,7 @@ class Record(NamedTuple):
 
 
 def _fetch_msgids_batch(
-    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider = GMAIL
+    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider
 ) -> dict[bytes, str]:
     """Cheap batched FETCH of just the native id. Returns ``{uid: msgid}``."""
     items = f"({provider.id_item})"
@@ -147,7 +147,7 @@ def _fetch_msgids_batch(
 
 
 def _fetch_plan_metadata_batch(
-    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider = GMAIL
+    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider
 ) -> dict[bytes, Meta]:
     """Batched header FETCH of msgid + thrid + date + Message-ID + Date + From + Subject:
     ``{uid: Meta}``.
@@ -232,7 +232,7 @@ class FetchRun:
     store_dir: Path
     staging_dir: Path
     duplicates_dir: Path
-    provider: Provider = GMAIL
+    provider: Provider
     exclude: Search = ()
     excluded_senders: tuple[SenderRule, ...] = ()
 
@@ -289,7 +289,7 @@ class Got:
 
     msgids: set[str]
     stems: set[str]
-    provider: Provider = GMAIL
+    provider: Provider
 
     def __contains__(self, msgid: object) -> bool:
         return isinstance(msgid, str) and (
@@ -320,7 +320,7 @@ def _discover_records(  # pylint: disable=too-many-locals
     done: Got | set[str],
     *,
     conn: imaplib.IMAP4_SSL | None = None,
-    provider: Provider = GMAIL,
+    provider: Provider,
 ) -> tuple[list[Record], int, int]:
     """One-connection discovery into raw per-message records.
 

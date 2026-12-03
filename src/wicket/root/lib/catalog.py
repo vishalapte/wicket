@@ -91,7 +91,7 @@ from wicket.message import (
     rfc2231_param,
     sent_date,
 )
-from wicket.provider import GMAIL, Provider, imap_quote
+from wicket.provider import Provider, imap_quote
 
 BATCH_SIZE = 1000  # UIDs per IMAP FETCH; headers only, so a large batch is cheap.
 # The stats a sweep returns, in the order it returns them; a year's sweep fills the
@@ -260,7 +260,7 @@ def _attachments(meta: bytes) -> list[str] | None:
 
 
 def _finalize_record(
-    meta: bytes, header_block: bytes, provider: Provider = GMAIL
+    meta: bytes, header_block: bytes, provider: Provider
 ) -> dict[str, object] | None:
     """Turn accumulated FETCH bytes for one message into an inventory row.
 
@@ -309,7 +309,7 @@ def _fetch_items(provider: Provider) -> str:
 
 
 def _fetch_rows_batch(
-    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider = GMAIL
+    conn: imaplib.IMAP4_SSL, uids: list[bytes], provider: Provider
 ) -> tuple[list[dict[str, object]], int]:
     """Batched header-only FETCH. Returns ``(rows, parse_skips)``.
 
@@ -354,7 +354,7 @@ def _sweep_year(
     credentials_path: Path,
     mailbox: str | None,
     year: int,
-    provider: Provider = GMAIL,
+    provider: Provider,
 ) -> tuple[list[dict[str, object]], dict[str, int]]:
     """Sweep one year on its own IMAP connection; return its rows and stats.
 
@@ -412,7 +412,7 @@ def _merge_observed(  # pylint: disable=too-many-arguments
     observed: list[dict[str, object]],
     swept: set[int],
     dry_run: bool,
-    provider: Provider = GMAIL,
+    provider: Provider,
 ) -> int:
     """Key every observed row against the whole store, then merge and write.
 
@@ -495,7 +495,7 @@ def sweep(  # pylint: disable=too-many-arguments
     dry_run: bool,
     threads: int = DEFAULT_THREADS,
     messages_dir: Path | None = None,
-    provider: Provider = GMAIL,
+    provider: Provider,
 ) -> dict[str, int]:
     """Run one inventory sweep, one worker (and IMAP connection) per year.
 
