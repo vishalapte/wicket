@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
+import wicket.root.lib.catalog as catalog_lib
 from wicket.manifest import Row, message_file, read_shard, shard_path, write_shard
 from wicket.message import local_msgid
 from wicket.provider import GMAIL
@@ -263,3 +266,20 @@ def test_the_header_fetch_records_list_id_and_finds_a_long_marker() -> None:
 def test_a_message_with_no_list_id_gets_no_list_id_key() -> None:
     rows, _ = _fetch_rows_batch(_Conn(), [b"7"], provider=GMAIL)  # type: ignore[arg-type]
     assert "list_id" not in rows[0]  # absent, never null
+
+
+def test_a_sweep_returns_exactly_its_stat_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The keys `sweep` returns are `STAT_KEYS`, in order: every stub of it is built from them."""
+    year = dict.fromkeys(catalog_lib.STAT_KEYS, 0)
+    monkeypatch.setattr(catalog_lib, "_sweep_year", lambda **_k: ([], dict(year)))
+    stats = catalog_lib.sweep(
+        store_dir=tmp_path / "manifest",
+        credentials_path=tmp_path / "c",
+        mailbox=None,
+        years=[2024],
+        dry_run=True,
+        provider=GMAIL,
+    )
+    assert tuple(stats) == catalog_lib.STAT_KEYS

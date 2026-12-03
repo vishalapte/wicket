@@ -23,6 +23,7 @@ import pytest
 import wicket.__main__ as root
 from wicket import auth, env
 from wicket.root import api as root_api
+from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import report as report_lib
 
 ME = "you@gmail.com"
@@ -137,12 +138,9 @@ def _returns(stats: Stats) -> Callable[..., Stats]:
 
 def _sweep(**over: int) -> Stats:
     stats: Stats = {
+        **dict.fromkeys(catalog_lib.STAT_KEYS, 0),
         "messages": 12,
         "shards": 2,
-        "removed": 0,
-        "parse_skips": 0,
-        "label_misses": 0,
-        "boundary_drops": 0,
     }
     return {**stats, **over}
 
@@ -279,8 +277,7 @@ from wicket.root.lib import catalog as lib
 
 def sweep(**_kwargs):
     lib.logger.info("[plan] 1 year(s) 2026..2026, 1 thread(s)")
-    return {"messages": 1, "shards": 1, "removed": 0, "parse_skips": 0,
-            "label_misses": 0, "boundary_drops": 0}
+    return {**dict.fromkeys(lib.STAT_KEYS, 0), "messages": 1, "shards": 1}
 
 api.load_credentials = lambda *_a, **_k: ("you@gmail.com", "pw")
 api.sweep = sweep

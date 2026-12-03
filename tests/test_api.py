@@ -20,6 +20,7 @@ from wicket.root.api import (
     report,
     sender_counts,
 )
+from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib.fetch import FetchRun
 
 
@@ -376,7 +377,7 @@ def test_catalog_resolves_paths_and_passes_dry_run(
 
     def fake_sweep(**kwargs: object) -> dict[str, int]:
         seen.update(kwargs)
-        return {"messages": 0, "shards": 0, "removed": 0}
+        return dict.fromkeys(catalog_lib.STAT_KEYS, 0)
 
     monkeypatch.setattr(root_api, "load_credentials", fake_load_credentials)
     monkeypatch.setattr(root_api, "sweep", fake_sweep)

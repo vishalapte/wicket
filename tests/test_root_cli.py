@@ -18,6 +18,8 @@ import wicket.schema
 from wicket import __main__ as cli
 from wicket import env
 from wicket.root import api
+from wicket.root.lib import catalog as catalog_lib
+from wicket.root.lib import fetch as fetch_lib
 
 ME = "you@gmail.com"
 
@@ -31,16 +33,11 @@ SAMPLES: dict[str, dict[str, Any]] = {
 
 
 def _download_years(**_kwargs: object) -> dict[str, object]:
-    """What a run over every year returns: its counts, one record per pass, no HALT."""
-    counts = {
-        "matched": 2,
-        "got": 1,
-        "candidates": 1,
-        "pending": 1,
-        "linked": 0,
-        "downloaded": 1,
-        "failed": 0,
-    }
+    """What a run over every year returns: its counts, one record per pass, no HALT.
+
+    The counts are the worker's own keys (`fetch.COUNT_KEYS`), never spelled here.
+    """
+    counts = dict.fromkeys(fetch_lib.COUNT_KEYS, 0)
     return {
         **counts,
         "passes": [{"year": 2026, "pass": 1, **counts, "got_total": 2}],
@@ -51,15 +48,8 @@ def _download_years(**_kwargs: object) -> dict[str, object]:
 
 
 def _sweep(**_kwargs: object) -> dict[str, int]:
-    """What a sweep of one year returns: its counts."""
-    return {
-        "messages": 3,
-        "shards": 1,
-        "removed": 0,
-        "parse_skips": 0,
-        "label_misses": 0,
-        "boundary_drops": 0,
-    }
+    """What a sweep of one year returns: the worker's own keys (`catalog.STAT_KEYS`)."""
+    return dict.fromkeys(catalog_lib.STAT_KEYS, 0)
 
 
 @pytest.fixture(autouse=True)

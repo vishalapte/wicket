@@ -74,7 +74,10 @@ def test_plan_stages_every_message_and_computes_no_domain(tmp_path: Path) -> Non
 def test_download_stages_the_body_and_writes_no_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A real pass: the body lands in staging/, messages/ and the manifest stay as they were."""
+    """A pass whose bodies are written writes no row and nothing under messages/.
+
+    The write itself is `_write_month`'s, tested in test_fetch_run.py; here it is stubbed.
+    """
     dt = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
     rec = _rec(b"1", "18f2", "77", dt, "<a@acme>", dt)
 
@@ -94,14 +97,12 @@ def test_download_stages_the_body_and_writes_no_row(
     monkeypatch.setattr(fetch_lib, "_retrieve_months", retrieve)
     store = tmp_path / "manifest"
     ctx = _context(tmp_path / "messages", tmp_path, dry_run=False)
-    stats = download(
+    download(
         search=GMAIL.raw_search("q"),
         ctx=ctx,
         credentials_path=tmp_path / "c",
         limit=None,
     )
-    assert stats["downloaded"] == 1
-    assert (tmp_path / "staging" / "77" / "18f2@20240301T093000Z.eml").exists()
     assert not list((tmp_path / "messages").rglob("*.eml"))
     assert not list(store.glob("*.jsonl"))  # settles nothing
 
