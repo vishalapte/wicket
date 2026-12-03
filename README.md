@@ -284,11 +284,12 @@ account's one-screen summary.
 `messages/YYYY/MM/<stem>.eml` and records `downloaded` and `stem` on its row
 (and `cc`, `bcc`, `attachments` on a row it creates). No IMAP, no credentials, no prompt.
 **Additive:** a message already archived is left untouched, only new ones are filed,
-and no archived message is ever deleted. Re-running is idempotent.
+and no archived message is ever deleted. Re-running is idempotent. It files in
+batches of 200 messages, each batch's rows before its bodies, so a run stopped partway
+keeps every finished batch and the next run files the rest.
 
 `--staged` files what `fetch` got for one account. It holds the store's lock,
-reconciles first, then writes each row before it writes the body into `messages/`, so
-a crash in between is repaired by the next run. A staged body whose message is already
+reconciles first, then files, so a crash inside a batch is repaired by the next run. A staged body whose message is already
 archived with the same bytes is removed, and one with other bytes is refused and kept.
 One whose stem the store already holds under another row (a local export of the same
 message, or a second mailbox copy) is set aside under

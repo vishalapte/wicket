@@ -35,6 +35,9 @@ written only under its lock (`env.store_lock`), taken here because only the work
 knows which stores a routed run writes: a single-target run raises `env.StoreBusy`
 when its store is locked; a routed run takes each destination's lock in name order
 and skips, and names, a busy one. A dry run writes nothing and takes no lock.
+
+A run decides over source paths, holding no body, and files in batches of `FILE_BATCH`
+(`_file_batches`), each batch's rows before its bodies.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ import email.utils
 import hashlib
 import shutil
 from collections import Counter
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -102,9 +106,20 @@ _PROVIDER_TAG = "outlook"
 # owning account is easiest to get wrong.
 RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To")
 
+# Messages filed per batch: each batch writes its manifest rows, then its bodies, before
+# the next starts, so a stopped run keeps every finished batch and the next run files the
+# rest. The owner's decision of 2026-12-03 (W14).
+FILE_BATCH = 200
 
-def _parse_eml(path: Path) -> dict[str, object]:
-    """Parse one ``.eml`` into the fields threading, filing, and the row need."""
+
+def _parse_eml(path: Path, fallback: datetime | None = None) -> dict[str, object]:
+    """Parse one ``.eml`` into the fields threading, filing, and the row need.
+
+    The body is not kept: ``source`` is the file, read again when it is written or
+    compared, so a run holds one body at a time. ``filed_date`` is the month its file is
+    filed under (`message.message_date`), ``fallback`` (a staged INTERNALDATE) standing
+    in for a missing ``Date:`` and ``Received:`` instead of the message's ``date``.
+    """
     raw = path.read_bytes()
     msg = email.message_from_bytes(raw, policy=email.policy.default)
 
@@ -124,7 +139,8 @@ def _parse_eml(path: Path) -> dict[str, object]:
         "id": key,
         "message_id": message_id,
         "sent": sent,
-        "raw": raw,
+        "source": path,
+        "filed_date": message_date(raw, fallback or dt),
         "date": dt,
         "from": from_addr.strip().lower(),
         "to": address_list([msg.get("To")]),
@@ -190,9 +206,10 @@ def _dedup_folder(
     """Parse every file, keeping the first of each portable id; count the rest.
 
     A later file is a duplicate, counted and dropped, only when its bytes are the kept
-    file's. Also returns every source file per id, including the duplicates dropped
-    here: two files holding the same message are both redundant once it is archived,
-    so both are eligible for the trash. A later file with the same id and other bytes
+    file's (both read again for the comparison; no body is held). Also returns every
+    source file per id, including the duplicates dropped here: two files holding the
+    same message are both redundant once it is archived, so both are eligible for the
+    trash. A later file with the same id and other bytes
     is a different message under a reused ``Message-ID``: it is not filed, not
     recorded under the id (so never trashed), and returned last, one entry per file
     (``file``, ``id``, ``subject``, ``kept_file``, ``kept_subject``) for the owner.
@@ -204,7 +221,7 @@ def _dedup_folder(
     for path, parsed in ((p, _parse_eml(p)) for p in files):
         mid = str(parsed["id"])
         kept_path, kept = seen.setdefault(mid, (path, parsed))
-        if kept_path != path and parsed["raw"] != kept["raw"]:
+        if kept_path != path and path.read_bytes() != kept_path.read_bytes():
             reused.append(
                 {
                     "file": path.name,
@@ -382,10 +399,10 @@ def _row(
 def _rel(m: dict[str, object]) -> str:
     """A message's file relative to ``messages/``: ``YYYY/MM/<stem>.eml``.
 
-    `manifest.message_file`, its month the message's own date (`message.message_date`,
-    ``date`` the fallback).
+    `manifest.message_file`, its month the message's own date (``filed_date``, read by
+    `_parse_eml` with `message.message_date`).
     """
-    when = message_date(cast(bytes, m["raw"]), cast(datetime, m["date"]))
+    when = cast(datetime, m["filed_date"])
     return message_file(Path(), str(m["stem"]), when).as_posix()
 
 
@@ -398,7 +415,7 @@ def _write_rows(store_dir: Path, *layers: dict[int, dict[str, Row]]) -> None:
     (same deterministic write_shard), so nothing already archived is disturbed. Rows
     go before bodies (`_write_bodies`): after a crash before a body lands, the next
     run's reconcile clears ``downloaded`` and files it again from the source left in
-    place.
+    place. `_file_batches` calls it once per batch.
     """
     for year in sorted({year for layer in layers for year in layer}):
         path = shard_path(store_dir, year)
@@ -408,12 +425,13 @@ def _write_rows(store_dir: Path, *layers: dict[int, dict[str, Row]]) -> None:
         write_shard(path, rows)
 
 
-def _write_bodies(messages_dir: Path, to_write: dict[str, tuple[str, bytes]]) -> None:
-    """Write each new body (`manifest.write_eml`) where no file is yet."""
-    for rel, raw in to_write.values():
+def _write_bodies(messages_dir: Path, to_write: dict[str, tuple[str, Path]]) -> None:
+    """Write each new body (`manifest.write_eml`), read from its source, where no file
+    is yet."""
+    for rel, source in to_write.values():
         target = messages_dir / rel
         if not target.exists():
-            write_eml(target, raw)
+            write_eml(target, source.read_bytes())
 
 
 @dataclass
@@ -421,9 +439,9 @@ class _Filed:
     """What one filing pass decided, before anything is written."""
 
     new_by_year: dict[int, dict[str, Row]] = field(default_factory=dict)
-    to_write: dict[str, tuple[str, bytes]] = field(
+    to_write: dict[str, tuple[str, Path]] = field(
         default_factory=dict
-    )  # id -> (rel, raw)
+    )  # id -> (rel, source file)
     index: dict[str, list[str]] = field(default_factory=dict)  # dir -> [file name]
     # Messages not filed because their stem is already held: id -> the holder's id
     # (None for a file no row names).
@@ -476,12 +494,36 @@ def _new_rows(
             row = {"downloaded": True, "stem": stem}
             year = existing.shard_of.get(mid, year)
         out.new_by_year.setdefault(year, {})[mid] = row
-        out.to_write[mid] = (rel, m["raw"])  # type: ignore[assignment]
+        out.to_write[mid] = (rel, cast(Path, m["source"]))
         directory, _, name = rel.rpartition("/")
         out.index.setdefault(directory, []).append(name)
     for names in out.index.values():
         names.sort()
     return out
+
+
+def _file_batches(
+    target: Target,
+    filed: _Filed,
+    after: Callable[[list[str]], None] = lambda _ids: None,
+) -> None:
+    """Write ``filed`` in batches of `FILE_BATCH`: each batch's rows, then its bodies.
+
+    A batch is done before the next starts, so a run stopped partway keeps every finished
+    batch whole, and the next run files the rest. ``after`` gets each batch's ids once its
+    bodies are on disk (``ingest --staged`` removes their staged copies there).
+    """
+    ids = list(filed.to_write)
+    year_of = {mid: year for year, rows in filed.new_by_year.items() for mid in rows}
+    for start in range(0, len(ids), FILE_BATCH):
+        batch = ids[start : start + FILE_BATCH]
+        rows: dict[int, dict[str, Row]] = {}
+        for mid in batch:
+            year = year_of[mid]
+            rows.setdefault(year, {})[mid] = filed.new_by_year[year][mid]
+        _write_rows(target.store_dir, rows)
+        _write_bodies(target.messages_dir, {mid: filed.to_write[mid] for mid in batch})
+        after(batch)
 
 
 def _copy_of(
@@ -678,8 +720,7 @@ def _file_into(
         str(x["id"]) for x in filed.subject_mismatches
     }
     if not dry_run and filed.to_write:
-        _write_rows(target.store_dir, filed.new_by_year)
-        _write_bodies(target.messages_dir, filed.to_write)
+        _file_batches(target, filed)
     return stats, durable
 
 
@@ -820,9 +861,10 @@ class _StagedRun:
     """What one ``ingest --staged`` decided beyond the rows and bodies it files.
 
     ``remove``: staged copies whose archived twin has the same bytes. ``duplicates``:
-    (staged, ``.duplicates`` target, body). ``links``: fields merged onto existing rows
-    by year shard (a native msgid linked onto an archived row, or a copy's
-    ``excluded``). ``sources``: each filed message's staged file.
+    (staged, ``.duplicates`` target); the body is read when it is set aside. ``links``:
+    fields merged onto existing rows by year shard (a native msgid linked onto an
+    archived row, or a copy's ``excluded``). ``sources``: each filed message's staged
+    file.
     """
 
     unrecognized: list[str] = field(default_factory=list)
@@ -831,7 +873,7 @@ class _StagedRun:
     skipped: Counter[str] = field(default_factory=Counter)
     archived: int = 0
     remove: list[Path] = field(default_factory=list)
-    duplicates: list[tuple[Path, Path, bytes]] = field(default_factory=list)
+    duplicates: list[tuple[Path, Path]] = field(default_factory=list)
     links: dict[int, dict[str, Row]] = field(default_factory=dict)
     sources: dict[str, Path] = field(default_factory=dict)
     adopted: set[str] = field(default_factory=set)
@@ -857,8 +899,8 @@ def _load_staged(
             run.refused.append(rel)
             continue
         seen.add(msgid)
-        m = _parse_eml(path)
-        m.update(source=path, rel=rel, msgid=msgid, thread=staged.thread_id)
+        m = _parse_eml(path, staged.internal_dt)
+        m.update(rel=rel, msgid=msgid, thread=staged.thread_id)
         m.update(date=staged.internal_dt, provider=provider)
         messages.append(m)
     return messages
@@ -902,10 +944,10 @@ def _settle_archived(
     msgid is linked onto it and the body set aside in the duplicates dir at the path
     it would have had, never over a taken one.
     """
-    mid, src, raw = str(m["id"]), cast(Path, m["source"]), cast(bytes, m["raw"])
+    mid, src = str(m["id"]), cast(Path, m["source"])
     row = existing.rows[mid]
     if row.get("msgid") == m["msgid"]:
-        if existing.files[str(row["stem"])].read_bytes() == raw:
+        if existing.files[str(row["stem"])].read_bytes() == src.read_bytes():
             run.archived += 1
             run.remove.append(src)
         else:
@@ -922,13 +964,13 @@ def _set_aside(m: dict[str, object], duplicates_dir: Path, run: _StagedRun) -> b
 
     False when a different file is already there: the staged body is refused and kept.
     """
-    src, raw = cast(Path, m["source"]), cast(bytes, m["raw"])
+    src = cast(Path, m["source"])
     dt: datetime = m["date"]  # type: ignore[assignment]
     name = cast(Provider, m["provider"]).file_stem(str(m["msgid"]))
     dst = duplicates_dir / dt.strftime("%Y-%m") / f"{name}.eml"
     if not dst.exists():
-        run.duplicates.append((src, dst, raw))
-    elif dst.read_bytes() == raw:
+        run.duplicates.append((src, dst))
+    elif dst.read_bytes() == src.read_bytes():
         run.remove.append(src)
     else:
         run.refused.append(str(m["rel"]))
@@ -975,13 +1017,13 @@ def _adopt(
     as it is; the staged body is removed when its bytes are the same, else set aside.
     """
     by_id = {str(m["id"]): m for m in messages}
-    for mid, (rel, raw) in filed.to_write.items():
+    for mid, (rel, source) in filed.to_write.items():
         archived = target.messages_dir / rel
         if not archived.exists():
             continue
         m = by_id[mid]
         run.adopted.add(mid)
-        if archived.read_bytes() == raw:
+        if archived.read_bytes() == source.read_bytes():
             run.remove.append(cast(Path, m["source"]))
         else:
             _set_aside(m, duplicates_dir, run)
@@ -990,18 +1032,23 @@ def _adopt(
 def _commit_staged(
     filed: _Filed, run: _StagedRun, target: Target, staging_dir: Path
 ) -> None:
-    """Rows first, then bodies (`manifest.write_eml`), then the staged copies go.
+    """File in batches (`_file_batches`): each batch's rows, then its bodies
+    (`manifest.write_eml`), then its staged copies go. Then the links and marks, then the
+    copies set aside or removed.
 
-    After a crash between, the next run's reconcile clears ``downloaded`` and the
-    staged body, still got, is filed again offline.
+    After a crash inside a batch, the next run's reconcile clears ``downloaded`` and the
+    staged body, still got, is filed again offline; every finished batch stays filed.
     """
-    _write_rows(target.store_dir, run.links, filed.new_by_year)
-    _write_bodies(target.messages_dir, filed.to_write)
-    for mid in filed.to_write:
-        if mid not in run.adopted:  # an adopted body is removed or set aside below
-            run.sources[mid].unlink()
-    for src, dst, raw in run.duplicates:
-        write_eml(dst, raw)
+
+    def unstage(batch: list[str]) -> None:
+        for mid in batch:
+            if mid not in run.adopted:  # an adopted body is removed or set aside below
+                run.sources[mid].unlink()
+
+    _file_batches(target, filed, unstage)
+    _write_rows(target.store_dir, run.links)
+    for src, dst in run.duplicates:
+        write_eml(dst, src.read_bytes())
         src.unlink()
     for src in run.remove:
         src.unlink(missing_ok=True)
