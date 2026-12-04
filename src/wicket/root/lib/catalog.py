@@ -519,10 +519,13 @@ def sweep(  # pylint: disable=too-many-arguments
     UTC year (stale-shard removal outside that range is not yet implemented).
     ``messages_dir`` lets keying tell a held ingest row (its ``.eml`` on disk),
     which a mailbox copy links to; without it no row counts as held. ``mailbox`` None
-    is the provider's all-mail folder.
+    is the provider's all-mail folder. ``years`` None sweeps the full range; an empty
+    list sweeps nothing.
     """
-    if years:
+    if years is not None:
         targets = sorted(set(years))
+        if not targets:  # no year named: nothing to sweep, never the whole mailbox
+            return dict.fromkeys(STAT_KEYS, 0)
     else:
         conn = open_mailbox(
             credentials_path, interactive=False, provider=provider, mailbox=mailbox

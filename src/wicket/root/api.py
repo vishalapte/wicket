@@ -230,7 +230,7 @@ def _sweep_years(store_dir: Path, options: CatalogOptions) -> list[int] | None:
     earlier, through the current UTC year. The past does not change, so older
     shards are left untouched and no mailbox scan is needed to find the start. A
     shard for a future year (a message whose ``Date:`` is in the future) cannot
-    empty the range, which `lib.sweep` would read as no years given and sweep all.
+    empty the range: the sweep starts no later than the current year.
     """
     if options.years is not None:
         return options.years

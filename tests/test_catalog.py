@@ -342,3 +342,17 @@ def test_a_sweep_returns_exactly_its_stat_keys(
         provider=GMAIL,
     )
     assert tuple(stats) == catalog_lib.STAT_KEYS
+
+
+def test_an_empty_years_list_sweeps_nothing(tmp_path: Path) -> None:
+    """Not the whole mailbox: conftest refuses IMAP, so a sweep would raise here."""
+    stats = catalog_lib.sweep(
+        store_dir=tmp_path / "manifest",
+        credentials_path=tmp_path / "imap.json",
+        mailbox=None,
+        years=[],
+        dry_run=False,
+        provider=GMAIL,
+    )
+    assert stats == dict.fromkeys(catalog_lib.STAT_KEYS, 0)
+    assert not (tmp_path / "manifest").exists()
