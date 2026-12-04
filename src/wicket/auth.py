@@ -479,6 +479,7 @@ def open_mailbox(
     interactive: bool,
     provider: Provider,
     mailbox: str | None = None,
+    halt_on_timeout: bool = True,
 ) -> imaplib.IMAP4_SSL:
     """Return an IMAP connection to ``provider``'s host with ``mailbox`` selected.
 
@@ -493,7 +494,9 @@ def open_mailbox(
     HALT saying so (the ``halted`` fix says where the provider makes a new one); any
     other rejected login or select, or a connect that times out, writes a HALT naming
     the command; each then raises `Halted`. A host that cannot be reached for another
-    reason (no network) raises `Unreachable`, no HALT.
+    reason (no network) raises `Unreachable`, no HALT. With ``halt_on_timeout`` False, a
+    connect, login or select that times out raises `Unreachable` too, no HALT: fetch's
+    month workers pass it (owner, 2026-12-04: "catch error and timeout but don't halt").
     """
     _refuse_past_halt(credentials_path)
     email, password = load_credentials(credentials_path, interactive=interactive)
@@ -506,7 +509,9 @@ def open_mailbox(
             timeout=IMAP_TIMEOUT_SECONDS,
         )
     except TimeoutError as exc:
-        raise throttle_halt(credentials_path, f"connect to {host}", exc) from exc
+        raise _step_failed(
+            credentials_path, f"connect to {host}", exc, host, halt_on_timeout
+        ) from exc
     except OSError as exc:
         raise Unreachable(f"could not reach {host}: {exc}") from exc
     try:
@@ -519,7 +524,9 @@ def open_mailbox(
             ) from exc
         raise throttle_halt(credentials_path, "login", exc) from exc
     except OSError as exc:
-        raise throttle_halt(credentials_path, "login", exc) from exc
+        raise _step_failed(
+            credentials_path, "login", exc, host, halt_on_timeout
+        ) from exc
     _require_capability(conn, provider, credentials_path)
     mailbox = mailbox or provider.all_mail or "INBOX"
     try:
@@ -527,5 +534,21 @@ def open_mailbox(
         require_ok(typ, f"SELECT {mailbox!r}")
     except IMAP_FAILURES as exc:
         logout_quietly(conn)
-        raise throttle_halt(credentials_path, "select", exc) from exc
+        raise _step_failed(
+            credentials_path, "select", exc, host, halt_on_timeout
+        ) from exc
     return conn
+
+
+def _step_failed(
+    credentials_path: Path,
+    what: str,
+    exc: BaseException,
+    host: str,
+    halt_on_timeout: bool,
+) -> AuthError:
+    """What a failed `open_mailbox` step raises: a HALT naming it (`throttle_halt`), or,
+    for a timeout when ``halt_on_timeout`` is False, `Unreachable` with no HALT."""
+    if not halt_on_timeout and isinstance(exc, TimeoutError):
+        return Unreachable(f"{host} timed out ({what})")
+    return throttle_halt(credentials_path, what, exc)

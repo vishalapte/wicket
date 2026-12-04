@@ -48,7 +48,6 @@ from typing import cast
 
 from wicket.auth import (
     IMAP_FAILURES,
-    AuthError,
     Halted,
     chunked,
     first_year,
@@ -369,15 +368,15 @@ class _Month:
     ``halt`` is set when this month stopped on a HALT it raised (a failed command, a
     short body); ``skipped`` when it never started, because a HALT was in force or the
     worker could not connect. ``refused`` is why a worker could not connect, when
-    `open_mailbox` refused it with no HALT (`auth.Unreachable`, `auth.Unsupported`,
-    `auth.NoCredentials`).
+    `open_mailbox` refused it with no HALT (`auth.Unreachable`, a timeout among them,
+    `auth.Unsupported`, `auth.NoCredentials`), or raised anything else (a bug).
     """
 
     month: str
     written: list[Item]
     halt: Halted | None = None
     skipped: bool = False
-    refused: AuthError | None = None
+    refused: Exception | None = None
 
 
 def _slices(entries: list[Item]) -> Iterator[list[Item]]:
@@ -461,19 +460,28 @@ def _month_worker(
     queue drains without work (each month reported skipped). A connection
     `open_mailbox` refuses is not a failure of this worker's months: they are skipped,
     and this worker writes no HALT. `open_mailbox` has already written one for a
-    throttle (``Halted``); a host it cannot reach, a server without a capability, or a
-    missing credential carries none, and each skipped month carries that refusal
-    (``refused``) for the run to end on. A command that is rejected, times out or
-    aborts writes a HALT; the first cause wins. Every month dequeued posts exactly one
-    result, whatever happens, so the main thread never waits on a worker that died.
+    rejected login or select (``Halted``); a host it cannot reach or that times out
+    (``halt_on_timeout=False``), a server without a capability, a missing credential, or
+    any other error carries none, and each skipped month carries it (``refused``) for
+    the run to end on. Once connected, a command that is rejected, times out or aborts
+    writes a HALT; the first cause wins. Every month dequeued posts exactly one result,
+    whatever happens, so the main thread never waits on a worker that died.
     """
     conn: imaplib.IMAP4_SSL | None = None
-    refused: AuthError | None = None
+    refused: Exception | None = None
     try:
-        conn = open_mailbox(credentials_path, interactive=False, provider=ctx.provider)
+        conn = open_mailbox(
+            credentials_path,
+            interactive=False,
+            provider=ctx.provider,
+            halt_on_timeout=False,
+        )
     except Halted:
         pass
-    except AuthError as exc:
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        # A refusal with no HALT (no network, a timeout) or a bug: the months are
+        # skipped and the run ends on it once every worker is done, so no worker dies
+        # silently and the main thread never waits on one.
         refused = exc
     try:
         while True:
@@ -520,7 +528,7 @@ def _retrieve_months(
     `open_mailbox` refused with no HALT (``_Month.refused``) ends the run: with no HALT
     in force, the first such refusal is raised once every worker is done, as discovery's
     is, so the api refuses with its code (``unreachable``, ``unsupported``,
-    ``no_credentials``).
+    ``no_credentials``); any other error is raised as it is, a crash.
     """
     months = sorted(by_month)
     workers = max(1, min(threads, len(months)))
@@ -541,7 +549,7 @@ def _retrieve_months(
     written_all: list[Item] = []
     failed = skipped = unconnected = done = 0
     halt: Halted | None = None
-    refused: AuthError | None = None
+    refused: Exception | None = None
     try:
         for _ in range(len(months)):
             result = results_q.get()

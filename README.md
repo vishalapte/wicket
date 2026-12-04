@@ -201,7 +201,8 @@ addresses or paths, to the account's log, `~/.local/state/wicket/log/<account>.l
 **The HALT.** The first throttle writes `~/.local/state/wicket/halt/<account>` (the state home is
 `$XDG_STATE_HOME` when set; present means halted, absent means not): an IMAP
 command that is rejected, times out or aborts; a failed month; or a body empty or shorter than its
-`RFC822.SIZE`, which is never written. The first cause wins; every worker stops before its next
+`RFC822.SIZE`, which is never written. One exception: when a fetch month worker's own connection
+times out, it writes no HALT; its months are skipped and the run ends refused (`unreachable`). The first cause wins; every worker stops before its next
 month, and no IMAP connection to that account opens again, in `fetch` or `catalog`, until the HALT
 is cleared. A HALT is an empty, touched file: its name is the account, its timestamp is when it
 was set, and it never expires; only `python -m wicket.halt clear` removes it. A hand-made

@@ -249,6 +249,33 @@ def test_a_connect_timeout_writes_a_halt(
     assert _halt_file().is_file()
 
 
+class _SlowLogin:
+    """A connection whose LOGIN times out."""
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        pass
+
+    def login(self, *_args: object) -> None:
+        raise TimeoutError("timed out")
+
+
+def _times_out(*_args: object, **_kwargs: object) -> None:
+    raise TimeoutError("timed out")
+
+
+@pytest.mark.parametrize("connection", [_times_out, _SlowLogin])
+def test_a_timeout_is_no_halt_when_the_caller_says_so(
+    connection: object, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """fetch's month workers open with ``halt_on_timeout=False``: `Unreachable`, no HALT."""
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", connection)
+    with pytest.raises(auth.Unreachable, match="timed out"):
+        auth.open_mailbox(
+            state, interactive=False, provider=GMAIL, halt_on_timeout=False
+        )
+    assert not _halt_file().exists()
+
+
 def test_an_unreachable_host_is_no_halt(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

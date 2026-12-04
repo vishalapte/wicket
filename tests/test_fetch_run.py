@@ -10,6 +10,7 @@ import imaplib
 import json
 import logging
 import os
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -405,12 +406,14 @@ def test_a_refused_worker_skips_its_months_and_writes_no_second_halt(
         auth.Unreachable("could not reach imap.example.com: no route to host"),
         auth.Unsupported("imap.example.com does not announce OBJECTID"),
         auth.NoCredentials("no credentials and running non-interactively"),
+        RuntimeError("a bug"),  # not a refusal: the worker still posts its months
     ],
 )
 def test_a_month_worker_that_cannot_connect_writes_no_halt(
-    refusal: auth.AuthError, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    refusal: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`open_mailbox` HALTs every throttle itself; what it refuses with none, so does fetch."""
+    """`open_mailbox` HALTs a rejected login itself; what it refuses with none, or any
+    other error, the worker posts as each month's refusal, with no HALT."""
 
     def refuse(*_a: object, **_k: object) -> None:
         raise refusal
@@ -444,6 +447,54 @@ def test_a_worker_that_cannot_reach_the_host_ends_the_run_refused(
             credentials_path=creds, by_month=by_month, ctx=_ctx(tmp_path), threads=2
         )
     assert auth.halt_in_force(creds) is None
+
+
+def test_a_run_whose_only_worker_errors_ends_on_that_error_and_never_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bug = RuntimeError("a bug")
+
+    def broken(*_a: object, **_k: object) -> None:
+        raise bug
+
+    monkeypatch.setattr(fetch_lib, "open_mailbox", broken)
+    creds = _creds(tmp_path)
+    by_month = {m: [_entry(b"1", m)] for m in ("2024-01", "2024-02")}
+    raised: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            fetch_lib._retrieve_months(
+                credentials_path=creds, by_month=by_month, ctx=_ctx(tmp_path), threads=1
+            )
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            raised.append(exc)
+
+    driver = threading.Thread(target=run, daemon=True)
+    driver.start()
+    driver.join(10)
+    assert not driver.is_alive()  # the run ended; it did not wait on a dead worker
+    assert raised == [bug]
+    assert auth.halt_in_force(creds) is None
+
+
+def test_a_worker_connect_timeout_ends_the_run_unreachable_with_no_halt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner, 2026-12-04: "catch error and timeout but don't halt"."""
+
+    def times_out(*_a: object, **_k: object) -> None:
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", times_out)
+    creds = _creds(tmp_path)
+    by_month = {m: [_entry(b"1", m)] for m in ("2024-01", "2024-02")}
+    with pytest.raises(auth.Unreachable, match="timed out"):
+        fetch_lib._retrieve_months(
+            credentials_path=creds, by_month=by_month, ctx=_ctx(tmp_path), threads=2
+        )
+    assert auth.halt_in_force(creds) is None
+    assert "event=halt.set" not in _log()
 
 
 def test_a_worker_checks_the_stop_before_each_month(
