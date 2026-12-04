@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import imaplib
 import json
+import logging
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -721,3 +722,25 @@ def test_years_refuses_another_filter(
     with pytest.raises(ValueError, match="at most one"):
         root_api.FetchOptions(years=[2021], last="2d")
     assert seen == []
+
+
+def test_a_month_skipped_for_want_of_a_connection_is_not_called_halted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No HALT was written, so the progress line must not say "halted"."""
+
+    def offline(*_a: object, **_k: object) -> None:
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", offline)
+    caplog.set_level(logging.INFO)
+    by_month = {m: [_entry(b"1", m)] for m in ("2024-01", "2024-02")}
+    with pytest.raises(auth.Unreachable):
+        fetch_lib._retrieve_months(
+            credentials_path=_creds(tmp_path),
+            by_month=by_month,
+            ctx=_ctx(tmp_path),
+            threads=1,
+        )
+    assert "2/2 months: 0 saved, 2 skipped (not connected)" in caplog.text
+    assert "halted" not in caplog.text

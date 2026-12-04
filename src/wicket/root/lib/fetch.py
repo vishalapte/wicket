@@ -539,7 +539,7 @@ def _retrieve_months(
         thread.start()
 
     written_all: list[Item] = []
-    failed = skipped = done = 0
+    failed = skipped = unconnected = done = 0
     halt: Halted | None = None
     refused: AuthError | None = None
     try:
@@ -547,7 +547,9 @@ def _retrieve_months(
             result = results_q.get()
             done += 1
             written_all.extend(result.written)
-            if result.skipped:
+            if result.skipped and result.refused is not None:
+                unconnected += 1  # the worker could not connect; no HALT was written
+            elif result.skipped:
                 skipped += 1
             elif result.halt is not None:
                 failed += 1
@@ -560,6 +562,8 @@ def _retrieve_months(
                 msg += f", {failed} failed"
             if skipped:
                 msg += f", {skipped} skipped (halted)"
+            if unconnected:
+                msg += f", {unconnected} skipped (not connected)"
             logger.info(
                 msg,
                 extra=event(
@@ -569,6 +573,7 @@ def _retrieve_months(
                     saved=len(written_all),
                     failed=failed or None,  # said only when non-zero, as the text
                     skipped=skipped or None,
+                    unconnected=unconnected or None,
                 ),
             )
     finally:
@@ -634,25 +639,29 @@ def _pass(
     except IMAP_FAILURES as exc:
         return counts, throttle_halt(credentials_path, "discovery", exc)
     got = total - unheld
-    records = [
+    unexcluded = [
         r
         for r in records
         if not sender_excluded(r.sender, r.subject, ctx.excluded_senders)
     ]
+    excluded = len(records) - len(unexcluded) or None
+    records = unexcluded
     candidates = len(records) if limit is None else min(len(records), limit)
     beyond = len(records) - candidates or None
     records = records[:candidates]
     logger.info(
-        "[search] %s matched: %s got, %s to fetch%s",
+        "[search] %s matched: %s got, %s to fetch%s%s",
         total,
         got,
         candidates,
+        f", {excluded} excluded by sender" if excluded else "",
         f" ({beyond} beyond --max)" if beyond else "",
         extra=event(
             "fetch.search",
             matched=total,
             got=got,
             candidates=candidates,
+            excluded_senders=excluded,
             beyond_max=beyond,
             dry_run=ctx.dry_run,
         ),

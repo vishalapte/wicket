@@ -653,9 +653,9 @@ def resolve_wicket_log_path() -> Path:
 # (one line). The events and their fields:
 #
 #   fetch.start      pass=filtered|all|years years=           api, account log
-#   fetch.search     matched got candidates beyond_max         root.lib.fetch
+#   fetch.search     matched got candidates excluded_senders beyond_max   root.lib.fetch
 #   fetch.plan       pending months                            root.lib.fetch
-#   fetch.month      done total saved failed skipped           root.lib.fetch
+#   fetch.month      done total saved failed skipped unconnected   root.lib.fetch
 #   fetch.year       year matched candidates downloaded failed linked got   account log
 #   fetch.end        downloaded failed linked halted=true      api, account log
 #   catalog.plan     years first last threads                  root.lib.catalog

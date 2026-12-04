@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import imaplib
 import json
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -424,3 +425,16 @@ def test_report_refuses_a_malformed_senders_map(mail: Path) -> None:
     _write_map(mail, {"*": ["anthropic.com"]})
     with pytest.raises(ValueError):
         root_api.report(ME)
+
+
+def test_the_search_line_counts_what_a_sender_rule_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Got, to fetch and excluded add up to what matched, so no message goes unsaid."""
+    three = {u: FOUR[u] for u in (1, 2, 3)} | {4: (2026, "b@example.org")}
+    ctx = _news_run(tmp_path, monkeypatch, three)
+    caplog.set_level(logging.INFO)
+    fetch_lib.download(
+        search=("ALL",), ctx=ctx, credentials_path=tmp_path / "imap.json", limit=None
+    )
+    assert "4 matched: 0 got, 2 to fetch, 2 excluded by sender" in caplog.text
