@@ -50,10 +50,12 @@ def _account(mail_account: str | None) -> str:
 
 
 def _key(account: str, mapping: Map) -> str:
-    """The key in ``mapping`` that already names ``account``, whatever its case, else
-    ``account``. Keys are unique case insensitively (`exclusions._one_key_per_account`).
+    """The key in ``mapping`` that already names ``account``, in any case or ``+tag``,
+    else ``account``. Keys are one per account (`exclusions._one_key_per_account`).
     """
-    return next((key for key in mapping if key.lower() == account), account)
+    return next(
+        (key for key in mapping if env.normalize_account(key) == account), account
+    )
 
 
 def _check(mapping: Map, path: Path) -> None:

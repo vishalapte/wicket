@@ -78,7 +78,7 @@ def parse_excluded_lists(
     A key is ``"*"`` or an account in ``accounts`` (the folders holding ``imap.json`` in
     the accounts dir the run resolves), so a mistyped key, or a bucket, refuses as a
     mistyped ``--mail-account`` does: nothing is silently excluded from nothing. Two
-    keys that differ only by case refuse (`_one_key_per_account`). Each item is a whole
+    keys that name one account refuse (`_one_key_per_account`). Each item is a whole
     list-id (`LIST_ID_RE`). One list may sit under ``"*"`` and under an account. Raises
     `env.BadMap`, a ``ValueError``.
     """
@@ -107,18 +107,22 @@ def parse_excluded_lists(
 
 
 def _one_key_per_account(raw: Mapping[object, object], path: Path) -> None:
-    """Refuse two keys that differ only by case, naming both as the file writes them.
+    """Refuse two keys that name one account, naming both as the file writes them.
 
-    Keys are compared without regard to case (owner, 2026-12-03: "exclusions must be
-    unique case insensitively"): ``you@example.com`` and ``You@example.com`` name one
-    account, and reading both would keep only the last key's entries.
+    Keys are compared as accounts (`normalize_account`), the rule each key is read by:
+    ``you@example.com``, ``You@example.com`` and ``you+news@example.com`` name one
+    account (owner, 2026-12-03: "exclusions must be unique case insensitively"), and
+    reading two of them would keep only the last key's entries.
     """
     seen: dict[str, object] = {}
     for key in raw:
-        folded = str(key).lower()
-        if folded in seen:
-            raise BadMap(f"{path}: {seen[folded]!r} and {key!r} differ only by case")
-        seen[folded] = key
+        account = normalize_account(str(key))
+        if account in seen:
+            raise BadMap(
+                f"{path}: {seen[account]!r} and {key!r} both name the account "
+                f"{account!r}"
+            )
+        seen[account] = key
 
 
 def load_excluded_lists(path: Path, accounts: Iterable[str]) -> ExcludedLists:
@@ -167,7 +171,7 @@ def parse_excluded_senders(
     """The senders map's rule over a map in memory; ``path`` names it in errors.
 
     A key is ``"*"`` or an account in ``accounts``, as `parse_excluded_lists` checks it,
-    and one key per account in any case (`_one_key_per_account`); each value is a list of
+    and one key per account (`_one_key_per_account`); each value is a list of
     rules (`_rule`). Raises `env.BadMap`, a ``ValueError``.
     """
     if not isinstance(raw, dict):

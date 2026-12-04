@@ -10,6 +10,7 @@ reaches the network.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -78,10 +79,13 @@ def test_a_malformed_map_refuses(raw: object, why: str) -> None:
         parse_excluded_lists(raw, Path("m.json"), [ME])
 
 
-def test_two_keys_that_differ_only_by_case_refuse_naming_both() -> None:
-    raw = {ME: ["a.example.com"], ME.capitalize(): ["b.example.com"]}
+@pytest.mark.parametrize("other", [ME.capitalize(), ME.replace("@", "+news@")])
+def test_two_keys_that_name_one_account_refuse_naming_both(other: str) -> None:
+    """A second key in another case, or with a ``+tag``, would replace the first's lists."""
+    raw = {ME: ["a.example.com"], other: ["b.example.com"]}
     with pytest.raises(
-        ValueError, match=f"'{ME}' and '{ME.capitalize()}' differ only by case"
+        ValueError,
+        match=f"'{ME}' and '{re.escape(other)}' both name the account '{ME}'",
     ):
         parse_excluded_lists(raw, Path("m.json"), [ME])
 
@@ -122,6 +126,10 @@ def test_create_without_an_account_excludes_for_every_account(
 
 
 @pytest.mark.parametrize(
+    "written",  # a hand-written key, in another case or with a +tag
+    [ME.capitalize(), ME.replace("@", "+news@")],
+)
+@pytest.mark.parametrize(
     ("verb", "item", "after"),
     [
         ("create", "b.example.org", ["a.example.org", "b.example.org", LIST]),
@@ -129,9 +137,8 @@ def test_create_without_an_account_excludes_for_every_account(
     ],
 )
 def test_an_account_edit_goes_under_the_key_already_naming_it(
-    verb: str, item: str, after: list[str], mail: Path, run_cli: Run
+    *, verb: str, item: str, after: list[str], written: str, mail: Path, run_cli: Run
 ) -> None:
-    written = ME.capitalize()  # a hand-written key, in another case
     _write_map(mail, {written: [LIST, "a.example.org"]})
     code, _out, err = run_cli(
         exclude_cli.main, [verb, "--apply", "--list", item, "--mail-account", ME]

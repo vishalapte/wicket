@@ -13,6 +13,7 @@ from __future__ import annotations
 import imaplib
 import json
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -88,9 +89,13 @@ def test_a_malformed_map_refuses(raw: object) -> None:
         parse_excluded_senders(raw, Path("m.json"), [ME])
 
 
-def test_two_keys_that_differ_only_by_case_refuse_naming_both() -> None:
-    raw = {ME: [RULE], ME.upper(): [RULE]}
-    with pytest.raises(BadMap, match=f"'{ME}' and '{ME.upper()}' differ only by case"):
+@pytest.mark.parametrize("other", [ME.upper(), ME.replace("@", "+news@")])
+def test_two_keys_that_name_one_account_refuse_naming_both(other: str) -> None:
+    """A second key in another case, or with a ``+tag``, would replace the first's rules."""
+    raw = {ME: [RULE], other: [RULE]}
+    with pytest.raises(
+        BadMap, match=f"'{ME}' and '{re.escape(other)}' both name the account '{ME}'"
+    ):
         parse_excluded_senders(raw, Path("m.json"), [ME])
 
 
