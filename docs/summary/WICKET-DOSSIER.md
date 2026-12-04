@@ -332,7 +332,7 @@ One runtime: a **CLI, and the library beneath it**. There is no server, no daemo
 | `python -m wicket` | no args: prints subcommand help and exits 0 |
 | `from wicket.root.api import ...` | the library surface; the package root is a namespace, not an API |
 
-**State lives entirely on disk**, in two places that never mix. The **mail root** (`$WICKET_DATA_DIR`) holds every Store and the four maps. `~/.config/wicket/accounts/<account>/imap.json`, a link to the provider's file, holds credentials. Secrets are never inside the data tree, never in the repo, and never on a command line.
+**State lives entirely on disk**, in two places that never mix. The **mail root** (`$WICKET_DATA_DIR`) holds every Store and the five maps. `~/.config/wicket/accounts/<account>/imap.json`, a link to the provider's file, holds credentials. Secrets are never inside the data tree, never in the repo, and never on a command line.
 
 ### §2.2 Entities
 
@@ -414,7 +414,7 @@ The load-bearing detail:
 | `~/.local/state/wicket/log/wicket.log` | Every event of every run, any account, from cron or a terminal: `TIME HOST wicket[PID]:` then logfmt, `account=` `level=` `event=` (`<verb>.<step>`) first. A refusal is `event=wicket.end outcome=refused exit=<n> reason=<code>`, a crash `outcome=crashed`. Best-effort (a failed write never stops a run); `0600` in a `0700` dir. Never a subject, a body or a secret. |
 | `DEFAULT_THREADS = 4` | Worker pool per verb. One worker is one IMAP connection; Gmail caps simultaneous connections near 15, so stay well under. |
 
-All four maps are optional, and **nothing in them is inferred** — an entry exists because the owner wrote it.
+All five maps are optional, and **nothing in them is inferred** — an entry exists because the owner wrote it.
 
 ### §2.7 Flows
 

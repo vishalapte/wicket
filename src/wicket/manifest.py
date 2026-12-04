@@ -270,11 +270,12 @@ def merge_catalog(prior: Shard, observed: Shard, *, complete: bool) -> Shard:
     * if it was ``downloaded`` -> kept with ``deleted = True`` (the local
       ``.eml`` is now the only copy);
     * if it is ``excluded`` -> kept with ``deleted = True``: the exclusion is the
-      owner's record, and one sweep not seeing a message (a parse skip, a copy
-      in Trash) must not erase it;
+      owner's record, and one sweep not seeing a message (a copy in Trash)
+      must not erase it;
     * otherwise it is dropped (gone and never kept is no row, not a tombstone).
 
-    On an incomplete catalog (incremental or ``--years`` subset) an unobserved
+    On an incomplete catalog (incremental, a ``--years`` subset, or a year with a
+    parse skip) an unobserved
     prior row is preserved untouched, because absence cannot prove deletion.
     """
     merged: Shard = {}

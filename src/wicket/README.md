@@ -8,24 +8,32 @@ bearing: record
 
 Personal mail tooling, no runtime dependencies (stdlib only). Four verbs: two
 read a mailbox over **IMAP with an app password** (no OAuth, no provider cloud
-project); the other two never touch a mailbox at all. Two nouns, each its own module,
-edit the three owner-authored maps, and a third operates the HALT:
+project); the other two never touch a mailbox at all. Five nouns, each its own module:
+three edit the four maps the nouns write, one operates the HALT, and one an account's
+folder:
 
 - **`wicket catalog`**: observe the mailbox (headers only, never bodies) into
   a year-sharded manifest, recording what exists.
-- **`wicket fetch`**: download full `.eml` for matching threads, filed by
-  sender domain, recording what is held.
+- **`wicket fetch`**: get full `.eml` for matching messages into the store's
+  `staging/`. It files nothing.
 - **`wicket report`**: read-only summaries over the manifest (top senders, all
   addresses ever seen, a bucket across every store); no IMAP, no credentials.
-- **`wicket ingest`**: file local `.eml` — a folder (a desktop-client
-  drag-export) or a single message — into the manifest + archive, routing each
-  thread to the store it belongs to. Offline, for a mailbox IMAP cannot reach. Additive: an archived
-  message is never deleted.
+- **`wicket ingest`**: the only verb that files. `--staged` files what fetch got;
+  `--src` files local `.eml` (a folder, such as a desktop-client drag-export, or a
+  single message), routing each thread to the store it belongs to, for a mailbox
+  IMAP cannot reach. Each message is written once to
+  `<store>/messages/YYYY/MM/<stem>.eml`. Additive: an archived message is never
+  deleted.
 - **`python -m wicket.alias <list|create|update|delete>`**: edit
   `domain-aliases.json`, which domains are really another; no IMAP.
 - **`python -m wicket.store <list|create|delete>`**: edit which store mail goes
   to, a sender domain (`--from`, `domain-routes.json`) or one of your addresses
   (`--to`, `account-aliases.json`); no IMAP.
+- **`python -m wicket.exclude <list|create|delete>`**: edit
+  `excluded-lists.json`, the mailing lists never fetched or filed; no IMAP.
+- **`python -m wicket.account <list|create|delete>`**: list, create or delete an
+  account's folder in `~/.config/wicket/accounts` (it holds an `imap.json` link);
+  no IMAP.
 - **`python -m wicket.halt <list|set|clear>`**: list, set or clear an account's
   HALT (`$XDG_STATE_HOME/wicket/halt/<account>`), each set and clear logged in
   `log/<account>.log`; no IMAP.
@@ -37,10 +45,11 @@ message is durably archived (`--no-delete` opts out) — a move, never an unlink
 
 ## Provider status
 
-Today every mail tool speaks **Gmail** over IMAP (Gmail's `X-GM-RAW`,
-`X-GM-MSGID`, `X-GM-THRID`, `X-GM-LABELS` extensions). **Fastmail** support is
-planned behind a `MailProvider` interface, selected per run with
-`--source {gmail|fastmail}`. See `../../docs/adr/0001-portable-query-grammar.md`
+wicket speaks **Gmail** and **Fastmail** over IMAP. An account's provider is where
+its `imap.json` links (`~/.config/gmail/` or `~/.config/fastmail/`), and
+`wicket.provider` holds everything that differs between the two; no verb takes a
+provider flag. Fastmail does not yet take `fetch --query` or `--domains`: it refuses
+them, exit 2, until the portable query compiler lands. See `../../docs/adr/0001-portable-query-grammar.md`
 for the cross-provider query design and `../../docs/QUERY-FIDELITY.md` for the
 key-by-key divergence table.
 

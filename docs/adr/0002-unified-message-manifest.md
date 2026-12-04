@@ -124,7 +124,8 @@ no usable `Message-ID`, the key is `"<provider>:<native-id>"` (e.g.
 <mail-root>/<store>/manifest/YYYY.jsonl
 ```
 
-Sibling to the `.eml` archive under one mail root: `<mail-root>/<store>/archive/`.
+Sibling to the store's `.eml` files under one mail root: `<mail-root>/<store>/messages/`
+(amended 2026-11-14; it was `archive/`).
 One JSON Lines row per message, keyed by `id`, sharded by INTERNALDATE-UTC year.
 Year-sharding keeps writes cheap at six-figure scale: a write touches only the
 affected year(s).
@@ -175,12 +176,11 @@ A shard rewrite refreshes observation and preserves settlement already on the ro
   Default incremental (new messages since the last run).
 - **`fetch`**: retrieve the `.eml` for matching messages into the store's
   `staging/`. The only verb that pulls bodies; it files nothing (amended
-  2026-10-27). `ingest --staged` then files each body by `wicket.filing`'s rank
-  (an archived thread member's folder, `--domain`, `self/`, `sent/`, the
-  alias-canonical counterparty domain, the fallback, `_unfiled`) and writes
-  settlement. Two verbs suffice: a downloaded `.eml` already contains its attachments, so
-  retrieval needs no separate file-downloader, and `--attachments` records their
-  metadata.
+  2026-10-27). `ingest --staged` then writes each body once to
+  `messages/YYYY/MM/<stem>.eml` and writes settlement (amended 2026-11-14: no
+  filing rank). Two verbs suffice: a downloaded `.eml` already contains its
+  attachments, so retrieval needs no separate file-downloader, and every row records
+  their metadata (amended 2026-11-14).
 
 `fetch` and `ingest --staged` first run the **reconcile**, except on a dry run: load
 shards and set each row's `downloaded` to whether its file is in `messages/`; it sets

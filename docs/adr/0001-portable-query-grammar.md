@@ -9,7 +9,8 @@ bearing: doctrine
 - **Status:** Accepted
 - **Date:** 2026-06-20
 - **Deciders:** Vishal (owner)
-- **Scope:** `wicket`: the `--query` the `--source {gmail|fastmail}` verbs take.
+- **Scope:** `wicket`: the `--query` that `fetch` takes. The provider is the one an
+  account's `imap.json` links to (`wicket.provider`); no verb takes a provider flag.
 
 ## Context
 
@@ -74,7 +75,7 @@ per backend. Two rules resolve the tension above:
 
 3. **A raw escape hatch** carries anything the portable grammar cannot
    express: `raw("…")` injects provider-native text untouched and is bound
-   to a single `--source`; running it against the other provider is an error,
+   to a single provider; running it against the other provider is an error,
    not a silent no-op.
 
 The collision table is maintained mechanically in `docs/QUERY-FIDELITY.md`
@@ -115,7 +116,7 @@ fastmail:  SINCE 01-Jan-2024          # INTERNALDATE = received
 `after` is pinned to the *received* axis on both sides. To search the
 sender's claimed send time instead, use the separate `sent-after:` key, which
 compiles to IMAP `SENTSINCE`. The compiler warns when `after`/`before` is used
-against `--source fastmail`, because boundary inclusivity and day granularity
+against a Fastmail account, because boundary inclusivity and day granularity
 can shift a match by one day relative to Gmail.
 
 ### An address query (collision #2: address vs substring)
@@ -148,7 +149,7 @@ Portable `raw("category:promotions")` →
 
 ```text
 gmail   :  category:promotions
-fastmail:  ERROR, raw() clause is bound to --source gmail
+fastmail:  ERROR, raw() clause is bound to gmail
 ```
 
 ## Consequences

@@ -111,13 +111,13 @@ duplicate it here. Bound by the racecar standards (resolver:
     **HALT** (`write_halt`, `clear_halt`, `read_halt`, `halt_in_force`, `list_halts`,
     `Halted`)
     and `first_year`, the one rule for where a whole-mailbox pass starts. `wicket.halt` reaches the HALT only through those.
-  - **Three owner-authored maps at the mail root**, each answering a different
-    question, and never conflated: `account-aliases.json` (addresses that ARE me;
-    read by `env`), `domain-routes.json` (counterparties that are NOT me, and
-    where their mail goes; read by `domains`), `domain-aliases.json` (what a
-    domain is CALLED; read by `domains`). A counterparty in the alias map would
-    make the filing rule treat it as *me* and file its mail under the
-    recipient's domain — that is the bug the split prevents. `wicket.alias` and
+  - **Five owner-authored maps at the mail root**, each answering a different
+    question, and never conflated. Three of them route mail:
+    `account-aliases.json` (addresses that ARE me; read by `env`),
+    `domain-routes.json` (counterparties that are NOT me, and where their mail
+    goes; read by `domains`), `domain-aliases.json` (what a domain is CALLED;
+    read by `domains`). A counterparty in the alias map would make wicket treat
+    it as *me* — that is the bug the split prevents. `wicket.alias` and
     `wicket.store` are how you WRITE to them; `env`/`domains` only ever read them,
     through the `parse_*` rules the writers also apply. A fourth,
     `excluded-lists.json` (mailing lists never fetched or filed, `{"*" | account:
@@ -148,8 +148,9 @@ duplicate it here. Bound by the racecar standards (resolver:
     thread, and files. It takes its resolvers (`AccountFor`) and maps from the
     api as arguments, so the worker reads no config file and no directory
     listing of its own. `maps.py` (shared) is generic on purpose: one
-    `{primary: [items]}` engine serves all four maps, since they share that
-    shape; validation is the readers' `parse_*` rules, not here.
+    `{primary: [items]}` engine serves the four maps the nouns edit, since they
+    share that shape (`excluded_senders.json` is hand-written and not among
+    them); validation is the readers' `parse_*` rules, not here.
 - **Import direction** is checked by `[tool.importlinter]` in `pyproject.toml`:
   one `layers` contract, `wicket.__main__` (root face) → each noun's
   `__main__` → `wicket.root.api` and each noun's `api` → each root verb's
