@@ -81,14 +81,25 @@ def write_eml(path: Path, raw: bytes) -> None:
     if path.exists():
         raise FileExistsError(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(path, raw, EML_MODE)
+
+
+def _write_atomic(path: Path, data: bytes, mode: int) -> None:
+    """Replace ``path`` with ``data`` so a crash leaves the old file or the new, whole.
+
+    Writes a temporary file with a unique name beside the target
+    (``<name>.<random>.tmp``, ``0600`` from its first byte), fsyncs it, sets
+    ``mode``, renames it into place and fsyncs the directory. On any error the
+    temporary file is removed; one a crash leaves behind blocks no later write.
+    """
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     tmp = Path(name)
     try:
         with os.fdopen(fd, "wb") as out:
-            out.write(raw)
+            out.write(data)
             out.flush()
             os.fsync(out.fileno())
-        os.chmod(tmp, EML_MODE)
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)  # gone already once the rename lands
@@ -139,17 +150,14 @@ def write_shard(path: Path, rows: Shard) -> None:
     ``date`` go in ``id`` order. Every row's ``date`` must be UTC (`utc_date`), or
     nothing is written. Deterministic so an unchanged store rewrites
     byte-identically (idempotent). Private mailbox metadata, so the dir is `0700`
-    and the file `0600`.
+    and the file `0600`. Written as `write_eml` writes (`_write_atomic`), so a
+    crash leaves the old shard or the new one, whole.
     """
     ordered = sorted(rows.items(), key=lambda item: (utc_date(item[1]), item[0]))
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("w", encoding="utf-8") as handle:
-        for _id, row in ordered:
-            handle.write(json.dumps(row, sort_keys=True) + "\n")
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    data = "".join(json.dumps(row, sort_keys=True) + "\n" for _id, row in ordered)
+    _write_atomic(path, data.encode("utf-8"), 0o600)
 
 
 def store_shards(store_dir: Path) -> list[Path]:

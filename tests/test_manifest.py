@@ -240,3 +240,47 @@ def test_the_file_is_fsynced_before_the_rename_and_the_dir_after(
     monkeypatch.setattr(os, "replace", replace)
     write_eml(target, b"body")
     assert steps == ["fsync file", "rename", "fsync dir"]
+
+
+def _shard_rows(id_: str) -> dict[str, Row]:
+    return {id_: cast(Row, {"id": id_, "date": "2026-01-01T00:00:00+00:00"})}
+
+
+def test_a_shard_is_fsynced_before_the_rename_and_the_dir_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = shard_path(tmp_path / "store", 2026)
+    steps: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd: int) -> None:
+        steps.append(
+            "fsync dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync file"
+        )
+        real_fsync(fd)
+
+    def replace(src: str, dst: str) -> None:
+        steps.append("rename")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    write_shard(path, _shard_rows("a@x"))
+    assert steps == ["fsync file", "rename", "fsync dir"]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_failed_shard_write_keeps_the_old_shard_and_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = shard_path(tmp_path / "store", 2026)
+    write_shard(path, _shard_rows("old@x"))
+
+    def fail(_src: object, _dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        write_shard(path, _shard_rows("new@x"))
+    assert list(read_shard(path)) == ["old@x"]
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
