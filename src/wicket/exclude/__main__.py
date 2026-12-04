@@ -82,6 +82,7 @@ def _target(verb: argparse.ArgumentParser) -> None:
     verb.add_argument(
         "--list",
         dest="list_",
+        metavar="LIST_ID",
         required=True,
         help=(
             "A mailing list's List-Id (made-of-meat.googlegroups.com): "
