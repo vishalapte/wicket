@@ -17,7 +17,14 @@ import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.domains import domain_routes_path, parse_domain_routes
 from wicket.env import account_aliases_path, parse_account_aliases
 from wicket.errors import ApiError, refusals, refusing
-from wicket.maps import Map, add_items, read_map, remove_items, write_maps
+from wicket.maps import (
+    Map,
+    add_items,
+    check_edit,
+    read_map,
+    remove_items,
+    write_maps,
+)
 
 from .lib import row, rows
 from .lib.results import CreateStore, DeleteStore, ListStore
@@ -56,12 +63,18 @@ def _change(
         routes_path, accounts_path = _paths()
         routes, accounts = read_map(routes_path), read_map(accounts_path)
         if from_:
-            routes = edit(routes, store, from_)
-            parse_domain_routes(routes, routes_path)
+            before, routes = routes, edit(routes, store, from_)
+            check_edit(parse_domain_routes, before, routes, routes_path)
             changes[routes_path] = routes
         if to:
-            accounts = edit(accounts, store, to)
-            parse_account_aliases(accounts, accounts_path, env.known_accounts())
+            known = env.known_accounts()
+            before, accounts = accounts, edit(accounts, store, to)
+            check_edit(
+                lambda m, p: parse_account_aliases(m, p, known),
+                before,
+                accounts,
+                accounts_path,
+            )
             changes[accounts_path] = accounts
     if apply:
         write_maps(changes)

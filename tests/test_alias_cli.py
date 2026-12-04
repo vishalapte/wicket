@@ -116,3 +116,9 @@ def test_item_repeats_on_the_command_line(root: Path, run_cli: Any) -> None:
     assert (code, err) == (0, "")
     assert out == "aa.com: a.aa.com, b.aa.com\n"
     assert _file(root)["aa.com"] == ["a.aa.com", "b.aa.com"]
+
+
+def test_a_domain_folded_elsewhere_is_the_requests_fault(root: Path) -> None:
+    with pytest.raises(ApiError) as refused:
+        api.create_alias("united.com", ["t.delta.com"], apply=True)
+    assert refused.value.reason == "bad_edit"

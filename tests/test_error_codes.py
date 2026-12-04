@@ -149,6 +149,7 @@ def test_a_class_without_a_code_is_a_bad_request() -> None:
         (env.NoAccount("x"), "no_account"),
         (env.UnknownAccount("x"), "unknown_account"),
         (env.BadMap("x"), "bad_map"),
+        (env.BadEdit("x"), "bad_edit"),
         (auth.NoCredentials("x"), "no_credentials"),
         (auth.Unsupported("x"), "unsupported"),
         (auth.Unreachable("x"), "unreachable"),

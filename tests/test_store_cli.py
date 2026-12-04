@@ -195,3 +195,20 @@ def test_a_refusal_prints_on_stderr_and_exits_2(root: Path, run_cli: Any) -> Non
     code, out, err = run_cli(cli.main, ["delete", "--apply", "--store", "travel"])
     assert (code, out) == (2, "")
     assert "at least one --from" in err
+
+
+def test_a_conflicting_request_is_the_requests_fault_not_the_files(root: Path) -> None:
+    """The file on disk is fine, so the fix must not say to correct it."""
+    with pytest.raises(ApiError) as refused:
+        api.create_store("shopping", from_=["aa.com"], apply=True)
+    assert refused.value.reason == "bad_edit"
+    assert "Correct the file" not in str(refused.value)
+
+
+def test_an_edit_to_a_file_already_broken_still_names_the_file(root: Path) -> None:
+    (root / "domain-routes.json").write_text(
+        json.dumps({"travel": ["aa.com"], "shopping": ["aa.com"]}), encoding="utf-8"
+    )
+    with pytest.raises(ApiError) as refused:
+        api.create_store("travel", from_=["ba.com"], apply=True)
+    assert refused.value.reason == "bad_map"

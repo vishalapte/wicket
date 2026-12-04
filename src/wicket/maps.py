@@ -16,7 +16,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from wicket.env import BadMap, read_json_map
+from wicket.env import BadEdit, BadMap, read_json_map
 
 Map = dict[str, list[str]]
 
@@ -96,11 +96,31 @@ def edit(
     ``check`` is the reader's own rule (`domains.parse_domain_aliases`, …), so a file this
     writes is one the reader accepts; it raises ``ValueError``, and nothing is written.
     """
-    after = change(read_map(path))
-    check(after, path)
+    before = read_map(path)
+    after = change(before)
+    check_edit(check, before, after, path)
     if apply:
         write_maps({path: after})
     return after
+
+
+def check_edit(
+    check: Callable[[Map, Path], object], before: Map, after: Map, path: Path
+) -> None:
+    """``check`` the edited map; say whose fault a refusal is.
+
+    A refusal of ``after`` is the request's (`BadEdit`) when the file as read passes
+    ``check``, and the file's (`BadMap`) when it does not, so the fix the owner reads
+    points at the right thing.
+    """
+    try:
+        check(after, path)
+    except BadMap as refused:
+        try:
+            check(before, path)
+        except BadMap:
+            raise refused from None
+        raise BadEdit(str(refused)) from refused
 
 
 def create_entry(mapping: Map, primary: str, items: list[str]) -> Map:

@@ -200,6 +200,12 @@ class BadMap(ValueError):
     reason = "bad_map"
 
 
+class BadEdit(ValueError):
+    """An edit would leave an owner-authored map its reader refuses; the file is fine."""
+
+    reason = "bad_edit"
+
+
 def _is_address(value: object) -> bool:
     return isinstance(value, str) and bool(ADDRESS_RE.match(value))
 
