@@ -663,6 +663,11 @@ def catalog_root(  # pylint: disable=too-many-arguments
     """Observe the mailbox into the year-sharded manifest; headers only, never bodies."""
     _named(mail_account)
     swept = _parse_years(years) if years else None
+    now = datetime.now(timezone.utc).year
+    if swept and swept[-1] > now:
+        # No mailbox holds mail received in a future year, so its sweep observes
+        # nothing and merges as complete: every row in that shard would be marked deleted.
+        raise ApiError(f"bad --years: {swept[-1]} is after the current UTC year, {now}")
     try:
         options = CatalogOptions(
             store_dir=store_dir.expanduser() if store_dir else None,

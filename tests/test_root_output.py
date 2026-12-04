@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -237,6 +238,36 @@ def test_catalog_refuses_a_year_that_is_not_four_digits(mail: Path, run: Run) ->
         "bad --years: '202' is not a year (four digits, 1970 or later)\n"
         + FIX_BAD_REQUEST,
     )
+
+
+def test_catalog_refuses_a_year_after_the_current_one(
+    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del mail
+    _catalog(monkeypatch, _raises(AssertionError("swept a future year")))
+    now = datetime.now(timezone.utc).year
+    assert run("catalog", "--mail-account", ME, "--years", f"{now},{now + 1}") == (
+        2,
+        "",
+        f"bad --years: {now + 1} is after the current UTC year, {now}\n"
+        + FIX_BAD_REQUEST,
+    )
+
+
+def test_catalog_sweeps_the_current_year(
+    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del mail
+    asked: list[object] = []
+
+    def sweep(**kwargs: object) -> object:
+        asked.append(kwargs["years"])
+        return _sweep()
+
+    _catalog(monkeypatch, sweep)
+    now = datetime.now(timezone.utc).year
+    assert run("catalog", "--mail-account", ME, "--years", str(now))[0] == 0
+    assert asked == [[now]]
 
 
 # The driver a subprocess runs: the console script's entry, with the credentials and the

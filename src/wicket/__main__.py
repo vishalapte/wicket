@@ -221,7 +221,8 @@ def parser() -> argparse.ArgumentParser:
         "--years",
         default=None,
         help="Comma-separated INTERNALDATE years, e.g. 2025,2026. Only these "
-        "years' shards are replaced. Omit to sweep incrementally from the "
+        "years' shards are replaced. A year after the current UTC year is "
+        "refused, exit 2. Omit to sweep incrementally from the "
         "latest year in the manifest; pass --full for a complete re-sweep.",
     )
     p_catalog.add_argument(
