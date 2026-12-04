@@ -52,7 +52,7 @@ entities:
     validator: wicket.manifest.read_shard / write_shard (deterministic serialization)
   - name: EmlFile
     case: content_tree
-    purpose: The downloaded RFC822 body of a Message, filed by counterparty domain and month. The durable artifact; the manifest is a rebuildable cache over it.
+    purpose: The downloaded RFC822 body of a Message, one read-only (0444) file at <store>/messages/YYYY/MM/<stem>.eml. The durable artifact; the manifest is a rebuildable cache over it.
     plane: data
   - name: Thread
     case: none
@@ -60,14 +60,7 @@ entities:
     notes: >-
       Connected components over Message-ID <-> References/In-Reply-To, augmented
       by the Outlook Thread-Index conversation id. A Thread has exactly one
-      thread_id and one folder, which is why routing must not split it.
-  - name: FilingDomain
-    case: none
-    purpose: The counterparty's domain — the folder a Thread files under. Derived, never stored as truth (the .eml path is the truth).
-    notes: >-
-      Direction decides the counterparty: for inbound mail it is the sender's
-      domain; for outbound, the single external recipient's. Folded to a primary
-      through DomainAliases.
+      thread_id and one store, which is why routing must not split it.
   - name: Identities
     case: none
     purpose: Every address that is *you*. A membership test, not a set — a catch-all (*@shop.you.com) cannot be enumerated.
@@ -125,11 +118,6 @@ relationships:
     cardinality: "1:N"
     owner_side: Thread
     notes: Routing assigns a whole Thread to exactly one Store; a Store holds many Threads. Per-message routing would tear a conversation across two stores.
-  - from: FilingDomain
-    to: Thread
-    cardinality: "1:N"
-    owner_side: Thread
-    notes: Exactly one folder per Thread, chosen by wicket.filing's rank from its opener (earliest row in the store), so a reply never lands in a different folder than its root; one folder holds many Threads. Each filed row records the rank that placed it as `filed`.
   - from: Store
     to: AccountAliases
     cardinality: "1:N"
@@ -289,7 +277,7 @@ them.
 
 ### §1.1 Purpose
 
-wicket archives a mailbox to local `.eml` files, filed by counterparty domain and queryable offline, and exposes the result as a library so other tools can read your mail without re-implementing IMAP. It is **read-only on the mailbox by design**: `SELECT` is always read-only, and the tools can never send, flag, modify, or delete a message. The worst thing wicket can do to a mailbox is download from it.
+wicket archives a mailbox to local `.eml` files, one per message filed by month and queryable offline, and exposes the result as a library so other tools can read your mail without re-implementing IMAP. It is **read-only on the mailbox by design**: `SELECT` is always read-only, and the tools can never send, flag, modify, or delete a message. The worst thing wicket can do to a mailbox is download from it.
 
 The user is a single technical owner archiving their own mail. There is no multi-tenancy, no server, and no auth beyond an IMAP app password. Pure Python standard library, zero runtime dependencies, no OAuth, no cloud project.
 
@@ -361,18 +349,15 @@ See frontmatter `relationships`.
                        | 1:N                  | 1:N
                        v                      v
                  ManifestShard             EmlFile
-                 (YYYY.jsonl)        (<domain>/<YYYY-MM>/)
+                 (YYYY.jsonl)       (messages/YYYY/MM/)
                        | 1:N                  ^
                        v                      | 1:1 (when downloaded)
                     Message ------------------+
                        | N:1
                        v
-                    Thread  --- N:1 --->  FilingDomain
-                       |                        ^
-                       +--- routes to ONE Store |
-                                                |
-                                          DomainAliases
-                                       (what it is called)
+                    Thread
+                       |
+                       +--- routes to ONE Store
 
   Account --1:1--> Credentials      (a Bucket has none, by construction)
 ```
