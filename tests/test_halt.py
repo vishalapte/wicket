@@ -202,6 +202,37 @@ def test_the_seeding_prompt_shows_where_the_provider_makes_one(
     assert state.stat().st_mode & 0o777 == 0o600  # seeded through the link
 
 
+def test_the_app_password_reaches_no_log_and_no_terminal(
+    *,
+    state: Path,
+    tmp_path: Path,
+    connects: Net,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Seeded at the prompt, then rejected at login: the password is in neither log
+    (the account's, ``wicket.log``) nor on the terminal, though both runs logged."""
+    env.configure_logging()
+    state.unlink()  # nothing seeded yet; the link names Gmail
+    link = tmp_path / "wicket" / "accounts" / ACCOUNT / "imap.json"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(state)
+    spaced = " ".join(PASSWORD[i : i + 4] for i in range(0, len(PASSWORD), 4))
+    monkeypatch.setattr("builtins.input", lambda _prompt: ACCOUNT)
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: spaced)  # as Gmail shows it
+    assert auth.load_credentials(link, interactive=True) == (ACCOUNT, PASSWORD)
+    connects.next.append(
+        FakeConn(login_error="[AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+    )
+    with pytest.raises(auth.Halted):
+        auth.open_mailbox(link, interactive=False, provider=GMAIL)
+    wicket_log = env.resolve_wicket_log_path().read_text(encoding="utf-8")
+    assert "event=halt.set" in wicket_log and "event=halt.set" in _log()
+    shown = capsys.readouterr()
+    for text in (_log(), wicket_log, shown.out, shown.err):
+        assert PASSWORD not in text and spaced not in text
+
+
 def test_the_seeding_prompt_refuses_a_credential_that_names_no_provider(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
