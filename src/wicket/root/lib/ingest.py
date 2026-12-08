@@ -42,9 +42,6 @@ A run decides over source paths, holding no body, and files in batches of `FILE_
 
 from __future__ import annotations
 
-import email
-import email.policy
-import email.utils
 import hashlib
 import shutil
 from collections import Counter
@@ -84,7 +81,9 @@ from wicket.message import (
     message_id_of,
     message_key,
     message_stem,
+    parse_message,
     referenced_ids,
+    sender_address,
     sent_date,
 )
 from wicket.provider import Provider
@@ -152,7 +151,7 @@ def _parse_eml(path: Path, fallback: datetime | None = None) -> ParsedMessage:
     in for a missing ``Date:`` and ``Received:`` instead of the message's ``date``.
     """
     raw = path.read_bytes()
-    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    msg = parse_message(raw)
 
     message_id = message_id_of(raw)
     native = hashlib.sha1(raw).hexdigest()
@@ -161,7 +160,6 @@ def _parse_eml(path: Path, fallback: datetime | None = None) -> ParsedMessage:
     sent = sent_date(msg.get("Date"))
     dt = sent or datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
 
-    _, from_addr = email.utils.parseaddr(str(msg.get("From", "") or ""))
     # Each header is parsed on its own, so a malformed one loses only its own addresses.
     delivered = sorted(
         {a for h in RECIPIENT_HEADERS for a in address_list(msg.get_all(h, []))}
@@ -173,7 +171,7 @@ def _parse_eml(path: Path, fallback: datetime | None = None) -> ParsedMessage:
         "source": path,
         "filed_date": message_date(raw, fallback or dt),
         "date": dt,
-        "from": from_addr.strip().lower(),
+        "from": sender_address(msg.get("From")),
         "to": address_list([msg.get("To")]),
         "cc": address_list(msg.get_all("Cc", [])),
         "bcc": address_list(msg.get_all("Bcc", [])),
@@ -234,7 +232,7 @@ def _unreadable(path: Path, exc: Exception) -> dict[str, object]:
     why = exc.strerror if isinstance(exc, OSError) else None
     return {
         "file": path.name,
-        "why": why or "its headers cannot be parsed",
+        "why": why or "it cannot be parsed",
         "error": type(exc).__name__,
     }
 
@@ -271,9 +269,9 @@ def _dedup_folder(
         try:
             parsed = _parse_eml(path)
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            # No permission, a folder named .eml, a broken link; or a header Python's
-            # email parser raises on, whose error types (IndexError, AttributeError,
-            # ...) are no contract. One file never keeps the rest from being filed.
+            # No permission, a folder named .eml, a broken link, or a bug: malformed mail
+            # does not raise (`message.parse_message`). Whatever it is, one file never
+            # keeps the rest from being filed.
             unreadable.append(_unreadable(path, exc))
             continue
         mid = str(parsed["id"])
@@ -630,8 +628,7 @@ def _same_subject(m: ParsedMessage, existing: Existing, stem: str) -> bool:
 
 def _file_subject(path: Path) -> str:
     """The decoded ``Subject`` of a filed ``.eml``; '' when it has none."""
-    msg = email.message_from_bytes(path.read_bytes(), policy=email.policy.default)
-    return str(msg.get("Subject", "") or "")
+    return str(parse_message(path.read_bytes()).get("Subject", "") or "")
 
 
 def source_files(src: Path) -> list[Path]:

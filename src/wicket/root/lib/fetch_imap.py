@@ -9,16 +9,13 @@ them; this module plans and writes nothing.
 
 from __future__ import annotations
 
-import email
-import email.policy
 import imaplib
 import re
 from datetime import datetime
-from email.utils import parseaddr
 from typing import NamedTuple
 
 from wicket.auth import internaldate, rfc822_size, uid_fetch
-from wicket.message import message_id_of, sent_date
+from wicket.message import message_id_of, parse_message, sender_address, sent_date
 from wicket.provider import Provider
 
 _UID_RE = re.compile(rb"\bUID\s+(\d+)")
@@ -97,14 +94,14 @@ def _fetch_plan_metadata_batch(
         internal_dt = internaldate(header)
         if not (uid_match and msgid and thrid and internal_dt):
             continue
-        parsed = email.message_from_bytes(body, policy=email.policy.default)
+        parsed = parse_message(body)
         out[uid_match.group(1)] = Meta(
             msgid,
             thrid,
             internal_dt,
             message_id_of(body),
             sent_date(parsed.get("Date")),
-            parseaddr(str(parsed.get("From", "") or ""))[1].lower(),
+            sender_address(parsed.get("From")),
             str(parsed.get("Subject", "") or ""),
             rfc822_size(header),
         )

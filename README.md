@@ -313,9 +313,10 @@ is a different message: it is not filed, keeps its file, and is listed in the su
 (`reused_message_ids` under `--json`). `--dry-run` moves nothing.
 
 **One bad file does not stop the rest.** A file that cannot be read (no permission, a folder
-named `x.eml`, a broken link) or whose headers cannot be parsed is skipped: it is not filed,
-keeps its place, and is named in the summary with the reason. The rest is filed, and the run
-exits 2 (`unreadable_file`).
+named `x.eml`, a broken link) is skipped: it is not filed, keeps its place, and is named in the
+summary with the reason. The rest is filed, and the run exits 2 (`unreadable_file`). A malformed
+message is no such file: `catalog`, `fetch` and `ingest` read a header they cannot parse as
+plain text, or as empty, and the message is filed.
 
 | Flag | Meaning |
 |---|---|

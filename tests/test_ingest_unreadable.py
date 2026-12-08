@@ -1,8 +1,9 @@
-"""One file ``ingest --src`` cannot read or parse never keeps the rest from being filed.
+"""One file ``ingest --src`` cannot read never keeps the rest from being filed.
 
 Each bad file sits between two good ones, so a run that stopped at it would file neither
 (every file is parsed before any is filed). The bad file is left where it is, named in the
-summary, and the run is refused with ``unreadable_file``.
+summary, and the run is refused with ``unreadable_file``. A malformed message is no such
+file: it is filed (``test_malformed_mail``).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import pytest
 import wicket.__main__ as root
 from tests.conftest import ME, Main, eml
 from wicket import env
+from wicket.root.lib import ingest
 
 WORK = "work@corp.com"
 RunCli = Callable[[Main, list[str]], tuple[int, str, str]]
@@ -32,22 +34,10 @@ def _broken_link(path: Path) -> None:
     path.symlink_to(path.parent / "gone")
 
 
-def _open_quote(path: Path) -> None:
-    """Python's parser raises IndexError on this header."""
-    eml(path.parent, path.stem, frm="them@acme.com", to=ME, cc='"')
-
-
-def _empty_group(path: Path) -> None:
-    """Python's parser raises AttributeError on this header."""
-    eml(path.parent, path.stem, frm="them@acme.com", to=ME, cc="group:;example.com")
-
-
 BAD = {
     _no_permission: "Permission denied (PermissionError)",
     _folder: "Is a directory (IsADirectoryError)",
     _broken_link: "No such file or directory (FileNotFoundError)",
-    _open_quote: "its headers cannot be parsed (IndexError)",
-    _empty_group: "its headers cannot be parsed (AttributeError)",
 }
 
 
@@ -102,7 +92,7 @@ def test_a_dry_run_names_the_bad_file_and_writes_nothing(
 
 
 def test_a_single_bad_file_is_refused(mail: Path, src: Path, run_cli: RunCli) -> None:
-    _open_quote(src / "b.eml")
+    _no_permission(src / "b.eml")
     code, _, err = run_cli(root.main, ["ingest", "--src", str(src / "b.eml")])
     assert code == 2 and "read: 0 file(s)" in err and "not read: 1 file(s)" in err
     assert _filed(mail) == 0 and (src / "b.eml").exists()
@@ -141,3 +131,20 @@ def test_the_forced_mismatch_warning_is_still_said(
     argv = ["ingest", "--src", str(src), "--mail-account", WORK, "--force"]
     code, _, err = run_cli(root.main, argv)
     assert code == 2 and "warning: account mismatch" in err and "b.eml" in err
+
+
+def test_a_bug_in_reading_one_file_is_named_and_the_rest_is_filed(
+    mail: Path, src: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = ingest._parse_eml
+
+    def parse(path: Path) -> ingest.ParsedMessage:
+        if path.name == "b.eml":
+            raise RuntimeError("a bug")
+        return real(path)
+
+    monkeypatch.setattr(ingest, "_parse_eml", parse)
+    eml(src, "b", frm="them@acme.com", to=ME)
+    code, _, err = run_cli(root.main, ["ingest", "--src", str(src)])
+    assert code == 2 and "b.eml  it cannot be parsed (RuntimeError)" in err
+    assert _filed(mail) == 2 and _left(src) == ["b.eml"]

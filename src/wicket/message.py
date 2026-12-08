@@ -18,7 +18,10 @@ One home (ADR 0002) for the things the unified manifest needs:
   * the **file name and month** (``message_stem``, ``message_date``): where a
     message's one file lives under ``messages/`` (ADR-MAIL, 2026-11-14), read from
     the message itself so every copy of it in one store lands on one path;
-  * the **attachment names** (``attachment_names``) a row records.
+  * the **attachment names** (``attachment_names``) a row records;
+  * the **message reader** (``parse_message``, ``sender_address``, ``address_list``):
+    a sender writes every header, and Python's email package raises on some of what can
+    be written, so each verb reads a message through these and `or_else`.
 
 Pure stdlib beside `wicket.provider`: this sits in the shared layer below the verbs
 and is imported by ``root.lib.catalog``, ``root.lib.fetch`` and ``root.lib.ingest``.
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import email
 import email.header
 import email.message
 import email.parser
@@ -38,7 +42,7 @@ import re
 import urllib.parse
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
-from typing import NamedTuple, TypedDict, TypeVar
+from typing import NamedTuple, ParamSpec, TypedDict, TypeVar
 
 from wicket.provider import Provider
 from wicket.records import Row
@@ -62,6 +66,70 @@ ThreadMember = TypedDict(
 )
 Member = TypeVar("Member", bound=ThreadMember)
 
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+# --- reading what a sender wrote --------------------------------------------
+
+
+def or_else(default: T, read: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """``read(...)``, or ``default`` when it raises.
+
+    For Python's email package on text a sender wrote, and nothing else. It raises
+    ``IndexError`` on ``Cc: "``, ``AttributeError`` on ``From: group:;x``,
+    ``HeaderParseError`` on a bad encoded-word, ``RecursionError`` on deep nesting: the
+    types are no contract, so every one is caught here, once. One malformed message must
+    never stop the verb that reads it.
+    """
+    try:
+        return read(*args, **kwargs)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return default
+
+
+def _raw_text(value: str) -> str:
+    """A header's value as written: unfolded, its bytes read as UTF-8.
+
+    A parsed header's bytes arrive as surrogate-escaped ASCII; an invalid one becomes
+    U+FFFD.
+    """
+    unfolded = value.replace("\r\n", "").replace("\n", "")
+    return unfolded.encode("ascii", "surrogateescape").decode("utf-8", "replace")
+
+
+class _Policy(email.policy.EmailPolicy):
+    """``email.policy.default``, but a header its parser raises on reads as written."""
+
+    def header_fetch_parse(self, name: str, value: str) -> str:
+        parsed = or_else(None, super().header_fetch_parse, name, value)
+        return _raw_text(value) if parsed is None else parsed
+
+
+_POLICY = _Policy()
+
+
+def parse_message(raw: bytes) -> email.message.Message:
+    """A message, or a header block, as every verb reads it; it never raises.
+
+    ``email.policy.default`` decodes each header; one it cannot parse reads as written
+    (`_Policy`). A message whose parts cannot be parsed (nested too deep) is its headers
+    alone.
+    """
+    whole = or_else(None, email.message_from_bytes, raw, policy=_POLICY)
+    if whole is None:
+        return email.parser.BytesHeaderParser(policy=_POLICY).parsebytes(raw)
+    return whole
+
+
+def sender_address(value: object) -> str:
+    """The one lower-case addr-spec in a ``From:`` value; '' when there is none."""
+    _, addr = or_else(("", ""), email.utils.parseaddr, str(value or ""))
+    return addr.strip().lower()
+
+
+# --- the message key ---------------------------------------------------------
+
 
 def normalize_message_id(raw: str | None) -> str | None:
     """Return the bare RFC ``Message-ID`` (``<...>`` stripped, lowercased).
@@ -73,7 +141,7 @@ def normalize_message_id(raw: str | None) -> str | None:
     """
     if not raw:
         return None
-    _, addr = email.utils.parseaddr(raw)
+    _, addr = or_else(("", ""), email.utils.parseaddr, raw)
     candidate = (addr or raw).strip().strip("<>").strip().lower()
     return candidate or None
 
@@ -104,8 +172,7 @@ def _message_id(headers: email.message.Message) -> str:
     raw = next(
         (str(v) for k, v in headers.raw_items() if k.lower() == "message-id"), ""
     )
-    unfolded = raw.replace("\r\n", "").replace("\n", "")
-    return unfolded.encode("ascii", "surrogateescape").decode("utf-8", "replace")
+    return _raw_text(raw)
 
 
 def message_key(*, message_id: str | None, provider: str, native_id: str) -> str:
@@ -163,8 +230,7 @@ def message_stem(raw: bytes) -> str:
     headers = _header_block(raw)
     message_id = normalize_message_id(_message_id(headers)) or ""
     date = _utc_stamp(sent_date(headers.get("Date")))
-    _, sender = email.utils.parseaddr(str(headers.get("From", "") or ""))
-    text = f"{message_id}\n{date}\n{sender.strip().lower()}"
+    text = f"{message_id}\n{date}\n{sender_address(headers.get('From'))}"
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
 
 
@@ -189,13 +255,8 @@ def message_date(raw: bytes, fallback: datetime) -> datetime:
 
 def address_list(values: Iterable[object]) -> list[str]:
     """The sorted, de-duplicated, lower-case addr-specs in header ``values``."""
-    return sorted(
-        {
-            addr.strip().lower()
-            for _, addr in email.utils.getaddresses([str(v) for v in values if v])
-            if addr.strip()
-        }
-    )
+    found = or_else([], email.utils.getaddresses, [str(v) for v in values if v])
+    return sorted({addr.strip().lower() for _, addr in found if addr.strip()})
 
 
 def rfc2231_param(params: dict[str, str], base: str) -> str | None:
@@ -230,6 +291,11 @@ def _decode_2231(value: str) -> str:
         return urllib.parse.unquote_to_bytes(text).decode("utf-8", "replace")
 
 
+def _decode_words(text: str) -> str:
+    """``text`` with its RFC 2047 encoded-words decoded."""
+    return str(email.header.make_header(email.header.decode_header(text)))
+
+
 def attachment_name(value: object) -> str | None:
     """One attachment file name, normalized: RFC 2047 encoded-words decoded, trimmed.
 
@@ -238,11 +304,8 @@ def attachment_name(value: object) -> str | None:
     whichever verb wrote it. None for an empty name.
     """
     text = str(value or "")
-    if "=?" in text:
-        try:
-            text = str(email.header.make_header(email.header.decode_header(text)))
-        except (ValueError, LookupError, UnicodeDecodeError):
-            pass  # an encoded-word that does not decode is kept as written
+    if "=?" in text:  # an encoded-word that does not decode is kept as written
+        text = or_else(text, _decode_words, text)
     text = " ".join(text.split())
     return text or None
 
@@ -252,17 +315,15 @@ def attachment_names(msg: email.message.Message) -> list[str]:
 
     A part's name is its ``Content-Disposition`` ``filename``, else its
     ``Content-Type`` ``name`` (`email.message.Message.get_filename`, which decodes
-    RFC 2231), then `attachment_name`. A ``message/rfc822`` part is walked into, not
-    named. Catalog applies the same rule to ``BODYSTRUCTURE``.
+    RFC 2231), then `attachment_name`; a part whose name cannot be read has none. A
+    ``message/rfc822`` part is walked into, not named. Catalog applies the same rule to
+    ``BODYSTRUCTURE``.
     """
     names: list[str] = []
     for part in msg.walk():
         if part.is_multipart():
             continue
-        try:
-            name = attachment_name(part.get_filename())
-        except (TypeError, ValueError, LookupError):
-            name = None
+        name = attachment_name(or_else(None, part.get_filename))
         if name is not None:
             names.append(name)
     return names

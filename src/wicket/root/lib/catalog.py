@@ -44,9 +44,6 @@ Utility module: no CLI, no argparse, no main guard. The verb's api
 
 from __future__ import annotations
 
-import email
-import email.policy
-import email.utils
 import imaplib
 import logging
 import re
@@ -87,7 +84,10 @@ from wicket.message import (
     mailbox_keys,
     message_id_of,
     message_key,
+    or_else,
+    parse_message,
     rfc2231_param,
+    sender_address,
     sent_date,
 )
 from wicket.provider import Provider, imap_quote
@@ -175,20 +175,19 @@ def _parse_header_block(header_block: bytes) -> dict[str, object]:
     """The row fields a raw header block (`_HEADER_FIELDS`) gives.
 
     ``from``, ``to``, ``cc``, ``bcc``, ``subject``, ``message_id``, ``_sent`` and
-    ``list_id``. ``email.policy.default`` unfolds continuation lines and decodes RFC 2047
+    ``list_id``. `message.parse_message` unfolds continuation lines and decodes RFC 2047
     encoded-words, so the subject is plain Unicode and addresses survive a
     display-name wrapper. ``from`` is the single lowercased address; ``to`` (the first
     ``To:`` header), ``cc`` and ``bcc`` are sorted lower-case addr-specs
     (`message.address_list`); ``message_id`` is the raw header (normalized downstream),
-    read by ``message.message_id_of`` rather than ``policy.default``, which
+    read by ``message.message_id_of`` rather than that parser, which
     cuts some ids short; ``_sent`` is the ``Date:`` header (``message.sent_date``);
     ``list_id`` is the ``List-Id:`` header (``exclusions.normalize_list_id``).
     All default to '' / [] / None when absent or unparseable.
     """
-    parsed = email.message_from_bytes(header_block, policy=email.policy.default)
-    _, from_addr = email.utils.parseaddr(str(parsed.get("From", "") or ""))
+    parsed = parse_message(header_block)
     return {
-        "from": from_addr.strip().lower(),
+        "from": sender_address(parsed.get("From")),
         "to": address_list([parsed.get("To", "")]),
         "cc": address_list(parsed.get_all("Cc", [])),
         "bcc": address_list(parsed.get_all("Bcc", [])),
@@ -212,12 +211,24 @@ def _params(value: object) -> dict[str, str]:
     return {str(k).lower(): str(v) for k, v in pairs if k is not None and v is not None}
 
 
+def _leaf_name(node: list[object], at: int) -> str | None:
+    """One leaf part's file name; its disposition, when it has one, is ``node[at]``."""
+    disposition = node[at] if len(node) > at else None
+    found = None
+    if isinstance(disposition, list) and len(disposition) > 1:
+        found = rfc2231_param(_params(disposition[1]), "filename")
+    if found is None and len(node) > 2:
+        found = rfc2231_param(_params(node[2]), "name")
+    return attachment_name(found)
+
+
 def _part_names(node: list[object], names: list[str]) -> None:
     """Append the file name of each leaf part under ``node``, in order.
 
     The rule `message.attachment_names` applies to a parsed message: the
-    disposition's ``filename``, else the type's ``name``; a ``message/rfc822`` part is
-    walked into (its body is element 8), never named itself.
+    disposition's ``filename``, else the type's ``name``, and none when that cannot be
+    read; a ``message/rfc822`` part is walked into (its body is element 8), never named
+    itself.
     """
     if node and isinstance(node[0], list):  # multipart: its parts, then the subtype
         for child in node:
@@ -233,13 +244,7 @@ def _part_names(node: list[object], names: list[str]) -> None:
     # The disposition follows the fields each type adds: text has a line count;
     # message/rfc822 and message/global an envelope, a body and a line count.
     at = 9 if kind[:1] == ["text"] else 11 if enveloped else 8
-    disposition = node[at] if len(node) > at else None
-    found = None
-    if isinstance(disposition, list) and len(disposition) > 1:
-        found = rfc2231_param(_params(disposition[1]), "filename")
-    if found is None and len(node) > 2:
-        found = rfc2231_param(_params(node[2]), "name")
-    name = attachment_name(found)
+    name = or_else(None, _leaf_name, node, at)
     if name is not None:
         names.append(name)
 
@@ -252,10 +257,10 @@ def _attachments(meta: bytes) -> list[str] | None:
         return None
     try:
         tree, _ = _sexpr(meta, match.end() - 1)
-    except (ValueError, IndexError):
+        names: list[str] = []
+        _part_names(tree, names)
+    except (ValueError, IndexError, RecursionError):  # RecursionError: nested too deep
         return None
-    names: list[str] = []
-    _part_names(tree, names)
     return names
 
 
