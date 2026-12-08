@@ -68,7 +68,7 @@ def _target(
 def _parsed(folder: Path) -> list[ParsedMessage]:
     from wicket.root.lib.ingest import _dedup_folder
 
-    messages, _, _, _ = _dedup_folder(sorted(folder.glob("*.eml")))
+    messages, *_ = _dedup_folder(sorted(folder.glob("*.eml")))
     return messages
 
 

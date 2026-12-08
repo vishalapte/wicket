@@ -29,6 +29,7 @@ from ..results import (
     ReportRoot,
     ReusedMessageId,
     SubjectMismatch,
+    UnreadableFile,
 )
 
 logger = logging.getLogger(__name__)
@@ -167,16 +168,26 @@ def reused_lines(reused: list[ReusedMessageId]) -> list[str]:
     return lines
 
 
+def unreadable_lines(unreadable: list[UnreadableFile]) -> list[str]:
+    """Each source file left in place because it could not be read or parsed, and why."""
+    lines: list[str] = []
+    if unreadable:
+        lines.append(f"  not read: {len(unreadable)} file(s) (not filed, not trashed):")
+    lines += [f"    {m['file']}  {m['why']} ({m['error']})" for m in unreadable]
+    return lines
+
+
 def ingest_lines(result: IngestRoot) -> list[str]:
     """A ``--src`` run's summary: what was parsed, where it went, what was left.
 
-    The api says these lines too, before each busy store, when a routed run skips one.
+    The api says these lines too, when a run skips a busy store or an unreadable file.
     """
     verb = "would add" if result["dry_run"] else "added"
     lines = [
         f"read: {result['files']} file(s), {result['unique']} unique, "
         f"{result['dup']} in-folder dup(s)"
     ]
+    lines += unreadable_lines(result.get("unreadable", []))
     lines += reused_lines(result.get("reused_message_ids", []))
     stores = result["accounts"] if result["mode"] == "routed" else [_single(result)]
     for got in stores:
@@ -269,11 +280,12 @@ def _print_staged(result: IngestRoot) -> None:
         print(filed)
 
 
-def print_ingest(result: IngestRoot) -> None:
-    """``wicket ingest`` as text: the run summary on stdout, a warning on stderr."""
-    if result["mode"] == "staged":
-        _print_staged(result)
-        return
+def warn_ingest(result: IngestRoot) -> None:
+    """A ``--src`` run's warnings: the account mismatch ``--force`` overrode, on stderr and
+    logged, and each unreadable file, logged alone (`ingest_lines` names it).
+
+    The api calls this for a run it refuses, `print_ingest` for one it prints.
+    """
     if result.get("warning"):
         logger.warning(
             "warning: %s",
@@ -286,6 +298,26 @@ def print_ingest(result: IngestRoot) -> None:
                 dry_run=result["dry_run"],
             ),
         )
+    for skipped in result.get("unreadable", []):
+        logger.warning(
+            "",
+            extra=event(
+                "ingest.file",
+                account=result.get("account"),
+                file=skipped["file"],
+                outcome="unreadable",
+                error=skipped["error"],
+                dry_run=result["dry_run"],
+            ),
+        )
+
+
+def print_ingest(result: IngestRoot) -> None:
+    """``wicket ingest`` as text: the run summary on stdout, a warning on stderr."""
+    if result["mode"] == "staged":
+        _print_staged(result)
+        return
+    warn_ingest(result)
     for line in ingest_lines(result):
         print(line)
 

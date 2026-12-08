@@ -197,6 +197,15 @@ class ReusedMessageId(TypedDict):
     kept_subject: str
 
 
+class UnreadableFile(TypedDict):
+    """A source file left in place, not filed and never trashed: it could not be read or
+    parsed. ``why`` is for the owner, ``error`` the exception's type."""
+
+    file: str
+    why: str
+    error: str
+
+
 class IngestStore(TypedDict):
     """One store's share of an ingest: what was filed there, and where."""
 
@@ -230,11 +239,12 @@ class IngestRoot(TypedDict):
     already holds a file with their stem) and ``subject_mismatches``. ``staged`` and
     ``single`` carry one
     store's counts at the top (``account`` ... ``added_by_year``); ``routed`` carries them
-    per store in ``accounts``. ``routed`` and ``single`` carry ``dup`` (in-folder files with
+    per store in ``accounts``. ``routed`` and ``single`` carry ``files`` (how many were
+    read), ``dup`` (in-folder files with
     the bytes of one already read) and ``reused_message_ids`` (in-folder files with its
     ``Message-ID`` and other bytes: left in place). ``added_by_year`` is keyed by the year
-    as a string. A returned result never names a busy store: a routed run that skips one
-    is refused.
+    as a string. A returned result never names a busy store or an ``unreadable`` file: a
+    run that skips one is refused.
     """
 
     mode: Literal["staged", "routed", "single"]
@@ -255,6 +265,7 @@ class IngestRoot(TypedDict):
     unique: NotRequired[int]
     dup: NotRequired[int]
     reused_message_ids: NotRequired[list[ReusedMessageId]]
+    unreadable: NotRequired[list[UnreadableFile]]
     accounts: NotRequired[list[IngestStore]]
     unrouted: NotRequired[int]
     unrouted_threads: NotRequired[int]

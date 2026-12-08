@@ -237,14 +237,14 @@ they write; a store another process holds is refused with its pid. `--dry-run` t
 |---|---|
 | `0` | Done. |
 | `1` | Refused, and a retry may pass: the IMAP host could not be reached, or the server returned an error. |
-| `2` | Refused: bad input; credentials missing or unreadable; a HALT is in force, or this run wrote one (stderr names its cause, or when it was set, and its file); or another process holds a store's lock (its pid is named). |
+| `2` | Refused: bad input; credentials missing or unreadable; a HALT is in force, or this run wrote one (stderr names its cause, or when it was set, and its file); another process holds a store's lock (its pid is named); or `ingest --src` skipped a file it could not read (it is named). |
 
 Every refusal on stderr ends with a `fix:` line, what to do about it (a HALT's names
 `python -m wicket.halt clear --mail-account <account>`). Each refusal has a code; the codes,
 their exit codes and their fixes are `src/wicket/error-codes.jsonl`, one JSON object per line
-(`reason`, `exit`, `when`, `fix`). A `fetch` that did work before it halted, and a routed
-`ingest` that filed the rest and skipped a busy store, print their summary on stderr with the
-refusal.
+(`reason`, `exit`, `when`, `fix`). A `fetch` that did work before it halted, and an
+`ingest --src` that filed the rest and skipped a busy store or a file it could not read, print
+their summary on stderr with the refusal.
 
 | Flag | Meaning |
 |---|---|
@@ -311,6 +311,11 @@ the Trash is the undo. A message whose thread could not be routed always keeps i
 file. A file whose `Message-ID` an earlier file in the folder has, with other content,
 is a different message: it is not filed, keeps its file, and is listed in the summary
 (`reused_message_ids` under `--json`). `--dry-run` moves nothing.
+
+**One bad file does not stop the rest.** A file that cannot be read (no permission, a folder
+named `x.eml`, a broken link) or whose headers cannot be parsed is skipped: it is not filed,
+keeps its place, and is named in the summary with the reason. The rest is filed, and the run
+exits 2 (`unreadable_file`).
 
 | Flag | Meaning |
 |---|---|

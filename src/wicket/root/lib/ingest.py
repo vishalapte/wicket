@@ -229,9 +229,25 @@ def check_account_matches(
     )
 
 
+def _unreadable(path: Path, exc: Exception) -> dict[str, object]:
+    """A source file `_parse_eml` raised on: its name, why, and the error's type."""
+    why = exc.strerror if isinstance(exc, OSError) else None
+    return {
+        "file": path.name,
+        "why": why or "its headers cannot be parsed",
+        "error": type(exc).__name__,
+    }
+
+
 def _dedup_folder(
     files: list[Path],
-) -> tuple[list[ParsedMessage], int, dict[str, list[Path]], list[dict[str, object]]]:
+) -> tuple[
+    list[ParsedMessage],
+    int,
+    dict[str, list[Path]],
+    list[dict[str, object]],
+    list[dict[str, object]],
+]:
     """Parse every file, keeping the first of each portable id; count the rest.
 
     A later file is a duplicate, counted and dropped, only when its bytes are the kept
@@ -240,14 +256,26 @@ def _dedup_folder(
     same message are both redundant once it is archived, so both are eligible for the
     trash. A later file with the same id and other bytes
     is a different message under a reused ``Message-ID``: it is not filed, not
-    recorded under the id (so never trashed), and returned last, one entry per file
+    recorded under the id (so never trashed), and returned fourth, one entry per file
     (``file``, ``id``, ``subject``, ``kept_file``, ``kept_subject``) for the owner.
+
+    A file that cannot be read or parsed stops nothing: it is recorded under no id (so
+    never filed, never trashed) and returned last (`_unreadable`).
     """
     seen: dict[str, tuple[Path, ParsedMessage]] = {}
     files_by_id: dict[str, list[Path]] = {}
     reused: list[dict[str, object]] = []
+    unreadable: list[dict[str, object]] = []
     dup = 0
-    for path, parsed in ((p, _parse_eml(p)) for p in files):
+    for path in files:
+        try:
+            parsed = _parse_eml(path)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            # No permission, a folder named .eml, a broken link; or a header Python's
+            # email parser raises on, whose error types (IndexError, AttributeError,
+            # ...) are no contract. One file never keeps the rest from being filed.
+            unreadable.append(_unreadable(path, exc))
+            continue
         mid = str(parsed["id"])
         kept_path, kept = seen.setdefault(mid, (path, parsed))
         if kept_path != path and path.read_bytes() != kept_path.read_bytes():
@@ -264,7 +292,8 @@ def _dedup_folder(
         if kept_path != path:
             dup += 1
         files_by_id.setdefault(mid, []).append(path)
-    return [parsed for _, parsed in seen.values()], dup, files_by_id, reused
+    messages = [parsed for _, parsed in seen.values()]
+    return messages, dup, files_by_id, reused, unreadable
 
 
 def trash(paths: list[Path], trash_dir: Path | None = None) -> int:
@@ -644,12 +673,12 @@ def ingest_folder(
 
     ``src`` is a flat folder of ``.eml`` or a single ``.eml``. Returns a stats
     dict for the face to render. Raises ``FileNotFoundError`` when ``src`` holds
-    no ``.eml``, `AccountMismatch` (a ``ValueError``) when the source is addressed to a
+    no ``.eml``, `AccountMismatch` (a ``ValueError``) when what was read is addressed to a
     different account than ``target.account`` (unless ``force``), and `env.StoreBusy` when
     another process holds the store's lock.
     """
     files = source_files(src)
-    messages, dup, files_by_id, reused = _dedup_folder(files)
+    messages, dup, files_by_id, reused, unreadable = _dedup_folder(files)
     complaint = check_account_matches(messages, target.account, account_for)
     if complaint and not force:
         raise complaint
@@ -664,10 +693,11 @@ def ingest_folder(
     )
     # set only when --force overrode a mismatch
     stats["warning"] = str(complaint) if complaint else None
-    stats["files"] = len(files)
+    stats["files"] = len(files) - len(unreadable)  # the files read
     stats["unique"] = len(messages)
     stats["dup"] = dup
     stats["reused_message_ids"] = reused
+    stats["unreadable"] = unreadable
     stats["unrouted"] = 0  # a single-target run files everything it parsed
     stats["trashable"] = trashable
     stats["trashed"] = trashed
@@ -863,7 +893,7 @@ def ingest_routed(
     trashed, and ``busy`` names it with the holder's pid.
     """
     files = source_files(src)
-    messages, dup, files_by_id, reused = _dedup_folder(files)
+    messages, dup, files_by_id, reused, unreadable = _dedup_folder(files)
     thread_of = assign_threads(messages)
     members_by_thread = _by_thread(messages, thread_of)
     routed, unrouted = route_threads(members_by_thread, account_for, route_for)
@@ -883,10 +913,11 @@ def ingest_routed(
         return sum(cast(int, a[key]) for a in per_account)
 
     return {
-        "files": len(files),
+        "files": len(files) - len(unreadable),  # the files read
         "unique": len(messages),
         "dup": dup,
         "reused_message_ids": reused,
+        "unreadable": unreadable,
         "accounts": per_account,
         "added": total("added"),
         "skipped": total("skipped"),

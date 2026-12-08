@@ -665,7 +665,7 @@ def resolve_wicket_log_path() -> Path:
 #   ingest.end       added copies excluded excluded_lists excluded_senders
 #                    refused unrecognized (staged); added skipped (src)
 #                                                              api, account log
-#   ingest.file      file outcome=refused|unrecognized (warning)            renderer
+#   ingest.file      file outcome=refused|unrecognized|unreadable error (warning) renderer
 #   ingest.route     forced=true reason=account_mismatch (warning)          renderer
 #   ingest.busy      lock_pid left (warning, account= the busy store)       api
 #   halt.set         cause                                     auth, account log

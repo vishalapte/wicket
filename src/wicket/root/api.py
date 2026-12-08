@@ -121,7 +121,13 @@ from .lib import report as report_lib
 from .lib.catalog import sweep
 from .lib.fetch import COUNT_KEYS, FetchRun, RunHooks, download, download_years
 from .lib.ingest import Target, ingest_folder, ingest_routed
-from .lib.renderer.plaintext import busy_lines, fetch_lines, halt_text, ingest_lines
+from .lib.renderer.plaintext import (
+    busy_lines,
+    fetch_lines,
+    halt_text,
+    ingest_lines,
+    warn_ingest,
+)
 from .lib.results import (
     AccountCounts,
     AccountsView,
@@ -926,7 +932,9 @@ def ingest_root(  # pylint: disable=too-many-arguments
 
     A routed run that skips a store another process holds is refused: the ``ApiError``
     says what it filed, then each busy store; each busy store is logged
-    (``ingest.busy``, under that store's account).
+    (``ingest.busy``, under that store's account). A ``--src`` run that skips a file it
+    cannot read is refused the same way, once the rest is filed: the summary names each
+    file, and each is logged (``ingest.file``). A run that skips both is ``busy``.
     """
     _named(mail_account)
     if staged:
@@ -955,6 +963,10 @@ def ingest_root(  # pylint: disable=too-many-arguments
             **_ingest_stats(stats),
         },
     )
+    if result.get("busy") or result.get("unreadable"):
+        warn_ingest(
+            result
+        )  # a refused run is not printed, so its warnings are said here
     if result.get("busy"):
         for store in result["busy"]:
             logger.warning(
@@ -969,6 +981,8 @@ def ingest_root(  # pylint: disable=too-many-arguments
         raise ApiError(
             "\n".join([*ingest_lines(result), *busy_lines(result["busy"])]), "busy"
         )
+    if result.get("unreadable"):
+        raise ApiError("\n".join(ingest_lines(result)), "unreadable_file")
     return result
 
 
