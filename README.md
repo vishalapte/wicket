@@ -123,7 +123,8 @@ Each message's state is two booleans on its manifest row, `deleted` and
 **Which store.** `ingest --staged` files a mailbox's own mail into that mailbox. `ingest --src`
 routes **per thread**, never per message: a conversation you were
 addressed on in some replies and cc'd on in others would otherwise split across
-two stores, and a thread has exactly one `thread_id` and one folder.
+two stores, and a thread has exactly one `thread_id` and one folder (unless part of it
+is already held in another store; below).
 
 Two rules decide the destination, and **the mailbox wins**:
 
@@ -143,6 +144,13 @@ If a topical rule could pull a Gmail-owned message into `shopping`, the next
 same message would live in two stores forever. So a bucket is the **physical
 home** only for mail no mailbox owns; grouping mailbox-owned mail by topic is a
 **view** (`wicket report --bucket`), never a relocation.
+
+**A reply joins its thread.** A message that is, or replies to (`References`,
+`In-Reply-To`), a message a store already holds takes that message's `thread_id`, so a
+reply filed by a later run joins the thread its parent opened. When the parent is held in
+a bucket and a mailbox takes part in the reply, the mailbox still wins: the reply is filed
+in the mailbox under the parent's `thread_id`, and the thread spans two stores, because
+an archived message never moves. A parent filed after its reply keeps its own `thread_id`.
 
 Mail nothing claims is **left alone**: not filed, and its source file is not
 trashed unless a store already holds the message. Create a store (`mkdir <mail-root>/travel`) or add a mapping to claim it.

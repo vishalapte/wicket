@@ -15,7 +15,8 @@ ever deleted, so removing a file from the source folder can never remove it from
 the archive. Re-running with nothing new is a no-op.
 
 A local export's threads are reconstructed deterministically from headers
-(`message.assign_threads`, no subject-matching); a staged message carries its
+(`message.assign_threads`, no subject-matching), and a thread takes the thread id of a
+stored message it holds or replies to (`_place_threads`); a staged message carries its
 provider's thread id. A row is linked to every domain it touches by its
 ``from``/``to``/``cc``/``bcc``. A message whose row the owner marked ``excluded`` is
 skipped and counted.
@@ -397,20 +398,28 @@ def _by_thread(
 
 
 def _place_threads(
-    members_by_thread: dict[str, list[ParsedMessage]], existing: Existing
+    members_by_thread: dict[str, list[ParsedMessage]],
+    existing: Existing,
+    also: Stored | None = None,
 ) -> dict[str, str]:
     """Each member's final thread id, by message id.
 
-    A local thread adopts the thread id of its earliest member the store has (an
-    archived one first), else keeps its own.
+    A local thread adopts the thread id of the earliest stored row (an archived one
+    first) that is one of its members or that a member replies to (its ``refs``), else
+    keeps its own. The rows are the target store's (``existing``) and, in a routed run,
+    those every store holds (``also``, `_stored`), no store preferred.
     """
+    stores = [(existing.rows, existing.held)]
+    if also is not None:
+        stores.append((also.rows, also.held))
     thread_ids: dict[str, str] = {}
     for tid, members in members_by_thread.items():
+        ids = {str(m["id"]) for m in members}.union(*(m["refs"] for m in members))
         known = [
-            existing.rows[i] for m in members if (i := str(m["id"])) in existing.rows
+            (rows[i], i in held) for rows, held in stores for i in ids if i in rows
         ]
         first_known = opener(
-            [r for r in known if str(r["id"]) in existing.held] or known
+            [r for r, archived in known if archived] or [r for r, _ in known]
         )
         final_tid = tid
         if first_known is not None:
@@ -749,6 +758,7 @@ def _file_into(
     thread_of: dict[str, str],
     *,
     dry_run: bool,
+    also: Stored | None = None,
 ) -> tuple[dict[str, object], set[str]]:
     """File ``messages`` into one store, additively. The single-destination step.
 
@@ -756,14 +766,15 @@ def _file_into(
     account's share of it (routed ingest); either way it is whole threads, so the
     filing plan sees every member of every thread it decides on. A message
     `_skip_reason` names is skipped and counted: not filed, and its source file is not
-    trashed. Returns the stats and the ids durably in the store (see below).
+    trashed. ``also`` is what every store holds, in a routed run (`_place_threads`).
+    Returns the stats and the ids durably in the store (see below).
     """
     existing = _load_existing(
         read_index(target.store_dir, target.messages_dir), target.messages_dir
     )
     skip = {str(m["id"]): _skip_reason(m, existing, target) for m in messages}
     kept = [m for m in messages if skip[str(m["id"])] is None]
-    thread_ids = _place_threads(_by_thread(kept, thread_of), existing)
+    thread_ids = _place_threads(_by_thread(kept, thread_of), existing, also)
     filed = _new_rows(kept, existing, thread_ids, target.labels)
     stats = _filed_stats(target, filed)
     # Parsed, but already in this store: left byte-for-byte alone. Counted because
@@ -818,24 +829,49 @@ def _merge_filed(per_account: list[dict[str, object]]) -> dict[str, list[str]]:
     return filed
 
 
-def _held_anywhere(
-    messages: list[ParsedMessage], targets: dict[str, Target]
-) -> set[str]:
-    """The ids of ``messages`` some store in ``targets`` already holds: its row is
-    archived, or a file with its stem and its Subject is on disk there."""
-    held: set[str] = set()
-    for target in targets.values() if messages else ():
+@dataclass(frozen=True)
+class Stored:
+    """What every store holds of a routed run's messages, read once before it files.
+
+    ``rows`` is each stored row whose id is a message's id or in its ``refs``, by id
+    (an archived copy first, then the store first in name order); ``held`` the ids
+    among them that are archived; ``holders`` each message's id -> the stores that
+    hold it (`_holds`).
+    """
+
+    rows: dict[str, Row] = field(default_factory=dict)
+    held: set[str] = field(default_factory=set)
+    holders: dict[str, set[str]] = field(default_factory=dict)
+
+
+def _holds(existing: Existing, m: ParsedMessage) -> bool:
+    """Whether a store holds ``m``: its row is archived, or a file with its stem and its
+    Subject is on disk there (another Subject at its stem is a reused Message-ID)."""
+    stem = str(m["stem"])
+    return str(m["id"]) in existing.held or (
+        stem in existing.files and _same_subject(m, existing, stem)
+    )
+
+
+def _stored(messages: list[ParsedMessage], targets: dict[str, Target]) -> Stored:
+    """What each store in ``targets`` holds of ``messages`` (`Stored`), one store at a time."""
+    out = Stored()
+    wanted = {str(m["id"]) for m in messages}.union(*(m["refs"] for m in messages))
+    for account in sorted(targets) if messages else ():
+        target = targets[account]
         existing = _load_existing(
             read_index(target.store_dir, target.messages_dir), target.messages_dir
         )
+        for i in wanted & existing.rows.keys():
+            archived = i in existing.held
+            if i not in out.rows or (archived and i not in out.held):
+                out.rows[i] = existing.rows[i]
+            if archived:
+                out.held.add(i)
         for m in messages:
-            mid, stem = str(m["id"]), str(m["stem"])
-            # Another Subject at its stem is a reused Message-ID: not held.
-            if mid in existing.held or (
-                stem in existing.files and _same_subject(m, existing, stem)
-            ):
-                held.add(mid)
-    return held
+            if _holds(existing, m):
+                out.holders.setdefault(str(m["id"]), set()).add(account)
+    return out
 
 
 def _file_shares(
@@ -843,10 +879,13 @@ def _file_shares(
     members_by_thread: dict[str, list[ParsedMessage]],
     targets: dict[str, Target],
     thread_of: dict[str, str],
+    stored: Stored,
     *,
     dry_run: bool,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], set[str]]:
     """File each account's routed threads into its store, each under its lock.
+
+    A thread takes the thread id of what any store holds of it (``stored``).
 
     Returns each filed store's stats, each busy store (its account, the lock holder's
     pid, how many messages were left), and the ids now durably in a store. A store whose
@@ -860,7 +899,9 @@ def _file_shares(
         target = targets[account]
         try:
             with _lock(target.store_dir, idle=dry_run):
-                got, got_durable = _file_into(target, share, thread_of, dry_run=dry_run)
+                got, got_durable = _file_into(
+                    target, share, thread_of, dry_run=dry_run, also=stored
+                )
         except StoreBusy as exc:
             busy.append({"account": account, "pid": exc.pid, "messages": len(share)})
             continue
@@ -895,14 +936,18 @@ def ingest_routed(
     thread_of = assign_threads(messages)
     members_by_thread = _by_thread(messages, thread_of)
     routed, unrouted = route_threads(members_by_thread, account_for, route_for)
+    stored = _stored(messages, targets)
 
     per_account, busy, durable = _file_shares(
-        routed, members_by_thread, targets, thread_of, dry_run=dry_run
+        routed, members_by_thread, targets, thread_of, stored, dry_run=dry_run
     )
 
-    held = _held_anywhere(
-        [m for tid in unrouted for m in members_by_thread[tid]], targets
-    )
+    held = {
+        mid
+        for tid in unrouted
+        for m in members_by_thread[tid]
+        if (mid := str(m["id"])) in stored.holders
+    }
     trashable, trashed = _trash_sources(
         files_by_id, durable | held, to_trash=to_trash, dry_run=dry_run
     )

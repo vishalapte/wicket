@@ -405,6 +405,59 @@ def test_guard_does_not_count_a_bucket_against_a_mailbox(tmp_path: Path) -> None
     assert "shopping (" not in str(complaint)  # the bucket's count is not a contender
 
 
+def _thread_ids(root: Path, account: str) -> dict[str, object]:
+    return {
+        i: r.get("thread_id")
+        for i, r in load_store(root / account / "manifest").items()
+    }
+
+
+def test_a_reply_filed_by_a_later_run_joins_its_thread(tmp_path: Path) -> None:
+    eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
+    _routed(tmp_path, to_trash=False)
+    _reply(tmp_path / "later", "b", "a", frm=ME, to="them@acme.com", day=7)
+
+    stats = ingest_routed(
+        src=tmp_path / "later",
+        targets={a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS},
+        account_for=_account_for(),
+    )
+    assert stats["added"] == 1
+    assert _thread_ids(tmp_path / "mail", ME) == {
+        "a@test": "a@test",
+        "b@test": "a@test",
+    }
+
+
+def test_a_reply_ingested_into_one_store_joins_its_thread(tmp_path: Path) -> None:
+    eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
+    ingest_folder(
+        src=tmp_path / "src", target=_target(tmp_path), account_for=_account_for()
+    )
+    _reply(tmp_path / "later", "b", "a", frm=ME, to="them@acme.com", day=7)
+
+    ingest_folder(
+        src=tmp_path / "later", target=_target(tmp_path), account_for=_account_for()
+    )
+    assert _thread_ids(tmp_path, ME) == {"a@test": "a@test", "b@test": "a@test"}
+
+
+def test_a_reply_takes_the_thread_id_another_store_holds(tmp_path: Path) -> None:
+    # The parent reached a catch-all and is held in the bucket; your reply is mailbox
+    # mail, so it files in the mailbox, under the parent's thread id. Nothing moves.
+    eml(tmp_path / "src", "a", frm="deals@shop.com", to="one@shop.you.com")
+    _routed(tmp_path, to_trash=False)
+    _reply(tmp_path / "later", "b", "a", frm=ME, to="deals@shop.com", day=7)
+
+    ingest_routed(
+        src=tmp_path / "later",
+        targets={a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS},
+        account_for=_account_for(),
+    )
+    assert _thread_ids(tmp_path / "mail", "shopping") == {"a@test": "a@test"}
+    assert _thread_ids(tmp_path / "mail", ME) == {"b@test": "a@test"}
+
+
 def test_unclaimed_mail_is_left_alone(tmp_path: Path) -> None:
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to="stranger@nowhere.com")
