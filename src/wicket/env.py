@@ -673,7 +673,7 @@ def resolve_wicket_log_path() -> Path:
 #   wicket.end       outcome=refused exit reason cause since lock_pid (error)
 #                                                              errors.refusals
 #   wicket.end       outcome=crashed error at (critical)       excepthook
-#   cron.run, cron.exit  verb args, verb code                  cronjob.sh
+#   cron.run, cron.exit  verb args, verb code                  scripts/cron/cronjob.sh
 #
 # A dry run's events (fetch, catalog, ingest) also carry ``dry_run=true``, and reach
 # ``wicket.log`` alone: a dry run writes no account log. A new log statement adds a row.

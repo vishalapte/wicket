@@ -211,6 +211,9 @@ external_surface:
     - name: 'install_system_deps.sh'
       path: 'scripts/install_system_deps.sh'
       purpose: 'Install system dependencies that cannot be pip-installed (called by make system-deps)'
+    - name: 'cronjob.sh'
+      path: 'scripts/cron/cronjob.sh'
+      purpose: 'The cron job: clear old HALTs, then fetch and ingest --staged for every account, when its switch in ~/.config/wicket/config is on'
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind
@@ -247,7 +250,7 @@ inventory:
       - match: path
         glob: docs/adr/*.md
   - kind: delivered-script
-    describes: One repo-tooling script under scripts/, synced verbatim from racecar and never imported by the package.
+    describes: One script under scripts/, never imported by the package -- repo tooling synced from racecar, or the cron job.
     members_from: external_surface.scripts[].path
     sources:
       - match: path
@@ -311,7 +314,7 @@ Sibling local packages: factotum and meridian are *consumers* of wicket, not dep
 
 ### §2.1 Runtime
 
-One runtime: a **CLI, and the library beneath it**. There is no server, no daemon, and no scheduled job that wicket owns (the owner may drive it from cron or launchd, which is what `--non-interactive` exists for).
+One runtime: a **CLI, and the library beneath it**. There is no server and no daemon. The one scheduled job is `scripts/cron/cronjob.sh`, which the owner's crontab runs to fetch and ingest every account (it is why `--non-interactive` exists).
 
 | Entry point | Form |
 |---|---|
