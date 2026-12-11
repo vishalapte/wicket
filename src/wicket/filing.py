@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from wicket.domains import DOMAIN_RE, expand_domain
+from wicket.env import ADDRESS_RE
 from wicket.message import ThreadMember, earliest
 from wicket.records import Row
 
@@ -90,6 +91,18 @@ def participants(
     return tally
 
 
+def contenders(tally: Counter[str]) -> Counter[str]:
+    """The stores in ``tally`` that may win it: its mailbox accounts, else every store.
+
+    **A mailbox always beats a bucket**, whatever the count: an address aliased to a
+    bucket takes part in a thread, but a bucket wins only when no mailbox does. A store's
+    name says which it is: a mailbox account is named by its address (`env.ADDRESS_RE`),
+    a bucket by a name that is never one (`env.BUCKET_RE`).
+    """
+    mailboxes = Counter({s: n for s, n in tally.items() if ADDRESS_RE.match(s)})
+    return mailboxes or tally
+
+
 def route_threads(
     members_by_thread: Mapping[str, Sequence[ThreadMember]],
     account_for: AccountFor,
@@ -105,7 +118,9 @@ def route_threads(
 
     Two rules, and **the mailbox wins**:
 
-    1. ``account_for`` — the account that took part in the thread, by identity.
+    1. ``account_for`` — the account that took part in the thread, by identity. An
+       address aliased to a bucket takes part too, but in either vote a mailbox
+       account beats every bucket, whatever the count (`contenders`).
     2. ``route_for`` — the counterparty map (`domains.load_domain_routes`), used
        only when no mailbox claims the thread: an order to a burner, a catch-all
        subdomain, a drag-export of a mailbox wicket cannot reach.
@@ -131,7 +146,7 @@ def route_threads(
     for tid, members in members_by_thread.items():
         first = earliest(members)
         for resolve in (account_for, route_for):
-            scored = participants(members, resolve)
+            scored = contenders(participants(members, resolve))
             if scored:
                 first_choice = set(participants([first], resolve))
                 routed.setdefault(_winner(scored, first_choice), []).append(tid)

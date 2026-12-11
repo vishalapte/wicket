@@ -56,6 +56,7 @@ from wicket.env import StoreBusy, require_mail_root, store_lock
 from wicket.exclusions import NOTHING, Excluded, normalize_list_id, sender_excluded
 from wicket.filing import (
     AccountFor,
+    contenders,
     opener,
     participants,
     route_threads,
@@ -210,7 +211,7 @@ def check_account_matches(
     or, under ``--force``, reports), or None when the target is defensible (it leads, it
     ties, or the alias map is too thin to tell).
     """
-    tally = participants(messages, account_for)
+    tally = contenders(participants(messages, account_for))
     if not tally:
         return None
     leader, top = tally.most_common(1)[0]

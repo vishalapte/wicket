@@ -130,7 +130,9 @@ Two rules decide the destination, and **the mailbox wins**:
 1. **The account that took part** — anyone in `From`, `To`, `Cc`, `Delivered-To`,
    or `X-Original-To` that resolves to one of your accounts. The sender counts:
    mail *you sent* is addressed entirely to counterparties, so a
-   recipients-only rule would strand every outbound thread.
+   recipients-only rule would strand every outbound thread. An address you
+   aliased to a bucket takes part too, but a mailbox **always** beats a bucket,
+   whatever the count: the bucket is chosen only when no mailbox takes part.
 2. **A bucket**, only when no mailbox claims the thread — an order to a burner
    address, a catch-all subdomain, a drag-export of a mailbox wicket cannot reach.
 

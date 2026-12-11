@@ -342,6 +342,69 @@ def test_a_wildcard_alias_routes_to_its_bucket(tmp_path: Path) -> None:
     assert by_account == {"shopping": 1}  # a bucket, not a mailbox
 
 
+def _reply(
+    folder: Path, name: str, parent: str, *, frm: str, to: str, day: int
+) -> Path:
+    """Write ``folder/<name>.eml``: a reply to ``<parent@test>`` sent on July ``day``."""
+    path = eml(folder, name, frm=frm, to=to)
+    text = path.read_text(encoding="utf-8")
+    text = text.replace("Mon, 06 Jul", f"{day:02d} Jul").replace(
+        f"From: {frm}", f"In-Reply-To: <{parent}@test>\nFrom: {frm}"
+    )
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_a_mailbox_beats_a_bucket_on_a_tie(tmp_path: Path) -> None:
+    # You wrote to your own catch-all: the bucket and the mailbox both take part once.
+    eml(tmp_path / "src", "a", frm=ME, to="anything@shop.you.com")
+
+    stats = _routed(tmp_path, to_trash=False)
+    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
+    assert by_account == {ME: 1}
+
+
+def test_a_mailbox_beats_a_bucket_whatever_the_count(tmp_path: Path) -> None:
+    # Two messages reach a catch-all aliased to the shopping bucket; you reply once.
+    src = tmp_path / "src"
+    eml(src, "a", frm="deals@shop.com", to="one@shop.you.com")
+    _reply(src, "b", "a", frm="deals@shop.com", to="two@shop.you.com", day=7)
+    _reply(src, "c", "b", frm=ME, to="deals@shop.com", day=8)
+
+    stats = _routed(tmp_path, to_trash=False)
+    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
+    assert by_account == {ME: 3}
+
+
+def test_a_mailbox_beats_a_bucket_in_the_counterparty_vote(tmp_path: Path) -> None:
+    # No account takes part by identity; one counterparty routes to a mailbox, one to a bucket.
+    eml(tmp_path / "src", "a", frm="offers@ikea.com", to="someone@corp.com")
+    routes = {**ROUTES, "corp.com": WORK}
+
+    targets = {a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS}
+    stats = ingest_routed(
+        src=tmp_path / "src",
+        targets=targets,
+        account_for=_account_for(),
+        route_for=_route_for(routes),
+        to_trash=False,
+    )
+    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
+    assert by_account == {WORK: 1}
+
+
+def test_guard_does_not_count_a_bucket_against_a_mailbox(tmp_path: Path) -> None:
+    # The bucket leads the tally two to one, but a mailbox took part, so ME owns it.
+    eml(tmp_path, "a", frm="deals@shop.com", to="one@shop.you.com")
+    _reply(tmp_path, "b", "a", frm="deals@shop.com", to="two@shop.you.com", day=7)
+    _reply(tmp_path, "c", "b", frm=ME, to="deals@shop.com", day=8)
+
+    assert check_account_matches(_parsed(tmp_path), ME, _account_for()) is None
+    complaint = check_account_matches(_parsed(tmp_path), "shopping", _account_for())
+    assert complaint is not None and complaint.facts == {"leader": ME}
+    assert "shopping (" not in str(complaint)  # the bucket's count is not a contender
+
+
 def test_unclaimed_mail_is_left_alone(tmp_path: Path) -> None:
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to="stranger@nowhere.com")
