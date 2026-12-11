@@ -511,13 +511,15 @@ def _resolver() -> tuple[AccountFor, set[str]]:
 def _router(accounts: set[str]) -> AccountFor:
     """Bind `domains.route_of` to the counterparty map, filtered to real stores.
 
-    A route to a bucket you never created resolves to nothing, so the thread
-    stays unrouted instead of conjuring a directory.
+    The domain is folded by ``domain-aliases.json`` first, as `bucket_rows` folds it. A
+    route to a bucket you never created resolves to nothing, so the thread stays
+    unrouted instead of conjuring a directory.
     """
     routes = load_domain_routes(domain_routes_path(env.MAIL_ROOT))
+    aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
 
     def route(address: str) -> str | None:
-        destination = route_of(address, routes)
+        destination = route_of(address, routes, aliases)
         return destination if destination in accounts else None
 
     return route

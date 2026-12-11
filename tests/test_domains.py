@@ -56,7 +56,7 @@ def test_route_of_folds_then_matches_exact_or_wildcard() -> None:
     assert route_of("a@amazon.com", routes, aliases) is None
     assert route_of("a@notdelta.com", routes, aliases) is None
     routes = {"*.delta.com": "travel", "*.t.delta.com": "deals"}
-    assert route_of("a@x.t.delta.com", routes) == "deals"
+    assert route_of("a@x.t.delta.com", routes, {}) == "deals"
 
 
 def test_expand_domain_skips_wildcards() -> None:
@@ -74,7 +74,7 @@ def test_load_accepts_wildcard_alias(tmp_path: Path) -> None:
 
 def test_mixed_case_domain_entries_match(tmp_path: Path) -> None:
     routes = parse_domain_routes({"shopping": ["Example.net"]}, tmp_path / "r.json")
-    assert route_of("a@example.net", routes) == "shopping"
+    assert route_of("a@example.net", routes, {}) == "shopping"
     aliases = parse_domain_aliases(
         {"Example.org": ["t.example.org"]}, tmp_path / "a.json"
     )

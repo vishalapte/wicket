@@ -7,13 +7,14 @@ files an entire export into the wrong mailbox, silently and additively.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-from tests.conftest import eml
+from tests.conftest import eml, mail_root
 from wicket import env
 from wicket.env import account_of
 from wicket.errors import BAD_REQUEST, ApiError
@@ -686,7 +687,7 @@ def test_mail_you_sent_routes_to_the_account_you_sent_it_from(tmp_path: Path) ->
 def _route_for(routes: dict[str, str]) -> AccountFor:
     from wicket.domains import route_of
 
-    return lambda address: route_of(address, routes)
+    return lambda address: route_of(address, routes, {})
 
 
 ROUTES = {"ikea.com": "shopping", "*.thuma.co": "shopping", "shopping": "shopping"}
@@ -726,6 +727,24 @@ def test_a_counterparty_route_matches_a_subdomain(tmp_path: Path) -> None:
     )
     by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
     assert by_account == {"shopping": 1}
+
+
+def test_the_ingest_router_folds_a_subdomain_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The routes list only the primary; domain-aliases.json folds its subdomains into it.
+    mail = mail_root(tmp_path, monkeypatch, "travel")
+    (mail / "domain-routes.json").write_text(
+        json.dumps({"travel": ["example.org"]}), encoding="utf-8"
+    )
+    (mail / "domain-aliases.json").write_text(
+        json.dumps({"example.org": ["*.example.org"]}), encoding="utf-8"
+    )
+    eml(tmp_path / "src", "a", frm="news@mail.example.org", to="someone@example.com")
+
+    result = root_api.ingest_root(src=tmp_path / "src", no_delete=True)
+    assert result["added"] == 1
+    assert len(message_files(mail / "travel" / "messages")) == 1
 
 
 # --- a single .eml is a folder of one -------------------------------------

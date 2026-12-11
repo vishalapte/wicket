@@ -91,18 +91,20 @@ def parse_domain_routes(raw: object, path: Path) -> dict[str, str]:
 
 
 def route_of(
-    address: str, routes: dict[str, str], aliases: dict[str, str] | None = None
+    address: str, routes: dict[str, str], aliases: dict[str, str]
 ) -> str | None:
     """The destination an address's *domain* routes to, or None.
 
     The domain is folded to its primary first (``t.delta.com`` -> ``delta.com``),
     so the routes file lists only primaries and never has to repeat every
-    marketing subdomain that the fold map already knows about. Matched by `_lookup`.
+    marketing subdomain that the fold map already knows about. ``aliases`` is
+    required, so no caller can skip the fold (`load_domain_aliases`). Matched by
+    `_lookup`.
     Unlike `canonical_domain`, an unmatched domain returns None rather than itself:
     nothing claims it.
     """
     _, _, domain = address.strip().lower().partition("@")
-    domain = canonical_domain(domain or address.strip().lower(), aliases or {})
+    domain = canonical_domain(domain or address.strip().lower(), aliases)
     return _lookup(domain, routes)
 
 
