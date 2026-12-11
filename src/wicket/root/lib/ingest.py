@@ -882,20 +882,31 @@ def _file_shares(
     stored: Stored,
     *,
     dry_run: bool,
-) -> tuple[list[dict[str, object]], list[dict[str, object]], set[str]]:
+) -> tuple[list[dict[str, object]], list[dict[str, object]], set[str], set[str]]:
     """File each account's routed threads into its store, each under its lock.
 
-    A thread takes the thread id of what any store holds of it (``stored``).
+    A thread takes the thread id of what any store holds of it (``stored``). A member
+    another store holds (``stored.holders``) is not filed again: it is durable where it
+    is, and nothing archived moves.
 
     Returns each filed store's stats, each busy store (its account, the lock holder's
-    pid, how many messages were left), and the ids now durably in a store. A store whose
-    lock another process holds is skipped.
+    pid, how many messages were left), the ids now durably in a store, and the ids
+    another store held. A store whose lock another process holds is skipped.
     """
     per_account: list[dict[str, object]] = []
     busy: list[dict[str, object]] = []
     durable: set[str] = set()
+    elsewhere: set[str] = set()
     for account in sorted(routed):  # name order: every run takes the locks alike
-        share = [m for tid in routed[account] for m in members_by_thread[tid]]
+        share = []
+        for m in (m for tid in routed[account] for m in members_by_thread[tid]):
+            holders = stored.holders.get(str(m["id"]), set())
+            if holders and account not in holders:
+                elsewhere.add(str(m["id"]))
+            else:
+                share.append(m)
+        if not share:
+            continue
         target = targets[account]
         try:
             with _lock(target.store_dir, idle=dry_run):
@@ -907,7 +918,7 @@ def _file_shares(
             continue
         durable |= got_durable
         per_account.append(got)
-    return per_account, busy, durable
+    return per_account, busy, durable | elsewhere, elsewhere
 
 
 def ingest_routed(
@@ -927,7 +938,8 @@ def ingest_routed(
     is left alone: not filed. With ``to_trash``, the source files of every message
     that is durably in a store are moved to the Trash: what this run filed, and an
     unrouted message a store already holds (``unrouted_held``); the other unrouted
-    keep theirs. A store whose lock another
+    keep theirs. A routed message another store already holds is not filed again
+    (``held_elsewhere``), and its source counts as durable. A store whose lock another
     process holds is skipped: its threads are not filed, their source files are not
     trashed, and ``busy`` names it with the holder's pid.
     """
@@ -938,16 +950,13 @@ def ingest_routed(
     routed, unrouted = route_threads(members_by_thread, account_for, route_for)
     stored = _stored(messages, targets)
 
-    per_account, busy, durable = _file_shares(
+    per_account, busy, durable, elsewhere = _file_shares(
         routed, members_by_thread, targets, thread_of, stored, dry_run=dry_run
     )
 
     held = {
-        mid
-        for tid in unrouted
-        for m in members_by_thread[tid]
-        if (mid := str(m["id"])) in stored.holders
-    }
+        str(m["id"]) for tid in unrouted for m in members_by_thread[tid]
+    } & stored.holders.keys()
     trashable, trashed = _trash_sources(
         files_by_id, durable | held, to_trash=to_trash, dry_run=dry_run
     )
@@ -977,6 +986,7 @@ def ingest_routed(
         "unrouted": sum(len(members_by_thread[tid]) for tid in unrouted),
         "unrouted_threads": len(unrouted),
         "unrouted_held": len(held),
+        "held_elsewhere": len(elsewhere),
         "busy": busy,
         "trashable": trashable,
         "trashed": trashed,

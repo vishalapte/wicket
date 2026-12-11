@@ -242,7 +242,9 @@ class IngestRoot(TypedDict):
     per store in ``accounts``. ``routed`` and ``single`` carry ``files`` (how many were
     read), ``dup`` (in-folder files with
     the bytes of one already read) and ``reused_message_ids`` (in-folder files with its
-    ``Message-ID`` and other bytes: left in place). ``added_by_year`` is keyed by the year
+    ``Message-ID`` and other bytes: left in place). ``routed`` carries ``held_elsewhere``
+    (routed to one store, already held by another: not filed again). ``added_by_year`` is
+    keyed by the year
     as a string. A returned result never names a busy store or an ``unreadable`` file: a
     run that skips one is refused.
     """
@@ -270,6 +272,7 @@ class IngestRoot(TypedDict):
     unrouted: NotRequired[int]
     unrouted_threads: NotRequired[int]
     unrouted_held: NotRequired[int]
+    held_elsewhere: NotRequired[int]
     busy: NotRequired[list[BusyStore]]
     trashable: NotRequired[int]
     trashed: NotRequired[int]

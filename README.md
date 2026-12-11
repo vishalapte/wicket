@@ -151,6 +151,8 @@ reply filed by a later run joins the thread its parent opened. When the parent i
 a bucket and a mailbox takes part in the reply, the mailbox still wins: the reply is filed
 in the mailbox under the parent's `thread_id`, and the thread spans two stores, because
 an archived message never moves. A parent filed after its reply keeps its own `thread_id`.
+A message another store already holds is **not filed again** where its thread is routed:
+it stays where it is, and its source file counts as archived.
 
 Mail nothing claims is **left alone**: not filed, and its source file is not
 trashed unless a store already holds the message. Create a store (`mkdir <mail-root>/travel`) or add a mapping to claim it.

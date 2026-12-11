@@ -208,6 +208,11 @@ def ingest_lines(result: IngestRoot) -> list[str]:
         lines.append(line)
         lines += mismatch_lines(got["subject_mismatches"])
         lines += _filed_lines(got["filed"])
+    if result.get("held_elsewhere"):
+        lines.append(
+            f"  held by another store: {result['held_elsewhere']} message(s), "
+            "not filed again"
+        )
     if result["unrouted"]:
         lines.append(
             f"  left alone: {result['unrouted']} message(s) addressed to no known "
