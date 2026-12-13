@@ -21,12 +21,12 @@ from typing import Any
 from wicket.account import api
 from wicket.account.lib import LinkRefused
 from wicket.account.lib.renderer import plaintext
-from wicket.env import configure_logging
 from wicket.errors import ApiError
 from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.error._packet import packet
 from wicket.lib.renderer import json as json_renderer
+from wicket.log import configure_logging
 from wicket.schema import returns
 
 

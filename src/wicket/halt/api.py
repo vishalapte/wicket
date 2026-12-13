@@ -11,8 +11,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from wicket.env import normalize_account, set_process_account
+from wicket.env import normalize_account
 from wicket.errors import ApiError, refusals
+from wicket.log import set_process_account
 
 from .lib import all_accounts, clear_one, rows, set_one
 from .lib.results import ClearHalt, ClearRow, ListHalt, SetHalt

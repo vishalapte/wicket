@@ -31,10 +31,11 @@ import signal
 import sys
 from pathlib import Path
 
-from wicket.env import ACCOUNT_ENV_VAR, DEFAULT_THREADS, configure_logging
+from wicket.env import ACCOUNT_ENV_VAR, DEFAULT_THREADS
 from wicket.errors import ApiError
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.renderer import json as json_renderer
+from wicket.log import configure_logging
 from wicket.root import api
 from wicket.root.lib.renderer import plaintext
 from wicket.schema import returns
@@ -474,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(signal, "SIGPIPE"):
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     # Progress and refusals go through `logging`: their text to stderr, as printed, and
-    # every event to wicket.log (`env.configure_logging`).
+    # every event to wicket.log (`log.configure_logging`).
     configure_logging()
     return run(
         parser(), argv, refusal=ApiError, error=plaintext.error, listing=_print_commands

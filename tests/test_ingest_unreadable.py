@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
-from tests.conftest import ME, Main, eml
+from tests.conftest import ME, Main, eml, plain
 from wicket import env
 from wicket.root.lib import ingest
 
@@ -101,12 +101,11 @@ def test_a_single_bad_file_is_refused(mail: Path, src: Path, run_cli: RunCli) ->
 def test_each_bad_file_is_logged(src: Path, run_cli: RunCli) -> None:
     _folder(src / "b.eml")
     run_cli(root.main, ["ingest", "--src", str(src)])
-    log = env.resolve_wicket_log_path().read_text(encoding="utf-8")
-    assert (
-        "level=warning event=ingest.file file=b.eml outcome=unreadable "
-        "error=IsADirectoryError\n"
+    log = plain(env.resolve_wicket_log_path().read_text(encoding="utf-8"))
+    assert (  # no file=: a --src file's name is often its message's subject
+        "level=warning event=ingest.file outcome=unreadable error=IsADirectoryError\n"
     ) in log
-    assert "outcome=refused exit=2 reason=unreadable_file\n" in log
+    assert "outcome=refused request=ingest_root exit=2 reason=unreadable_file\n" in log
 
 
 def test_a_busy_store_wins_the_code_and_the_summary_names_both(

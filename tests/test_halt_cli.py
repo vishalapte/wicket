@@ -20,6 +20,7 @@ import pytest
 
 import wicket.__main__ as root
 import wicket.schema
+from tests.conftest import plain
 from wicket import auth, env
 from wicket.errors import ApiError
 from wicket.halt import __main__ as cli
@@ -67,7 +68,7 @@ def _halt(account: str = ME) -> Path:
 
 def _log(account: str = ME) -> list[str]:
     path = _base() / "log" / f"{account}.log"
-    return path.read_text().splitlines() if path.exists() else []
+    return plain(path.read_text()).splitlines() if path.exists() else []
 
 
 def _plant(text: str, account: str = ME, *, hours_old: float = 0.0) -> Path:

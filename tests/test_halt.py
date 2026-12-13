@@ -19,7 +19,8 @@ from typing import cast
 
 import pytest
 
-from wicket import auth, env
+from tests.conftest import plain
+from wicket import auth, env, log
 from wicket.provider import GMAIL, NoProvider
 
 ACCOUNT = "you@gmail.com"
@@ -107,7 +108,7 @@ def _halt_file() -> Path:
 
 def _log() -> str:
     path = _state_base() / "log" / f"{ACCOUNT}.log"
-    return path.read_text() if path.exists() else ""
+    return plain(path.read_text()) if path.exists() else ""
 
 
 def _plant(text: str, *, hours_old: float = 0.0, account: str = ACCOUNT) -> Path:
@@ -212,7 +213,7 @@ def test_the_app_password_reaches_no_log_and_no_terminal(
 ) -> None:
     """Seeded at the prompt, then rejected at login: the password is in neither log
     (the account's, ``wicket.log``) nor on the terminal, though both runs logged."""
-    env.configure_logging()
+    log.configure_logging()
     state.unlink()  # nothing seeded yet; the link names Gmail
     link = tmp_path / "wicket" / "accounts" / ACCOUNT / "imap.json"
     link.parent.mkdir(parents=True)
@@ -353,19 +354,19 @@ def test_halt_and_log_follow_xdg_state_home_in_two_dirs_and_resolving_creates_no
 ) -> None:
     del state
     halt = env.resolve_halt_path("You+tag@Gmail.com")
-    log = env.resolve_log_path("You+tag@Gmail.com")
+    log_file = env.resolve_log_path("You+tag@Gmail.com")
     assert halt == tmp_path / "xdg" / "wicket" / "halt" / ACCOUNT
-    assert log == tmp_path / "xdg" / "wicket" / "log" / f"{ACCOUNT}.log"
-    assert halt.parent != log.parent  # halt and log never share a folder
+    assert log_file == tmp_path / "xdg" / "wicket" / "log" / f"{ACCOUNT}.log"
+    assert halt.parent != log_file.parent  # halt and log_file never share a folder
     assert not (tmp_path / "xdg").exists()
     made = env.resolve_halt_dir(create=True)
     assert made == halt.parent and made.stat().st_mode & 0o777 == 0o700
-    env.append_log(ACCOUNT, "halt.set", cause="one\ntwo")
-    assert log.parent.stat().st_mode & 0o777 == 0o700
-    assert log.stat().st_mode & 0o777 == 0o600
+    log.append_log(ACCOUNT, "halt.set", cause="one\ntwo")
+    assert log_file.parent.stat().st_mode & 0o777 == 0o700
+    assert log_file.stat().st_mode & 0o777 == 0o600
     # one call is one line: the newline is escaped inside the quoted value
-    assert log.read_text().endswith(' event=halt.set cause="one\\ntwo"\n')
-    assert len(log.read_text().splitlines()) == 1
+    assert plain(log_file.read_text()).endswith(' event=halt.set cause="one\\ntwo"\n')
+    assert len(log_file.read_text().splitlines()) == 1
 
 
 def test_a_halt_lives_in_halt_and_its_log_in_log_never_one_dir(state: Path) -> None:

@@ -39,6 +39,7 @@ from .ingest import (
     _parse_eml,
     _row,
     _skip_reason,
+    _unreadable,
     _write_rows,
 )
 
@@ -53,11 +54,13 @@ class _StagedRun:
     (staged, ``.duplicates`` target); the body is read when it is set aside. ``links``:
     fields merged onto existing rows by year shard (a native msgid linked onto an
     archived row, or a copy's ``excluded``). ``sources``: each filed message's staged
-    file.
+    file. ``unreadable``: staged files `_parse_eml` raised on, left staged
+    (`ingest._unreadable`).
     """
 
     unrecognized: list[str] = field(default_factory=list)
     refused: list[str] = field(default_factory=list)
+    unreadable: list[dict[str, object]] = field(default_factory=list)
     # Left staged, by `_skip_reason`: excluded, excluded_lists, excluded_senders.
     skipped: Counter[str] = field(default_factory=Counter)
     archived: int = 0
@@ -72,7 +75,8 @@ def _load_staged(found: list[tuple[Path, str]], run: _StagedRun) -> list[ParsedM
     """Parse each file named as staged (ids and INTERNALDATE off its path); report the rest.
 
     The row's ``date`` is the INTERNALDATE, as catalog writes and shards by it. A
-    second file for one msgid is refused and kept.
+    second file for one msgid is refused and kept. A file that cannot be read or parsed
+    stops nothing: it is recorded as unreadable and left staged, as ``--src`` leaves it.
     """
     messages: list[ParsedMessage] = []
     seen: set[str] = set()
@@ -86,7 +90,13 @@ def _load_staged(found: list[tuple[Path, str]], run: _StagedRun) -> list[ParsedM
             run.refused.append(rel)
             continue
         seen.add(msgid)
-        m = _parse_eml(path, staged.internal_dt)
+        try:
+            m = _parse_eml(path, staged.internal_dt)
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            # No permission, a broken link, or a bug: one file never keeps the rest
+            # from being filed (`ingest._dedup_folder` does the same for --src).
+            run.unreadable.append(_unreadable(path, exc))
+            continue
         m["rel"], m["msgid"], m["thread"] = rel, msgid, staged.thread_id
         m["date"], m["provider"] = staged.internal_dt, provider
         messages.append(m)
@@ -303,6 +313,8 @@ def _staged_into(
         refused=sorted(run.refused),
         unrecognized=run.unrecognized,
     )
+    if run.unreadable:  # the api refuses the run, once the rest is filed
+        stats["unreadable"] = run.unreadable
     if not dry_run:
         _commit_staged(filed, run, target, staging_dir)
     return stats

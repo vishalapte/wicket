@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import argparse
 
-from wicket.env import configure_logging
 from wicket.errors import ApiError
 from wicket.exclude import api
 from wicket.exclude.lib.renderer import plaintext
 from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.renderer import json as json_renderer
+from wicket.log import configure_logging
 from wicket.schema import returns
 
 

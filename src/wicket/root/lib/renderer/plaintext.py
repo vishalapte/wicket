@@ -3,18 +3,15 @@
 Every line this noun's cli prints is written here. Each ``print_<verb>`` takes that verb's
 result and writes it; it reads no store and decides nothing, and it reads the same types
 the api returns, so what it prints cannot drift from them. A diagnostic (a warning, a
-refusal) is a log record, not a print: the stderr handler shows its text as before, and
-a warning's event reaches ``wicket.log`` (`env.configure_logging`). A warning names its
-account from the result where the result has one; otherwise it takes the process account
-the request set.
+refusal) is a message-only log record, not a print: the stderr handler shows its text.
+It logs no event: the api logs each one, so ``wicket.log`` is the same whether the text
+is printed or not (``--json``, or a caller of the api).
 """
 
 from __future__ import annotations
 
 import logging
 from typing import cast
-
-from wicket.env import event
 
 from ..results import (
     AccountCounts,
@@ -70,15 +67,7 @@ def print_catalog(result: CatalogRoot) -> None:
             "(labels: null)"
         )
     if warnings:
-        logger.warning(
-            "\n".join(warnings),
-            extra=event(
-                "catalog.end",
-                parse_skips=result["parse_skips"] or None,
-                label_misses=result["label_misses"] or None,
-                dry_run=result["dry_run"],
-            ),
-        )
+        logger.warning("\n".join(warnings))
 
 
 def fetch_lines(result: FetchRoot) -> list[str]:
@@ -236,8 +225,8 @@ def busy_lines(busy: list[BusyStore]) -> list[str]:
     ]
 
 
-def _print_staged(result: IngestRoot) -> None:
-    """A staged run: what was staged, what was filed where, what was left."""
+def _staged_summary(result: IngestRoot) -> list[str]:
+    """A staged run's counts: what was staged, filed, and left (stdout)."""
     verb = "would file" if result["dry_run"] else "filed"
     by_year = ", ".join(f"{y}:{n}" for y, n in result["added_by_year"].items())
     line = (
@@ -246,7 +235,7 @@ def _print_staged(result: IngestRoot) -> None:
     )
     if by_year:
         line += f" ({by_year})"
-    print(line)
+    lines = [line]
     for count, label in (
         (result["archived"], "already archived (staged copy removed)"),
         (result["duplicates"], "set aside as duplicates"),
@@ -256,29 +245,40 @@ def _print_staged(result: IngestRoot) -> None:
         (result["excluded_senders"], "from an excluded sender, left staged"),
     ):
         if count:
-            print(f"  {count} {label}")
-    for names, label, outcome in (
-        (
-            result["refused"],
-            "refused (a different file is in the way; left staged)",
-            "refused",
-        ),
-        (result["unrecognized"], "not a staged name (left alone)", "unrecognized"),
+            lines.append(f"  {count} {label}")
+    return lines
+
+
+def _staged_left(result: IngestRoot) -> list[str]:
+    """The staged files a run refused or did not recognize, by name (stderr)."""
+    lines: list[str] = []
+    for names, label in (
+        (result["refused"], "refused (a different file is in the way; left staged)"),
+        (result["unrecognized"], "not a staged name (left alone)"),
     ):
         if names:
-            logger.warning("  %s %s:", len(names), label)
-            for name in names:
-                logger.warning(
-                    "    %s",
-                    name,
-                    extra=event(
-                        "ingest.file",
-                        account=result.get("account"),
-                        file=name,
-                        outcome=outcome,
-                        dry_run=result["dry_run"],
-                    ),
-                )
+            lines.append(f"  {len(names)} {label}:")
+            lines += [f"    {name}" for name in names]
+    return lines
+
+
+def staged_lines(result: IngestRoot) -> list[str]:
+    """A staged run's whole summary, as the api says it when it refuses the run."""
+    return [
+        *_staged_summary(result),
+        *unreadable_lines(result.get("unreadable", [])),
+        *_staged_left(result),
+        *mismatch_lines(result["subject_mismatches"]),
+        *_filed_lines(result["filed"]),
+    ]
+
+
+def _print_staged(result: IngestRoot) -> None:
+    """A staged run: what was staged, what was filed where, what was left."""
+    for line in _staged_summary(result):
+        print(line)
+    for line in _staged_left(result):
+        logger.warning(line)
     for line in mismatch_lines(result["subject_mismatches"]):
         print(line)
     for filed in _filed_lines(result["filed"]):
@@ -286,35 +286,13 @@ def _print_staged(result: IngestRoot) -> None:
 
 
 def warn_ingest(result: IngestRoot) -> None:
-    """A ``--src`` run's warnings: the account mismatch ``--force`` overrode, on stderr and
-    logged, and each unreadable file, logged alone (`ingest_lines` names it).
+    """A ``--src`` run's warning on stderr: the account mismatch ``--force`` overrode.
 
-    The api calls this for a run it refuses, `print_ingest` for one it prints.
+    The api calls this for a run it refuses, `print_ingest` for one it prints; the api
+    logs it (``ingest.route``).
     """
     if result.get("warning"):
-        logger.warning(
-            "warning: %s",
-            result["warning"],
-            extra=event(
-                "ingest.route",
-                account=result.get("account"),
-                forced=True,
-                reason="account_mismatch",
-                dry_run=result["dry_run"],
-            ),
-        )
-    for skipped in result.get("unreadable", []):
-        logger.warning(
-            "",
-            extra=event(
-                "ingest.file",
-                account=result.get("account"),
-                file=skipped["file"],
-                outcome="unreadable",
-                error=skipped["error"],
-                dry_run=result["dry_run"],
-            ),
-        )
+        logger.warning("warning: %s", result["warning"])
 
 
 def print_ingest(result: IngestRoot) -> None:

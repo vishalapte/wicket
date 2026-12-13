@@ -33,11 +33,11 @@ from typing import Any, Iterable, Iterator, NamedTuple
 
 from wicket.env import (
     IMAP_TIMEOUT_SECONDS,
-    append_log,
     resolve_halt_dir,
     resolve_halt_path,
     write_secret,
 )
+from wicket.log import append_log, caught
 from wicket.provider import Provider, Search, imap_quote, provider_of
 
 # What an IMAP command raises when it is rejected (``IMAP4.error``, raised by the
@@ -147,7 +147,7 @@ def write_halt(credentials_path: Path, cause: str) -> Halted:
     The HALT is an empty file, made with ``O_EXCL`` like ``touch``: its name is
     the account, its timestamp is when it was set, and present means halted; only
     `clear_halt` removes it. A HALT made here appends ``event=halt.set cause=<cause>``
-    to the account's log (`env.append_log`); one already in force is kept and logs
+    to the account's log (`log.append_log`); one already in force is kept and logs
     nothing. ``cause`` carries no password and no path. A file that cannot be made
     raises.
     """
@@ -281,7 +281,8 @@ def internaldate(meta: bytes) -> datetime | None:
         return None
     try:
         when = datetime.strptime(match.group(1).decode("ascii"), "%d-%b-%Y %H:%M:%S %z")
-    except ValueError:
+    except ValueError as exc:
+        caught(exc)
         return None
     return when.astimezone(timezone.utc)
 

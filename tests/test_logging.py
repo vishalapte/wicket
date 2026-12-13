@@ -1,9 +1,9 @@
-"""The log line and the two logs (`env.LogfmtFormatter`, `env.configure_logging`).
+"""The log line and the two logs (`log.LogfmtFormatter`, `log.configure_logging`).
 
 One formatter writes every line: ``TIME HOST wicket[PID]:`` then logfmt, ``account=``,
 ``level=`` and ``event=`` first. ``wicket.log`` holds every event of every run, however
 it was started; ``<account>.log`` holds the account's durable subset, written by
-`env.append_log`, and the same record reaches both. The terminal keeps its text: a record
+`log.append_log`, and the same record reaches both. The terminal keeps its text: a record
 with no human message prints nothing on stderr. No test here touches a mailbox; the
 state home is a temp dir (conftest).
 """
@@ -25,8 +25,8 @@ from types import TracebackType
 import pytest
 
 import wicket.halt.__main__ as halt_cli
-from tests.conftest import ME
-from wicket import auth, env
+from tests.conftest import ME, plain
+from wicket import auth, env, log
 from wicket.errors import ApiError
 from wicket.manifest import read_index
 from wicket.provider import GMAIL
@@ -52,10 +52,10 @@ def _record(
 
 
 def _body(record: logging.LogRecord) -> str:
-    line = env.LogfmtFormatter().format(record)
+    line = log.LogfmtFormatter().format(record)
     match = HEADER.match(line)
     assert match is not None, line
-    return line[match.end() :]
+    return plain(line[match.end() :])
 
 
 def _state() -> Path:
@@ -64,12 +64,14 @@ def _state() -> Path:
 
 def _wicket_log() -> list[str]:
     path = _state() / "log" / "wicket.log"
-    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    return plain(text).splitlines()
 
 
 def _account_log(account: str = ME) -> list[str]:
     path = _state() / "log" / f"{account}.log"
-    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    return plain(text).splitlines()
 
 
 def _bodies() -> list[str]:
@@ -87,7 +89,7 @@ def _account_of(line: str) -> str:
 
 
 def test_the_header_is_time_to_the_second_with_offset_host_and_program_pid() -> None:
-    line = env.LogfmtFormatter().format(_record(env.event("halt.clear")))
+    line = log.LogfmtFormatter().format(_record(log.event("halt.clear")))
     match = HEADER.match(line)
     assert match is not None, line
     assert match["host"] == socket.gethostname().split(".", 1)[0]
@@ -95,7 +97,7 @@ def test_the_header_is_time_to_the_second_with_offset_host_and_program_pid() -> 
 
 
 def test_account_level_and_event_come_first_then_the_fields_in_order() -> None:
-    record = _record(env.event("fetch.search", account=ME, matched=40, got=23))
+    record = _record(log.event("fetch.search", account=ME, matched=40, got=23))
     assert _body(record) == (
         f"account={ME} level=info event=fetch.search matched=40 got=23"
     )
@@ -103,15 +105,15 @@ def test_account_level_and_event_come_first_then_the_fields_in_order() -> None:
 
 def test_a_field_with_no_value_is_left_out_and_zero_is_a_value() -> None:
     record = _record(
-        env.event("x.y", none=None, empty="", false=False, nothing=[], zero=0)
+        log.event("x.y", none=None, empty="", false=False, nothing=[], zero=0)
     )
     assert _body(record) == "level=info event=x.y zero=0"
 
 
 def test_a_boolean_is_written_only_when_true() -> None:
-    halted = _body(_record(env.event("fetch.end", halted=True)))
+    halted = _body(_record(log.event("fetch.end", halted=True)))
     assert halted.endswith(" halted=true")
-    assert "halted" not in _body(_record(env.event("fetch.end", halted=False)))
+    assert "halted" not in _body(_record(log.event("fetch.end", halted=False)))
 
 
 @pytest.mark.parametrize(
@@ -140,22 +142,22 @@ def test_a_boolean_is_written_only_when_true() -> None:
 def test_a_value_is_quoted_when_it_holds_a_space_an_equals_a_quote_or_a_control(
     value: str, written: str
 ) -> None:
-    body = _body(_record(env.event("x.y", v=value)))
+    body = _body(_record(log.event("x.y", v=value)))
     assert body == f"level=info event=x.y v={written}"
     assert len(body.splitlines()) == 1  # one record, one line, however it is split
 
 
 def test_the_account_is_the_records_own_else_the_process_account_else_none() -> None:
-    assert _body(_record(env.event("x.y"))) == "level=info event=x.y"
-    env.set_process_account(ME)
-    assert _body(_record(env.event("x.y"))) == f"account={ME} level=info event=x.y"
-    own = _record(env.event("x.y", account=WORK))
+    assert _body(_record(log.event("x.y"))) == "level=info event=x.y"
+    log.set_process_account(ME)
+    assert _body(_record(log.event("x.y"))) == f"account={ME} level=info event=x.y"
+    own = _record(log.event("x.y", account=WORK))
     assert _body(own) == f"account={WORK} level=info event=x.y"
 
 
 def test_one_record_gives_the_same_line_in_the_account_log_and_wicket_log() -> None:
-    env.configure_logging()
-    env.append_log(ME, "halt.set", cause="month 2026-03: TimeoutError")
+    log.configure_logging()
+    log.append_log(ME, "halt.set", cause="month 2026-03: TimeoutError")
     assert _account_log()[-1] == _wicket_log()[-1]
     assert _account_log()[-1].endswith(
         f': account={ME} level=info event=halt.set cause="month 2026-03: TimeoutError"'
@@ -175,37 +177,38 @@ def test_wicket_log_is_written_by_a_terminal_run_and_a_cron_run_alike(
     assert capsys.readouterr().err == ""  # stderr shows no logfmt line
     assert _bodies() == [
         f'account={ME} level=info event=halt.set cause="by hand '
-        '(python -m wicket.halt set)"'
+        '(python -m wicket.halt set)"',
+        f"account={ME} level=info event=wicket.end outcome=ok request=set_halt",
     ]
 
 
 def test_wicket_log_is_0600_in_a_0700_dir() -> None:
-    env.configure_logging()
-    logging.getLogger("wicket.test").info("", extra=env.event("x.y"))
-    log = _state() / "log" / "wicket.log"
-    assert log.stat().st_mode & 0o777 == 0o600
-    assert log.parent.stat().st_mode & 0o777 == 0o700
+    log.configure_logging()
+    logging.getLogger("wicket.test").info("", extra=log.event("halt.clear"))
+    log_file = _state() / "log" / "wicket.log"
+    assert log_file.stat().st_mode & 0o777 == 0o600
+    assert log_file.parent.stat().st_mode & 0o777 == 0o700
 
 
 def test_a_failed_wicket_log_write_does_not_stop_the_run(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(logging, "raiseExceptions", False)  # handleError stays quiet
-    env.configure_logging()
+    log.configure_logging()
     (_state() / "log" / "wicket.log").mkdir(parents=True)  # a dir: every open fails
     logger = logging.getLogger("wicket.test")
-    logger.info("first", extra=env.event("x.y"))  # raises nothing
-    logger.info("second", extra=env.event("x.y"))
+    logger.info("first", extra=log.event("halt.clear"))  # raises nothing
+    logger.info("second", extra=log.event("halt.clear"))
     assert capsys.readouterr().err == "first\nsecond\n"  # the run and stderr go on
 
 
 def test_stderr_shows_the_message_and_never_the_event(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    env.configure_logging()
+    log.configure_logging()
     logger = logging.getLogger("wicket.test")
-    logger.info("[plan] 1 year(s)", extra=env.event("catalog.plan", years=1))
-    logger.info("", extra=env.event("fetch.start", **{"pass": "all"}))
+    logger.info("[plan] 1 year(s)", extra=log.event("catalog.plan", years=1))
+    logger.info("", extra=log.event("fetch.start", **{"pass": "all"}))
     logger.warning("a message only")
     assert capsys.readouterr().err == "[plan] 1 year(s)\na message only\n"
     assert _bodies() == [
@@ -215,13 +218,13 @@ def test_stderr_shows_the_message_and_never_the_event(
 
 
 def test_configure_logging_is_idempotent() -> None:
-    env.configure_logging()
-    env.configure_logging()
+    log.configure_logging()
+    log.configure_logging()
     logger = logging.getLogger(env.LOGGER_NAME)
     ours = [
         h
         for h in logger.handlers
-        if isinstance(h, (env.StderrHandler, env.WicketLogHandler))
+        if isinstance(h, (log.StderrHandler, log.WicketLogHandler))
     ]
     assert len(ours) == 2 and logger.level == logging.INFO
 
@@ -230,10 +233,10 @@ def test_each_test_starts_with_no_handler_no_hook_and_no_account() -> None:
     """The conftest fixture undoes what a face's `main` set up in the test before."""
     logger = logging.getLogger(env.LOGGER_NAME)
     assert not any(
-        isinstance(h, (env.StderrHandler, env.WicketLogHandler))
+        isinstance(h, (log.StderrHandler, log.WicketLogHandler))
         for h in logger.handlers
     )
-    assert env.process_account() is None
+    assert log.process_account() is None
 
 
 # --- crashes ------------------------------------------------------------------------
@@ -253,7 +256,7 @@ def test_a_crash_on_the_main_thread_logs_one_line_then_prints_its_traceback(
 ) -> None:
     printed: list[type[BaseException]] = []
     monkeypatch.setattr(sys, "excepthook", lambda kind, _e, _t: printed.append(kind))
-    env.configure_logging()
+    log.configure_logging()
     kind, exc, tb = _crash()
     sys.excepthook(kind, exc, tb)
     assert printed == [AttributeError]  # the hook in place prints today's traceback
@@ -270,7 +273,7 @@ def test_a_keyboard_interrupt_goes_to_the_hook_unlogged(
 ) -> None:
     printed: list[type[BaseException]] = []
     monkeypatch.setattr(sys, "excepthook", lambda kind, _e, _t: printed.append(kind))
-    env.configure_logging()
+    log.configure_logging()
     sys.excepthook(KeyboardInterrupt, KeyboardInterrupt(), None)
     assert printed == [KeyboardInterrupt] and _wicket_log() == []
 
@@ -282,7 +285,7 @@ def test_a_crash_in_a_worker_thread_logs_one_line(
     monkeypatch.setattr(
         threading, "excepthook", lambda args: seen.append(args.exc_type)
     )
-    env.configure_logging()
+    log.configure_logging()
     worker = threading.Thread(target=env.normalize_account, args=(None,))
     worker.start()
     worker.join()
@@ -295,8 +298,8 @@ def test_a_crash_in_a_worker_thread_logs_one_line(
 
 
 def test_a_worker_threads_halt_names_its_own_account(tmp_path: Path) -> None:
-    env.configure_logging()
-    env.set_process_account(WORK)  # what the api set for the run
+    log.configure_logging()
+    log.set_process_account(WORK)  # what the api set for the run
     creds = tmp_path / ME / "imap.json"
     worker = threading.Thread(target=auth.write_halt, args=(creds, "month 2026-03: x"))
     worker.start()
@@ -365,12 +368,15 @@ def test_a_dry_run_writes_no_account_log(
 ) -> None:
     del mail
     monkeypatch.setattr(root_api, "ingest_staged", lambda **_k: _staged_stats())
-    env.configure_logging()
+    log.configure_logging()
     root_api.ingest_root(mail_account=ME, staged=True, dry_run=True)
     assert _account_log() == []
     assert _bodies() == [
         f"account={ME} level=info event=ingest.end added=2 copies=0 excluded=0 "
-        "excluded_lists=0 excluded_senders=0 refused=1 unrecognized=0 dry_run=true"
+        "excluded_lists=0 excluded_senders=0 refused=1 unrecognized=0 dry_run=true",
+        f"account={ME} level=warning event=ingest.file file=t1/m1@20260706T090004Z.eml "
+        "outcome=refused dry_run=true",  # the api logs it, so it is logged under --json
+        f"account={ME} level=info event=wicket.end outcome=ok request=ingest_root",
     ]
 
 
@@ -402,7 +408,7 @@ def test_a_dry_routed_ingest_logs_ingest_end_to_wicket_log_alone(
     mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del mail
-    env.configure_logging()
+    log.configure_logging()
     stats: dict[str, object] = {
         "files": 3,
         "unique": 3,
@@ -426,7 +432,7 @@ def test_a_dry_single_ingest_logs_ingest_end_to_wicket_log_alone(
     mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del mail
-    env.configure_logging()
+    log.configure_logging()
     stats: dict[str, object] = {"account": ME, "added": 2, "skipped": 0}
     monkeypatch.setattr(root_api, "ingest_folder", lambda **_k: stats)
     root_api.ingest(ME, options=root_api.IngestOptions(src=tmp_path, dry_run=True))
@@ -440,7 +446,7 @@ def test_a_busy_routed_ingest_logs_ingest_busy_per_store_then_the_refusal(
     mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del mail
-    env.configure_logging()
+    log.configure_logging()
     stats: dict[str, object] = {
         "files": 2,
         "unique": 2,
@@ -471,7 +477,8 @@ def test_a_busy_routed_ingest_logs_ingest_busy_per_store_then_the_refusal(
     assert _bodies() == [
         f"account={ME} level=warning event=ingest.busy lock_pid=4242 left=1",
         f"account={WORK} level=warning event=ingest.busy left=1",
-        "level=error event=wicket.end outcome=refused exit=2 reason=busy",
+        "level=error event=wicket.end outcome=refused request=ingest_root exit=2 "
+        "reason=busy",
     ]
 
 
@@ -489,7 +496,7 @@ def test_fetch_events_carry_their_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``fetch.search`` from the worker: today's words, ``beyond_max`` only past --max."""
-    env.configure_logging()
+    log.configure_logging()
 
     def discover(*_args: object, **_kw: object) -> tuple[list[Record], int, int]:
         return _records(7), 10, 7
@@ -521,7 +528,7 @@ def test_fetch_plan_and_month_carry_their_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A real pass: three rows over two months, the second month halted."""
-    env.configure_logging()
+    log.configure_logging()
     pending: list[dict[str, object]] = [
         {"month": "2024-01"},
         {"month": "2024-01"},
@@ -576,7 +583,7 @@ def test_catalog_plan_year_and_discover_carry_their_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One year swept, dry and real, then a whole-mailbox sweep of an empty mailbox."""
-    env.configure_logging()
+    log.configure_logging()
     stats = dict.fromkeys(catalog_lib.STAT_KEYS, 0)
     monkeypatch.setattr(catalog_lib, "_sweep_year", lambda **_k: ([], dict(stats)))
     for dry_run in (True, False):

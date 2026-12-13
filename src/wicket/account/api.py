@@ -21,6 +21,7 @@ from pathlib import Path
 import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.env import CREDENTIALS_FILENAME
 from wicket.errors import refusals
+from wicket.log import set_process_account
 
 from .lib import LinkRefused
 from .lib.results import CreateAccount, DeleteAccount, ListAccount
@@ -78,7 +79,7 @@ def create_account(name: str, config: Path, apply: bool = False) -> CreateAccoun
     relative ``config`` is made absolute from the current directory, the folder checked,
     as a relative link target would be read from the account's folder instead.
     """
-    env.set_process_account(_checked(name))
+    set_process_account(_checked(name))
     folder = config.expanduser().absolute()
     target = folder / CREDENTIALS_FILENAME
     link = _link(name)
@@ -110,7 +111,7 @@ def delete_account(name: str, apply: bool = False) -> DeleteAccount:
     account; that name already there is refused, and nothing is moved. No ``imap.json``
     changes nothing; the folder itself is kept.
     """
-    env.set_process_account(_checked(name))
+    set_process_account(_checked(name))
     link = _link(name)
     if link.is_symlink():
         if apply:

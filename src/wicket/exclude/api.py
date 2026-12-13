@@ -25,6 +25,7 @@ from wicket.exclusions import (
     normalize_list_id,
     parse_excluded_lists,
 )
+from wicket.log import set_process_account
 from wicket.maps import Map, add_items, edit, read_map, remove_items
 
 from .lib import rows
@@ -45,7 +46,7 @@ def _account(mail_account: str | None) -> str:
     if mail_account is None:
         return EVERY_ACCOUNT
     account = env.normalize_account(mail_account)
-    env.set_process_account(account)
+    set_process_account(account)
     return account
 
 

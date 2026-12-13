@@ -39,6 +39,9 @@ duplicate it here. Bound by the racecar standards (resolver:
     `root/lib/<verb>.py`; every line the verbs print is in
     `root/lib/renderer/plaintext.py`, and the api calls the same formatters for
     a run that halts or skips a busy store partway, so its summary is said once.
+    The events a run logs beyond its request's end (`ingest.end`, `ingest.file`,
+    `ingest.route`, `catalog.end`, fetch's run events) are `root/lib/events.py`'s,
+    called by the api.
     `report` is read-only (no IMAP, no credentials).
   - `wicket/{alias,store}/`: racecar CLI nouns (`__main__.py` face → `api.py`
     → `lib/`, results in `lib/results.py`, text in `lib/renderer/plaintext.py`).
@@ -62,21 +65,28 @@ duplicate it here. Bound by the racecar standards (resolver:
     in the fix with no fact, raises) and its text is the message, then
     `fix: <the code's fix>` with `<placeholders>` filled from its facts. A message says only what happened; advice is the code's `fix`.
     Every request function in each api's `VERBS` is wrapped in `errors.refusals`,
-    which logs the refusal's event and re-raises. Adding a code is a line in the
+    which logs every request's end (`wicket.end`, `outcome=ok` or `refused`, with
+    `request=` its function's name and `ms=`) and re-raises a refusal. Adding a code is a line in the
     file and a raise that names it; `tests/test_error_codes.py` holds the two in step.
-  - **Logging** (`env`): one formatter, `env.LogfmtFormatter`, writes every log
+  - **Logging** (`log`): one formatter, `log.LogfmtFormatter`, writes every log
     line: `TIME HOST wicket[PID]:` then logfmt, `account=`, `level=`, `event=`
-    (`<verb>.<step>`) first; a field with no value is left out. The events table
-    is in `env` beside it; a new log statement adds a row. Code logs a human
-    message, an event (`extra=env.event(name, **fields)`), or both. Every face's
-    `main` calls `env.configure_logging()`: the stderr handler prints messages as
+    (`<verb>.<step>`), `version=` first; a field with no value is left out.
+    `log.EVENTS` beside it declares every event and its fields; a new log statement
+    adds a row, and `tests/conftest.py` fails a test that logs one undeclared. Code
+    logs a human message, an event (`extra=log.event(name, **fields)`), or both. The
+    layer that does the work logs the event; the renderer prints text only, so the
+    log is the same under `--json`. A failure caught and gone past calls
+    `log.caught(exc)` (`wicket.caught`: the error's type and place, never its text);
+    `tests/test_every_catch_recorded.py` fails on a new `except` that neither raises
+    nor calls it, unless its `REVIEWED` lists it with a reason. Every face's
+    `main` calls `log.configure_logging()`: the stderr handler prints messages as
     the terminal always showed them, and the `wicket.log` handler appends every
     event to `$XDG_STATE_HOME/wicket/log/wicket.log` in every run (best effort).
-    `env.append_log(account, name, **fields)` is the one writer of an account's
+    `log.append_log(account, name, **fields)` is the one writer of an account's
     log (durable: it raises), and hands the same record on to `wicket.log`. The api
-    sets the process account (`env.set_process_account`), which a line with no
+    sets the process account (`log.set_process_account`), which a line with no
     account of its own takes; a module global, so worker threads see it, cleared by
-    `errors.refusals` when each request starts. A dry run's events
+    `errors.refusals` when each request starts (`log.begin_request`). A dry run's events
     carry `dry_run=true` and reach `wicket.log` alone.
   - `filing.py` (package root, one layer above the shared modules): which store a
     thread belongs in (the router, `route_threads`, voting with `participants`), a
@@ -156,7 +166,7 @@ duplicate it here. Bound by the racecar standards (resolver:
   `__main__` → `wicket.root.api` and each noun's `api` → each root verb's
   worker (`wicket.root.lib.<verb>`), the root renderer and each noun's `lib` →
   `wicket.root.lib.results` → `reconcile` → `filing` → shared
-  (`auth`/`domains`/`message`/`manifest`) → `errors` → `env`, `provider` and
+  (`auth`/`domains`/`message`/`manifest`) → `errors` → `log` → `env`, `provider` and
   `records` (the manifest row's one declaration, `Row`), downward only (acyclic).
   The workers and nouns are independent siblings (no cross-imports), but for
   `root.lib.staged`, which files with `root.lib.ingest` one layer below it, beside

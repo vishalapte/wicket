@@ -1,8 +1,9 @@
 """An account with no folder in ~/.config/wicket/accounts is a no-op for fetch and catalog.
 
 Owner, 2026-10-27: "a missing link is a no-op" and "exit code is what matters. print
-nothing". A folder without ``imap.json`` is no no-op (owner, 2026-10-28): it prompts, or
-refuses with exit 2 when it cannot.
+nothing". The run still ends in its one ``wicket.end outcome=ok`` line, as every request
+does (owner, 2026-12-13). A folder without ``imap.json`` is no no-op (owner, 2026-10-28):
+it prompts, or refuses with exit 2 when it cannot.
 """
 
 from __future__ import annotations
@@ -44,7 +45,11 @@ def test_a_missing_link_exits_0_and_prints_nothing(
     out, err = capsys.readouterr()
     assert (code, out, err) == (0, "", "")
     assert list((tmp_path / "wicket").iterdir()) == []  # no folder made in its place
-    assert not (tmp_path / "xdg").exists()  # no HALT, no log line
+    assert not (tmp_path / "xdg" / "wicket" / "halt").exists()  # no HALT
+    assert not (tmp_path / "xdg" / "wicket" / "log" / f"{ME}.log").exists()
+    log = (tmp_path / "xdg" / "wicket" / "log" / "wicket.log").read_text()
+    (line,) = log.splitlines()  # the request's end, and nothing else
+    assert " event=wicket.end " in line and " outcome=ok " in line
 
 
 @pytest.mark.parametrize("verb", ["fetch", "catalog"])

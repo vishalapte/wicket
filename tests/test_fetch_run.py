@@ -22,8 +22,8 @@ import pytest
 
 import wicket.__main__ as root
 import wicket.root.lib.fetch as fetch_lib
-from tests.conftest import ME
-from wicket import auth, env
+from tests.conftest import ME, plain
+from wicket import auth, log
 from wicket.errors import ApiError
 from wicket.manifest import read_index
 from wicket.provider import GMAIL
@@ -43,7 +43,7 @@ def _halt_file() -> Path:
 def _log() -> str:
     """The account's log: where a HALT's cause is kept (the HALT file itself is empty)."""
     path = Path(os.environ["XDG_STATE_HOME"]) / "wicket" / "log" / f"{ME}.log"
-    return path.read_text() if path.exists() else ""
+    return plain(path.read_text()) if path.exists() else ""
 
 
 class FakeConn:
@@ -548,11 +548,11 @@ def test_the_api_runs_years_with_no_filter_and_logs_counts_only(
     stats = root_api.fetch(ME, options=root_api.FetchOptions())
     assert years.years() == [this, this - 1, *range(2022, this - 1)]  # one pass a year
     state = Path(os.environ["XDG_STATE_HOME"]) / "wicket"
-    log = (state / "log" / f"{ME}.log").read_text()
+    text = plain((state / "log" / f"{ME}.log").read_text())
     assert not (state / ME).exists()  # no per-account run dir any more
-    assert f"event=fetch.year year={this} " in log and " downloaded=3 " in log
-    assert "event=fetch.start pass=all" in log and "event=fetch.end" in log
-    for line in log.splitlines():  # no address but the account= value, no path
+    assert f"event=fetch.year year={this} " in text and " downloaded=3 " in text
+    assert "event=fetch.start pass=all" in text and "event=fetch.end" in text
+    for line in text.splitlines():  # no address but the account= value, no path
         rest = line.replace(f" account={ME} ", " ")
         assert "@" not in rest and "/" not in rest, line
     assert stats["halted"] is False
@@ -562,7 +562,7 @@ def _log_bodies(path: Path) -> list[str]:
     """A log's lines without their header: the logfmt part."""
     if not path.exists():
         return []
-    return [line.split(": ", 1)[1] for line in path.read_text().splitlines()]
+    return [plain(line.split(": ", 1)[1]) for line in path.read_text().splitlines()]
 
 
 def test_a_years_run_logs_start_year_and_end_with_their_fields(
@@ -571,8 +571,8 @@ def test_a_years_run_logs_start_year_and_end_with_their_fields(
     del mail
     Years(monkeypatch, {2024: [3]})
     root_api.fetch(ME, options=root_api.FetchOptions(years=[2024]))
-    log = Path(os.environ["XDG_STATE_HOME"]) / "wicket" / "log" / f"{ME}.log"
-    assert _log_bodies(log) == [
+    log_file = Path(os.environ["XDG_STATE_HOME"]) / "wicket" / "log" / f"{ME}.log"
+    assert _log_bodies(log_file) == [
         f"account={ME} level=info event=fetch.start pass=years years=2024",
         f"account={ME} level=info event=fetch.year year=2024 matched=0 candidates=3 "
         "downloaded=3 failed=0 linked=0 got=3",
@@ -584,7 +584,7 @@ def test_a_dry_run_logs_its_events_to_wicket_log_alone_with_dry_run(
     mail: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del mail
-    env.configure_logging()
+    log.configure_logging()
     Years(monkeypatch, {2024: [3]})
     root_api.fetch(ME, options=root_api.FetchOptions(years=[2024], dry_run=True))
     logs = Path(os.environ["XDG_STATE_HOME"]) / "wicket" / "log"

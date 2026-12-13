@@ -66,8 +66,9 @@ from wicket.auth import (
     uid_search,
     visit,
 )
-from wicket.env import DEFAULT_THREADS, event
+from wicket.env import DEFAULT_THREADS
 from wicket.exclusions import normalize_list_id
+from wicket.log import caught, event
 from wicket.manifest import (
     Shard,
     is_held,
@@ -112,7 +113,7 @@ _HEADER_LITERAL_MARKER = f"BODY[{_HEADER_ITEM}]".encode("ascii")
 # A literal's ``{size}`` at the end of the segment that announces it.
 _LITERAL_SIZE_RE = re.compile(rb"\{\d+\}\s*$")
 # Progress, one record per step: a human message for stderr and an event for wicket.log
-# (`env.configure_logging`, which the CLI's `main()` calls).
+# (`log.configure_logging`, which the CLI's `main()` calls).
 logger = logging.getLogger(__name__)
 
 
@@ -166,7 +167,8 @@ def _parse_labels(meta: bytes, item: str) -> list[str] | None:
         return None
     try:
         labels, _ = _sexpr(meta, start + len(item) + 1)
-    except (ValueError, IndexError):
+    except (ValueError, IndexError) as exc:
+        caught(exc)
         return None
     return ["NIL" if label is None else str(label) for label in labels]
 
@@ -259,7 +261,8 @@ def _attachments(meta: bytes) -> list[str] | None:
         tree, _ = _sexpr(meta, match.end() - 1)
         names: list[str] = []
         _part_names(tree, names)
-    except (ValueError, IndexError, RecursionError):  # RecursionError: nested too deep
+    except (ValueError, IndexError, RecursionError) as exc:  # nested too deep
+        caught(exc)
         return None
     return names
 
@@ -582,9 +585,11 @@ def sweep(  # pylint: disable=too-many-arguments
             for year in targets
         }
         for future in as_completed(futures):
-            # A year that failed is re-raised once the finished years are written; a
-            # BaseException that is no Exception is raised at once, by `result()`.
+            # A year that failed is logged, and the first is re-raised once the finished
+            # years are written; a BaseException that is no Exception is raised at once,
+            # by `result()`. `exception()` is the future's stored answer, asked again.
             if isinstance(future.exception(), Exception):
+                caught(cast(Exception, future.exception()), year=futures[future])
                 failure = failure or future.exception()
                 continue
             rows, stats = future.result()

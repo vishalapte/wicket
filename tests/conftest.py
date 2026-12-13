@@ -11,6 +11,7 @@ import imaplib
 import json
 import logging
 import os
+import re
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from wicket import env
+from wicket import env, log
 
 Main = Callable[[list[str] | None], int]
 
@@ -146,14 +147,67 @@ def _no_real_state(
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path_factory.mktemp("state"))
 
 
+def plain(line: str) -> str:
+    """A log line without the two fields that change from run to run or release to
+    release: ``version=`` (the installed wicket) and ``ms=`` (a request's wall time).
+    Tests that pin whole lines compare through it; tests/test_log_every_catch.py checks
+    the two fields themselves."""
+    return re.sub(r" (?:version|ms)=\S+", "", line)
+
+
+class _Records(logging.Handler):
+    """Keep every record the ``wicket`` logger handles."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def undeclared(records: list[logging.LogRecord]) -> list[str]:
+    """Each event or field in ``records`` that `log.EVENTS` does not declare."""
+    found: list[str] = []
+    for record in records:
+        name = getattr(record, "event", None)
+        if not name:
+            continue
+        if name not in log.EVENTS:
+            found.append(f"event {name}")
+            continue
+        fields = getattr(record, "fields", None) or {}
+        found += [f"{name} {k}" for k in fields if k not in log.EVENTS[name]]
+    return found
+
+
+@pytest.fixture(autouse=True)
+def _events_declared() -> Iterator[None]:
+    """Fail a test that logs an event or a field `log.EVENTS` does not declare.
+
+    The handler keeps what the ``wicket`` logger handles at INFO and above while the test
+    runs; it never writes a file. It checks at teardown, never in ``emit``: a raise there
+    would reach the code under test, where a broad ``except`` could swallow it.
+    """
+    logger = logging.getLogger(env.LOGGER_NAME)
+    level = logger.level
+    logger.setLevel(logging.INFO)
+    kept = _Records()
+    logger.addHandler(kept)
+    yield
+    logger.removeHandler(kept)
+    logger.setLevel(level)
+    assert undeclared(kept.records) == []
+
+
 @pytest.fixture(autouse=True)
 def _no_logging_left() -> Iterator[None]:
     """Put wicket's logging back as the test found it.
 
-    A face's ``main`` sets it up (`env.configure_logging`): two handlers on the ``wicket``
+    A face's ``main`` sets it up (`log.configure_logging`): two handlers on the ``wicket``
     logger, its level, and both excepthooks. After each test those handlers are removed,
-    the level and the hooks restored, and the process account cleared, so no test sees
-    another's. `_no_real_state` already points ``wicket.log`` at a temp dir.
+    the level and the hooks restored, and the process account and request cleared, so no
+    test sees another's. `_no_real_state` already points ``wicket.log`` at a temp dir.
     """
     logger = logging.getLogger(env.LOGGER_NAME)
     level = logger.level
@@ -162,9 +216,11 @@ def _no_logging_left() -> Iterator[None]:
     for handler in [
         h
         for h in logger.handlers
-        if isinstance(h, (env.StderrHandler, env.WicketLogHandler))
+        if isinstance(h, (log.StderrHandler, log.WicketLogHandler))
     ]:
         logger.removeHandler(handler)
     logger.setLevel(level)
     sys.excepthook, threading.excepthook = hooks
-    env.set_process_account(None)
+    log._PROCESS.update(  # pylint: disable=protected-access
+        account=None, request=None, start=None
+    )

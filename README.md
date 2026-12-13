@@ -249,7 +249,7 @@ they write; a store another process holds is refused with its pid. `--dry-run` t
 |---|---|
 | `0` | Done. |
 | `1` | Refused, and a retry may pass: the IMAP host could not be reached, or the server returned an error. |
-| `2` | Refused: bad input; credentials missing or unreadable; a HALT is in force, or this run wrote one (stderr names its cause, or when it was set, and its file); another process holds a store's lock (its pid is named); or `ingest --src` skipped a file it could not read (it is named). |
+| `2` | Refused: bad input; credentials missing or unreadable; a HALT is in force, or this run wrote one (stderr names its cause, or when it was set, and its file); another process holds a store's lock (its pid is named); or `ingest` skipped a file it could not read (it is named). |
 
 Every refusal on stderr ends with a `fix:` line, what to do about it (a HALT's names
 `python -m wicket.halt clear --mail-account <account>`). Each refusal has a code; the codes,
@@ -326,9 +326,11 @@ is a different message: it is not filed, keeps its file, and is listed in the su
 
 **One bad file does not stop the rest.** A file that cannot be read (no permission, a folder
 named `x.eml`, a broken link) is skipped: it is not filed, keeps its place, and is named in the
-summary with the reason. The rest is filed, and the run exits 2 (`unreadable_file`). A malformed
-message is no such file: `catalog`, `fetch` and `ingest` read a header they cannot parse as
-plain text, or as empty, and the message is filed.
+summary with the reason. The rest is filed, and the run exits 2 (`unreadable_file`).
+`ingest --staged` does the same: an unreadable staged file stays in `staging/`, and every run
+that reads it exits 2 until it is fixed or moved. A malformed message is no such file:
+`catalog`, `fetch` and `ingest` read a header they cannot parse as plain text, or as empty, and
+the message is filed; each header they could not parse is logged (`wicket.caught`).
 
 | Flag | Meaning |
 |---|---|
@@ -545,8 +547,13 @@ The header is the time to the second with its offset, the host, and `wicket[pid]
 `account=` (left out where none applies), `level=`, and `event=`, which is `<verb>.<step>`:
 the verb that ran and the place in the run it reached (`fetch.search`, `ingest.end`,
 `halt.set`). A field with no value is left out; a value with a space, `=`, `"` or a control
-character is quoted. A refusal is `event=wicket.end outcome=refused exit=<n> reason=<code>`;
-a crash is `outcome=crashed` with the error and where in wicket it happened.
+character is quoted. `version=` follows `event=` on every line: the installed wicket that
+wrote it. Every run ends in one `event=wicket.end` line naming the request (`request=`, the
+api function) and its wall time (`ms=`): `outcome=ok`, `outcome=refused exit=<n>
+reason=<code>`, or `outcome=crashed` with the error and where in wicket it happened. A run
+with no `wicket.end` was interrupted or killed. A failure wicket catches and goes past (a
+header it cannot read, a year or month that fails) is `event=wicket.caught error=<type>
+at=<file:line>`: the error's type and its place, never its text.
 
 `wicket.log` holds every event of every run. `<account>.log` beside it holds the account's
 durable subset: fetch's start, years and end, `ingest.end`, and each HALT set and cleared.

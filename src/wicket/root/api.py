@@ -25,7 +25,7 @@ messages/staging/store/credential paths, turns the one filter given (``domains``
 ``interactive``), and dispatches into `lib.fetch.download` (a filter: one pass) or
 `lib.fetch.download_years` (no filter: every year until throttled). A real run holds the
 store's lock (`env.store_lock`) and appends counts and years, never subjects, addresses
-or paths, to the account's log (`env.append_log`: ``log/<account>.log`` under
+or paths, to the account's log (`log.append_log`: ``log/<account>.log`` under
 ``$XDG_STATE_HOME/wicket``), as events (``fetch.start``, ``fetch.year``, ``fetch.end``).
 The read-side helper `held_messages` (no IMAP, no credentials) lives here too.
 
@@ -44,10 +44,10 @@ has two, and the default is the safe one:
   ``--mail-account`` is a destination, not a filter, so the worker refuses when the
   folder is plainly addressed to a different account (``force`` overrides).
 
-A run that files appends ``ingest.end`` to each account it filed to (`env.append_log`).
+A run that files appends ``ingest.end`` to each account it filed to (`log.append_log`).
 
 Every request function (`VERBS`) is wrapped in `errors.refusals`, which logs each
-refusal's event, and sets the process account (`env.set_process_account`) to the account
+refusal's event, and sets the process account (`log.set_process_account`) to the account
 it names, then to the account it resolves (`_resolve`), so every log line of the run
 names it.
 """
@@ -82,8 +82,6 @@ from wicket.env import (
     account_dirs,
     account_folders,
     account_of,
-    append_log,
-    event,
     known_accounts,
     load_account_aliases,
     normalize_account,
@@ -94,7 +92,6 @@ from wicket.env import (
     resolve_staging_dir,
     resolve_state_dir,
     resolve_store_dir,
-    set_process_account,
     store_lock,
 )
 from wicket.errors import ApiError, refusals, refused, refusing
@@ -109,6 +106,7 @@ from wicket.exclusions import (
     senders_for,
 )
 from wicket.filing import AccountFor, build_domain_query
+from wicket.log import event, set_process_account
 from wicket.manifest import (
     latest_shard_year,
     load_store,
@@ -119,6 +117,14 @@ from wicket.records import Row
 
 from .lib import report as report_lib
 from .lib.catalog import sweep
+from .lib.events import (
+    ingest_end,
+    log_catalog,
+    log_ingest,
+    run_log,
+    src_end,
+    staged_end,
+)
 from .lib.fetch import COUNT_KEYS, FetchRun, RunHooks, download, download_years
 from .lib.ingest import Target, ingest_folder, ingest_routed
 from .lib.renderer.plaintext import (
@@ -126,6 +132,7 @@ from .lib.renderer.plaintext import (
     fetch_lines,
     halt_text,
     ingest_lines,
+    staged_lines,
     warn_ingest,
 )
 from .lib.results import (
@@ -353,23 +360,6 @@ def _excluded(account: str, state_dir: Path | None = None) -> Excluded:
     )
 
 
-def _run_log(account: str, dry_run: bool) -> Callable[..., None]:
-    """Where a fetch run's events go: ``log(name, **fields)``.
-
-    A real run appends each to the account's log (`env.append_log`), which hands it on to
-    ``wicket.log``; a dry run writes no account log, so its events reach ``wicket.log``
-    alone, each with ``dry_run=true``.
-    """
-
-    def log(name: str, **fields: object) -> None:
-        if dry_run:
-            logger.info("", extra=event(name, account=account, **fields, dry_run=True))
-        else:
-            append_log(account, name, **fields)
-
-    return log
-
-
 def _summary(stats: dict[str, object]) -> dict[str, object]:
     """The run's closing event's fields: counts, and whether it halted (never the HALT's
     text)."""
@@ -431,7 +421,7 @@ def fetch(
         excluded_senders=excluded.senders,
         threads=options.threads,
     )
-    log = _run_log(resolved, options.dry_run)
+    log = run_log(resolved, options.dry_run)
     lock: AbstractContextManager[None] = (
         nullcontext() if options.dry_run else store_lock(store)
     )
@@ -535,46 +525,13 @@ def _target(account: str, options: IngestOptions) -> Target:
     )
 
 
-def _staged_end(stats: dict[str, object]) -> dict[str, object]:
-    """A staged run's ``ingest.end`` fields: the counts the staged worker returns, never
-    ``filed``'s paths. It returns no ``skipped``; ``archived`` and ``duplicates`` are
-    not logged (the plan's row does not name them)."""
-    refused_names = cast(list[str], stats.get("refused") or [])
-    unrecognized = cast(list[str], stats.get("unrecognized") or [])
-    return {
-        "added": stats.get("added"),
-        "copies": stats.get("copies"),
-        "excluded": stats.get("excluded"),
-        "excluded_lists": stats.get("excluded_lists"),
-        "excluded_senders": stats.get("excluded_senders"),
-        "refused": len(refused_names),
-        "unrecognized": len(unrecognized),
-    }
-
-
-def _src_end(stats: dict[str, object]) -> dict[str, object]:
-    """A ``--src`` run's ``ingest.end`` fields for one account: its own counts."""
-    return {"added": stats.get("added"), "skipped": stats.get("skipped")}
-
-
-def _ingest_end(account: str, dry_run: bool, fields: dict[str, object]) -> None:
-    """``ingest.end`` for one account: to its log (`env.append_log`, and on to
-    ``wicket.log``), or for a dry run to ``wicket.log`` alone with ``dry_run=true``."""
-    if dry_run:
-        logger.info(
-            "", extra=event("ingest.end", account=account, **fields, dry_run=True)
-        )
-    else:
-        append_log(account, "ingest.end", **fields)
-
-
 def ingest(account: str | None = None, *, options: IngestOptions) -> dict[str, object]:
     """File the new ``.eml`` under ``options.src`` (routed or into one account), or staged.
 
     With ``options.staged``, ``account`` resolves as every verb resolves it
     (`env.resolve_account`) and that one store's staged mail is filed. A run that is no
     dry run appends ``ingest.end`` to the log of each account it filed to; a dry run
-    logs the same events to ``wicket.log`` alone, with ``dry_run=true`` (`_ingest_end`).
+    logs the same events to ``wicket.log`` alone, with ``dry_run=true`` (`ingest_end`).
     """
     account_for, accounts = _resolver()
 
@@ -586,7 +543,7 @@ def ingest(account: str | None = None, *, options: IngestOptions) -> dict[str, o
             duplicates_dir=resolve_duplicates_dir(resolved),
             dry_run=options.dry_run,
         )
-        _ingest_end(resolved, options.dry_run, _staged_end(stats))
+        ingest_end(resolved, options.dry_run, staged_end(stats))
         return stats
     src = options.src
     assert src is not None  # IngestOptions: exactly one of src / staged
@@ -600,7 +557,7 @@ def ingest(account: str | None = None, *, options: IngestOptions) -> dict[str, o
             to_trash=options.to_trash,
         )
         for got in cast(list[dict[str, object]], stats["accounts"]):
-            _ingest_end(str(got["account"]), options.dry_run, _src_end(got))
+            ingest_end(str(got["account"]), options.dry_run, src_end(got))
         return stats
 
     resolved = _resolve(account)
@@ -612,7 +569,7 @@ def ingest(account: str | None = None, *, options: IngestOptions) -> dict[str, o
         force=options.force,
         to_trash=options.to_trash,
     )
-    _ingest_end(resolved, options.dry_run, _src_end(stats))
+    ingest_end(resolved, options.dry_run, src_end(stats))
     return stats
 
 
@@ -691,6 +648,7 @@ def catalog_root(  # pylint: disable=too-many-arguments
         return {"account_linked": False, "dry_run": dry_run}  # a no-op, silent
     except (ValueError, StoreBusy, AuthError, imaplib.IMAP4.error) as exc:
         raise _refused(exc) from exc
+    log_catalog(stats, dry_run)
     # In the type's key order, so the JSON prints its keys as the type declares them.
     keys = [k for k in CatalogRoot.__annotations__ if k in stats]
     return cast(
@@ -934,9 +892,11 @@ def ingest_root(  # pylint: disable=too-many-arguments
 
     A routed run that skips a store another process holds is refused: the ``ApiError``
     says what it filed, then each busy store; each busy store is logged
-    (``ingest.busy``, under that store's account). A ``--src`` run that skips a file it
-    cannot read is refused the same way, once the rest is filed: the summary names each
-    file, and each is logged (``ingest.file``). A run that skips both is ``busy``.
+    (``ingest.busy``, under that store's account). A run that skips a file it cannot read,
+    ``--src`` or ``--staged``, is refused the same way, once the rest is filed: the
+    summary names each file, and each is logged (``ingest.file``). A run that skips both
+    is ``busy``. Every warning's event is logged here (`log_ingest`), never by the
+    renderer, so the log is the same with or without ``--json``.
     """
     _named(mail_account)
     if staged:
@@ -965,6 +925,7 @@ def ingest_root(  # pylint: disable=too-many-arguments
             **_ingest_stats(stats),
         },
     )
+    log_ingest(result)
     if result.get("busy") or result.get("unreadable"):
         warn_ingest(
             result
@@ -984,7 +945,8 @@ def ingest_root(  # pylint: disable=too-many-arguments
             "\n".join([*ingest_lines(result), *busy_lines(result["busy"])]), "busy"
         )
     if result.get("unreadable"):
-        raise ApiError("\n".join(ingest_lines(result)), "unreadable_file")
+        lines = staged_lines(result) if staged else ingest_lines(result)
+        raise ApiError("\n".join(lines), "unreadable_file")
     return result
 
 

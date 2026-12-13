@@ -18,7 +18,8 @@ import pytest
 
 import wicket
 import wicket.halt.__main__ as halt_cli
-from wicket import auth, env, errors
+from tests.conftest import plain
+from wicket import auth, env, errors, log
 from wicket.provider import NoProvider
 from wicket.root import api as root_api
 from wicket.root.lib.ingest import AccountMismatch
@@ -245,10 +246,10 @@ def test_each_reason_reaches_wicket_end_with_the_files_exit_code(
     with pytest.raises(errors.ApiError):
         request()
     (record,) = [r for r in caplog.records if getattr(r, "event", None)]
-    line = env.LogfmtFormatter().format(record)
+    line = plain(log.LogfmtFormatter().format(record))
     exit_code = errors.CODES[reason].exit
     assert line.endswith(
-        f": account={ME} level=error event=wicket.end outcome=refused "
+        f": account={ME} level=error event=wicket.end outcome=refused request=request "
         f"exit={exit_code} reason={reason} lock_pid=42"
     )
     assert record.getMessage() == ""  # event only: the face prints the text
@@ -271,20 +272,20 @@ def test_each_request_starts_with_no_process_account() -> None:
 
     @errors.refusals
     def names(account: str) -> str | None:
-        env.set_process_account(account)
-        return env.process_account()
+        log.set_process_account(account)
+        return log.process_account()
 
     @errors.refusals
     def names_none() -> str | None:
-        return env.process_account()
+        return log.process_account()
 
     @errors.refusals
     def refused() -> None:
-        env.set_process_account(ME)
+        log.set_process_account(ME)
         raise errors.ApiError("refused")
 
     assert names(ME) == ME
-    assert env.process_account() == ME  # kept after the request returns
+    assert log.process_account() == ME  # kept after the request returns
     assert names_none() is None  # a request that names no account carries none
     with pytest.raises(errors.ApiError):
         refused()

@@ -44,6 +44,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
 from typing import NamedTuple, ParamSpec, TypedDict, TypeVar
 
+from wicket.log import caught
 from wicket.provider import Provider
 from wicket.records import Row
 
@@ -79,12 +80,14 @@ def or_else(default: T, read: Callable[P, T], *args: P.args, **kwargs: P.kwargs)
     For Python's email package on text a sender wrote, and nothing else. It raises
     ``IndexError`` on ``Cc: "``, ``AttributeError`` on ``From: group:;x``,
     ``HeaderParseError`` on a bad encoded-word, ``RecursionError`` on deep nesting: the
-    types are no contract, so every one is caught here, once. One malformed message must
-    never stop the verb that reads it.
+    types are no contract, so every one is caught here, once, and logged (`log.caught`) with
+    the read's own name: its place is message.py's line when the read is the stdlib's.
+    One malformed message must never stop the verb that reads it.
     """
     try:
         return read(*args, **kwargs)
-    except Exception:  # pylint: disable=broad-exception-caught
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        caught(exc, read=read.__qualname__)
         return default
 
 
@@ -206,7 +209,8 @@ def sent_date(header: object) -> datetime | None:
         TypeError,
         ValueError,
         OverflowError,
-    ):  # OverflowError: a year past 9999 in UTC
+    ) as exc:  # OverflowError: a year past 9999 in UTC
+        caught(exc)
         return None
 
 
@@ -287,7 +291,8 @@ def _decode_2231(value: str) -> str:
     charset, _, text = value.split("'", 2) if value.count("'") >= 2 else ("", "", value)
     try:
         return urllib.parse.unquote_to_bytes(text).decode(charset or "utf-8", "replace")
-    except LookupError:  # an unknown charset: the bytes as UTF-8
+    except LookupError as exc:  # an unknown charset: the bytes as UTF-8
+        caught(exc)
         return urllib.parse.unquote_to_bytes(text).decode("utf-8", "replace")
 
 
@@ -423,7 +428,8 @@ def _is_ingest_copy(
         return False
     try:
         return datetime.fromisoformat(str(row.get("date", ""))) == sent
-    except ValueError:
+    except ValueError as exc:
+        caught(exc)
         return False
 
 
@@ -475,7 +481,8 @@ def conversation_key(msg: email.message.Message) -> str | None:
         return None
     try:
         decoded = base64.b64decode(raw)
-    except (ValueError, binascii.Error):
+    except (ValueError, binascii.Error) as exc:
+        caught(exc)
         return None
     return decoded[:22].hex() if len(decoded) >= 22 else None
 

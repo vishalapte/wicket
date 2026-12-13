@@ -60,8 +60,9 @@ from wicket.auth import (
     visit,
     write_halt,
 )
-from wicket.env import DEFAULT_THREADS, event
+from wicket.env import DEFAULT_THREADS
 from wicket.exclusions import SenderRule, sender_excluded
+from wicket.log import caught, event
 from wicket.manifest import (
     Shard,
     StoreIndex,
@@ -97,7 +98,7 @@ BATCH_SIZE = 500  # UIDs per IMAP FETCH; bounds memory + command size.
 BODY_SLICE_MESSAGES = 100
 BODY_SLICE_BYTES = 200_000_000
 # Progress, one record per step: a human message for stderr and an event for wicket.log
-# (`env.configure_logging`, which the CLI's `main()` calls).
+# (`log.configure_logging`, which the CLI's `main()` calls).
 logger = logging.getLogger(__name__)
 
 
@@ -482,6 +483,7 @@ def _month_worker(
         # A refusal with no HALT (no network, a timeout) or a bug: the months are
         # skipped and the run ends on it once every worker is done, so no worker dies
         # silently and the main thread never waits on one.
+        caught(exc)
         refused = exc
     try:
         while True:
@@ -500,11 +502,13 @@ def _month_worker(
                     )
                 )
             except IMAP_FAILURES as exc:
+                caught(exc, month=month)
                 halt = throttle_halt(credentials_path, f"month {month}", exc)
                 results_q.put(_Month(month, written, halt=halt))
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 # Not an IMAP failure (a disk error, a bug), but still a failed month:
                 # it HALTs like any other, and the result is posted so nothing hangs.
+                caught(exc, month=month)
                 halt = write_halt(
                     credentials_path,
                     f"month {month} failed: {type(exc).__name__}",

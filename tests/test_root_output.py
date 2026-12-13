@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
-from tests.conftest import ME
+from tests.conftest import ME, plain
 from wicket import auth, env
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
@@ -87,7 +87,7 @@ def _logged(tmp_path: Path) -> list[str]:
     """wicket.log's lines, each without its header: what the run logged as events."""
     path = tmp_path / "xdg" / "wicket" / "log" / "wicket.log"
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    return [line.split(": ", 1)[1] for line in lines]
+    return [plain(line.split(": ", 1)[1]) for line in lines]
 
 
 def _busy_text(mail: Path, account: str = ME) -> str:
@@ -170,7 +170,8 @@ def test_catalog_warnings(
     )
     # One event for both lines; it takes the process account the request set.
     assert _logged(tmp_path) == [
-        f"account={ME} level=warning event=catalog.end parse_skips=2 label_misses=1"
+        f"account={ME} level=warning event=catalog.end parse_skips=2 label_misses=1",
+        f"account={ME} level=info event=wicket.end outcome=ok request=catalog_root",
     ]
 
 
@@ -693,6 +694,7 @@ def test_ingest_single_with_a_warning(
         f"account={ME} level=info event=ingest.end added=2 skipped=0",
         f"account={ME} level=warning event=ingest.route forced=true "
         "reason=account_mismatch",
+        f"account={ME} level=info event=wicket.end outcome=ok request=ingest_root",
     ]
 
 
@@ -750,10 +752,10 @@ def test_ingest_staged_refused_and_unrecognized(
         "excluded_lists=0 excluded_senders=0 refused=1 unrecognized=2 dry_run=true",
         f"account={ME} level=warning event=ingest.file "
         "file=t1/m1@20260706T090004Z.eml outcome=refused dry_run=true",
-        f"account={ME} level=warning event=ingest.file file=notes.txt "
-        "outcome=unrecognized dry_run=true",
-        f"account={ME} level=warning event=ingest.file file=t2/odd.eml "
-        "outcome=unrecognized dry_run=true",
+        # An unrecognized file carries no file=: its name is no staged name.
+        f"account={ME} level=warning event=ingest.file outcome=unrecognized dry_run=true",
+        f"account={ME} level=warning event=ingest.file outcome=unrecognized dry_run=true",
+        f"account={ME} level=info event=wicket.end outcome=ok request=ingest_root",
     ]
 
 

@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from importlib import resources
 from typing import NamedTuple, ParamSpec, TypeVar
 
-from wicket.env import event, set_process_account
+from wicket.log import begin_request, event, request_end
 
 CODES_FILENAME = "error-codes.jsonl"
 
@@ -141,39 +141,51 @@ def refusing(*kinds: type[Exception]) -> Iterator[None]:
 
 
 def refusals(func: Callable[P, R]) -> Callable[P, R]:
-    """Wrap an api request function: an ``ApiError`` it raises is logged, then re-raised.
+    """Wrap an api request function: its end is logged, once, as ``wicket.end``.
 
-    The log record is event-only (``wicket.end outcome=refused`` with the exit, the code
-    and the facts a log tool needs), so it reaches ``wicket.log`` and never the terminal,
-    where the face prints the refusal's own text. Every surface calls the api, so every
-    surface's refusals are logged here, once. Each request starts with the process
-    account cleared (`env.set_process_account`), so a long-lived process never carries
-    one request's account into the next. It is not cleared at the end: the renderer's
-    events after the request returns, and the excepthook's ``wicket.end
-    outcome=crashed`` line after a crash, still name it.
+    A return logs ``outcome=ok``; an ``ApiError`` logs ``outcome=refused`` with the exit,
+    the code and the facts a log tool needs, then is re-raised. Each line names the
+    request (the function's own name) and its wall time in ``ms``. The records are
+    event-only, so they reach ``wicket.log`` and never the terminal, where the face prints
+    the result or the refusal's own text. Every surface calls the api, so every surface's
+    requests are logged here. Each request starts with the process account cleared
+    (`log.begin_request`), so a long-lived process never carries one request's account
+    into the next. It is not cleared at the end: the excepthook's ``wicket.end
+    outcome=crashed`` line after a crash still names it, and the request.
     """
 
     @functools.wraps(func)
     def request(*args: P.args, **kwargs: P.kwargs) -> R:
-        set_process_account(None)
+        begin_request(func.__name__)
         try:
-            return func(*args, **kwargs)
+            result = func(*args, **kwargs)
         except ApiError as exc:
             facts = exc.facts
             account = facts.get("account")
+            end = request_end()
             logger.error(
                 "",
                 extra=event(
                     "wicket.end",
                     account=None if account is None else str(account),
                     outcome="refused",
+                    request=end["request"],
                     exit=exc.exit_code,
                     reason=exc.reason,
                     cause=facts.get("cause"),
                     since=facts.get("since"),
                     lock_pid=facts.get("lock_pid"),
+                    ms=end["ms"],
                 ),
             )
             raise
+        end = request_end()
+        logger.info(
+            "",
+            extra=event(
+                "wicket.end", outcome="ok", request=end["request"], ms=end["ms"]
+            ),
+        )
+        return result
 
     return request
