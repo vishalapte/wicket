@@ -5,13 +5,12 @@ generator:
   version: "0.99.3"
 target:
   repo: wicket
-  date: 2026-09-04
+  date: 2026-12-14
   version: "0.23.1"
 bundle:
   - WICKET.md
   - WICKET-DOSSIER.md
 external_paths:
-  - provider.py                          # Phase 2; the MailProvider seam does not exist yet
   - imap.json                            # the credential file, outside the tree under the state dir
   - log/wicket.log                       # the run log, outside the tree under the state dir
   - myaccount.google.com/apppasswords    # where a Gmail app password is minted
@@ -26,8 +25,8 @@ Every enumeration — verbs, entities, relationships, delivered scripts — live
 
 ## What it is, and who it is for
 
-wicket archives a personal mailbox to local `.eml` files, filed by counterparty
-domain, and keeps a queryable record of what it has seen and what it holds. The
+wicket archives a personal mailbox to local `.eml` files, one file per message
+under its store by month, and keeps a queryable record of what it has seen and what it holds. The
 user is one person with their own mail and their own machine; there is no
 multi-tenant story, no server, and no cloud project. It is a standalone,
 stdlib-only library that two other private repos (factotum, meridian) consume as
@@ -65,14 +64,14 @@ indexes over the same messages drift, and nothing tells you which one is wrong.
 Six kinds, described here at the level of kind; the dossier names the members.
 
 A **store** is one directory holding everything about one destination: its
-manifest and its archive. A store is either an **account** (a real mailbox, with
+manifest and its messages. A store is either an **account** (a real mailbox, with
 credentials, that can be swept) or a **bucket** (a topical destination with no
 mailbox behind it — `travel`, `shopping`). A **message** is one row in a
 manifest shard, keyed by a provider-neutral key derived from `Message-ID`. A
 **thread** is a conversation reconstructed from headers, never from subject
-matching, and it is the unit of both filing and routing. A **filing domain** is
-the counterparty's domain, which decides the folder; it is derived, never stored
-as truth. **Identities** is the set of addresses that are *you* — a membership
+matching, and it is the unit of routing. A message's one file is
+`<store>/messages/YYYY/MM/<stem>.eml`, named by a hash of its key and dated by
+its send date. **Identities** is the set of addresses that are *you* — a membership
 test rather than a list, because a catch-all cannot be enumerated.
 
 ## The subsystems
@@ -91,8 +90,7 @@ shard's untouched rows serialize byte-identically — so any verb can merge into
 shard without disturbing what was already there, and a re-run is a no-op.
 
 **What it catches.** Divergence between the mailbox and the disk: a row marked
-held whose file is gone, a message that has left the mailbox, a domain folder
-that disagrees with the row.
+held whose file is gone, and a message that has left the mailbox.
 
 **What it does NOT catch.** It cannot tell you a message was *modified* in the
 mailbox — headers are re-observed, bodies are not re-fetched once held. It has
@@ -119,26 +117,25 @@ message is large, or an attachment exists, beyond what the headers say. It
 grades the mailbox's *current* state only: a message that arrived and was
 deleted between two sweeps is invisible to both.
 
-### fetch — settlement
+### fetch — getting the bodies
 
 **Why it exists.** The point of the archive is files you can open without a
 network, a provider, or an account that still exists.
 
-**What it covers.** Downloading full RFC822 bodies for matching threads into
-`<domain>/<YYYY-MM>/`, and recording where each landed.
+**What it covers.** Downloading full RFC822 bodies for matching messages into the
+store's `staging/`, filing nothing; `ingest --staged` files them. With no filter it
+gets everything not yet got and not excluded, year by year, until the provider
+throttles.
 
-**Why that matters.** Filing by counterparty domain rather than by date or
-label makes the archive browsable by the question people actually ask of old
-mail — everything from this company.
+**Why that matters.** Getting and filing are separate jobs: a run that is throttled
+or stopped leaves bodies in staging, never a half-filed store, and the one filer
+applies one set of rules to fetched and exported mail alike.
 
-**What it catches.** A thread whose counterparty resolves to a domain gets one
-folder, and a reply that arrives months later joins it rather than starting a
-second one.
+**What it catches.** A message already got (filed, staged, excluded, or set aside
+as a duplicate) is never downloaded again, so a re-run costs only what is new.
 
-**What it does NOT catch.** Mail with no resolvable counterparty (several
-external parties, or none) has no natural home and lands unfiled; the fix is an
-owner-authored map, not a cleverer rule. Selection is per provider query today,
-so a Fastmail-shaped query does not exist yet.
+**What it does NOT catch.** Selection is per provider query today: Fastmail takes
+no `--query` or `--domains` until the portable query compiler exists.
 
 ### ingest — the offline path
 
@@ -146,10 +143,10 @@ so a Fastmail-shaped query does not exist yet.
 basic auth is dead there and an OAuth app registration was ruled out. Without an
 offline path, that mail simply is not archivable.
 
-**What it covers.** A local `.eml` export — a drag-export folder, or one file —
-parsed, threaded, routed, and filed into the manifest and archive with no
-network involved. It is the only verb that both observes and settles in one
-pass.
+**What it covers.** The only verb that files: `--staged` files what fetch got,
+and `--src` files a local `.eml` export — a drag-export folder, or one file —
+parsed, threaded and routed, into the manifest and `messages/` with no network
+involved.
 
 **Why that matters.** It makes the archive's coverage independent of any
 provider's API policy, which is the failure that motivated it.
@@ -187,20 +184,21 @@ anything.
 in the record: mail never catalogued is mail the report does not know about. It
 has no full-text search — it reads rows, not bodies.
 
-### The destination model — stores, and the three maps
+### The destination model — stores, and the owner's maps
 
 **Why it exists.** Deciding where a message goes is the one question every verb
 asks, and it was originally answered in three different places.
 
-**What it covers.** Three owner-authored maps at the mail root, all optional and
-none inferred: which addresses *are you* and which store owns them; which
-counterparties are *not you* and where their mail goes; and how a subdomain
-folds onto its primary.
+**What it covers.** Owner-authored maps at the mail root, all optional and none
+inferred. Three route mail: which addresses *are you* and which store owns them;
+which counterparties are *not you* and where their mail goes; and how a subdomain
+folds onto its primary. Two more exclude mail: mailing lists and senders never
+fetched or filed.
 
 **Why that matters.** "This address is me" and "this counterparty's mail goes
 here" have identical file shapes and opposite meanings. Listing a vendor in the
-identity map makes every message *from* that vendor look outbound and files it
-under the recipient's domain. Separate files, separate loaders, no ambiguity.
+identity map makes every message *from* that vendor look outbound and routes it
+as your own mail. Separate files, separate loaders, no ambiguity.
 
 **What it catches.** A mistyped destination is a hard error rather than a new
 directory, because **wicket never creates a store**. A route to a bucket that
@@ -211,19 +209,22 @@ right as the owner. `alias` and `store` (below) guarantee a row is *parseable*; 
 validates that a domain route reflects what you actually want, and nothing
 notices that an alias has gone stale.
 
-### alias and store — editing the destination maps
+### alias, store and exclude — editing the maps
 
-**Why it exists.** The three maps above were hand-edited JSON before this: no
+**Why it exists.** The maps above were hand-edited JSON before this: no
 validation, and a malformed row surfaced only the next time something tried to
 read it.
 
-**What it covers.** Two nouns, each its own module rather than a fifth action:
+**What it covers.** Three nouns, each its own module rather than a fifth action:
 editing a map is not a mailbox operation the way catalog/fetch/ingest/report
 are. `python -m wicket.alias <list|create|update|delete>` edits the domain
 fold map. `python -m wicket.store <list|create|delete>` edits both maps that
 pick a store, one flag per map: `--from` a sender domain (the routes map),
 `--to` one of your addresses (the account-alias map).
-A third noun, `python -m wicket.halt <list|set|clear>`, is the owner's door to
+`python -m wicket.exclude <list|create|delete>` edits the mailing-list map; the
+sender map is edited by hand. `python -m wicket.account <list|create|delete>`
+manages an account's folder in `~/.config/wicket/accounts`. Another noun,
+`python -m wicket.halt <list|set|clear>`, is the owner's door to
 the HALT, the file that stops every IMAP connection to an account; each set and
 clear goes through `wicket.auth` and is logged.
 
@@ -273,7 +274,7 @@ move files out of a local source folder, which is not a mailbox.
   became a view instead.
 - **Routing is per thread, never per message.** A conversation you were addressed
   on in some replies and cc'd on in others would otherwise split across two
-  stores, and a thread has one identifier and one folder by construction.
+  stores, and a thread has one identifier and one store by construction.
 - **The sender counts as a participant.** Routing on recipients alone stranded
   every outbound thread, because mail you sent is addressed entirely to
   counterparties.
@@ -302,10 +303,9 @@ move files out of a local source folder, which is not a mailbox.
 - **`account=None` means *route*, not *use the default account*.** In the ingest
   entry point that one argument does not mean what it means in every sibling
   verb. Omitting the destination is how you ask for per-thread routing.
-- **The domain in a row is derived, and the path is the truth.** A downloaded
-  message's folder comes from where the file actually sits, not from the field;
-  the field can be null. This is why reconciliation deliberately refuses to move
-  an archived file.
+- **The file on disk is the truth, found by its stem.** A row's `downloaded` is
+  set from whether its `stem`'s file is under `messages/`, wherever it sits; the
+  reconcile never moves an archived file.
 - **The archive is not a backup and is not treated as one.** The mail tree is
   never committed, is not in the offsite corpus backup, and this machine has no
   Time Machine destination. Anything destructive is preceded by an explicit
@@ -313,16 +313,16 @@ move files out of a local source folder, which is not a mailbox.
 
 ## State of play
 
-**Working today:** the full Gmail path — sweep, download, offline reports — plus
-the offline ingest path with per-thread routing, buckets, the three maps, the
-trash-not-unlink rule, and the vault guard. CRUD over the three maps
-(`config`), each independently relocatable. Consumers read held messages
+**Working today:** Gmail and Fastmail behind `wicket.provider` — sweep, download
+into staging, offline reports — plus the one filer, ingest, with per-thread
+routing, buckets, the owner's maps, the trash-not-unlink rule, and the vault
+guard. Five nouns edit the maps, the HALT and the account folders.
+Consumers read held messages
 through the library rather than through IMAP.
 
-**Specified but not built:** the provider seam that would put Gmail behind an
-interface, the Fastmail backend behind it, and the portable query grammar those
-two need — the grammar has a dated decision record and a key-by-key divergence
-table, and no compiler. The fidelity checker that would drift-check that table
+**Specified but not built:** the portable query grammar that would give Fastmail
+`--query` and `--domains` — it has a dated decision record and a key-by-key
+divergence table, and no compiler. The fidelity checker that would drift-check that table
 ships with the compiler and does not exist yet.
 
 **Honest gaps:** no backup of the archive; no integrity verification of
@@ -336,9 +336,9 @@ this repo replaced still lives in the repo it was lifted out of.
 **Seams.** New behaviour plugs in at three places: a new verb is a new
 self-contained package, its argument parser folded into the root's single
 dispatcher and registered explicitly (a literal name, an entry in the verb
-table) — never discovered dynamically; a new provider is meant to plug in
-behind the interface Phase 2 extracts; and destination policy is data, not
-code — the three maps are how an owner changes routing without touching the
+table) — never discovered dynamically; a new provider is a third `Provider` in
+`wicket.provider`, never a quirk in a verb; and destination policy is data, not
+code — the maps are how an owner changes routing without touching the
 package, and `alias` and `store` are how that data is edited without hand-authoring JSON.
 
 **Invariants.** Any change must preserve all of these, and each has a
@@ -348,7 +348,7 @@ consequence attached:
   every other guarantee here unenforceable.
 - **An archived message is never deleted, and ingest is additive.** This is what
   makes re-running safe; without it, the offline path has no undo.
-- **A thread has one identifier and one folder.** Break it and a conversation
+- **A thread has one identifier and one store.** Break it and a conversation
   scatters across stores, which no report can reassemble.
 - **No verb creates a destination.** Break it and a locked vault becomes a
   plaintext mail spill.
@@ -360,24 +360,21 @@ consequence attached:
 ## Vocabulary
 
 - **Store** — one directory under the mail root holding one destination's
-  manifest and archive. Not a database.
+  manifest and messages. Not a database.
 - **Account** — a store that is a real mailbox, named by its address.
 - **Bucket** — a store that is *not* a mailbox: a topical destination with no
   credentials and nothing to sweep. It is the physical home only for mail no
   mailbox owns.
 - **Manifest** — the year-sharded row record for one store. A cache over the
   archive, not the source of truth.
-- **Archive** — the `.eml` files on disk, filed by domain and month. The truth.
+- **Archive** — the `.eml` files on disk, one per message at
+  `<store>/messages/YYYY/MM/<stem>.eml`. The truth.
 - **Observed / settled** — the two halves of a row: what the mailbox says
   exists, and what is actually held.
-- **Filing domain** — the counterparty's domain, which names the folder.
-  Derived from the direction of the message, then folded onto its primary.
 - **Identities** — the addresses that are *you*; a membership test, because a
   catch-all pattern cannot be enumerated.
-- **Route** — assigning a whole thread to the store it belongs in. Distinct from
-  *filing*, which picks the folder inside that store.
-- **Unfiled** — a message whose counterparty could not be resolved. It is filed,
-  under a reserved name; it is not lost.
+- **Route** — assigning a whole thread to the store it belongs in. Each of its
+  messages is then filed in that store's `messages/` by its own date.
 - **Unrouted** — a thread no store claims. It is *not* filed, and its source file
   is left alone.
 
@@ -400,7 +397,7 @@ consequence attached:
   domain classes and each verb declares its exports on a single line that a
   line-anchored extractor cannot decompose. Treat both as the author's claim.
 - The "specified but not built" boundary is drawn from the decision records and
-  the phase list. A partially-started Phase 2 would look identical from here.
+  the phase list. A partially started compiler would look identical from here.
 
 **Not in this brief**
 

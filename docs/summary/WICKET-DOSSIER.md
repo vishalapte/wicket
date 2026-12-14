@@ -5,7 +5,7 @@ generator:
   version: "0.99.3"
 target:
   repo: wicket
-  date: 2026-09-04
+  date: 2026-12-14
   version: "0.23.1"
 bundle:
   - WICKET.md
@@ -18,7 +18,7 @@ external_paths:
 entities:
   - name: Store
     case: on_disk_managed
-    purpose: One directory under the mail root holding everything wicket knows about one destination — its manifest and its .eml archive.
+    purpose: One directory under the mail root holding everything wicket knows about one destination — its manifest and its .eml files under messages/.
     plane: control
     notes: >-
       A Store is either an Account or a Bucket. This distinction is the spine of
@@ -299,7 +299,7 @@ It was lifted out of `factotum` (a personal kitchen-sink repo) because more than
 | `wicket/domains.py` | Subdomain folding and counterparty routing — the two domain maps. |
 | `wicket/manifest.py` | The year-sharded store: read, write, and merge shards, deterministically. |
 | `wicket/message.py` | The provider-neutral `message_key`, the per-mailbox `mailbox_key`, field ownership, and a local export's header threads. |
-| `wicket/provider.py` | Each mail provider's host, folder, FETCH items, search, id order and file name (`GMAIL`). |
+| `wicket/provider.py` | Each mail provider's host, folder, FETCH items, search, id order and file name (`GMAIL`, `FASTMAIL`). |
 | `wicket/auth.py` | IMAP login and read-only `SELECT`; app-password load/prompt. |
 
 Each root verb runs `root/lib/<verb>.py` (the worker) → `root/api.py` (orchestration and its request function) → the root `__main__.py` (the CLI face, one `_cmd_<verb>`).
@@ -329,9 +329,9 @@ One runtime: a **CLI, and the library beneath it**. There is no server and no da
 
 See frontmatter `entities`. The narrative gloss that YAML cannot carry:
 
-**A Store is an Account or a Bucket, and that split is the spine of the design.** An Account is a real mailbox: `catalog` sweeps it, `fetch` downloads from it, it has credentials. A Bucket (`travel`, `shopping`) is a topical destination with no mailbox behind it — nothing to sweep, nothing to authenticate. Both are just directories with a `manifest/` and an `archive/`, so every verb that reads a store works on either without knowing which it has.
+**A Store is an Account or a Bucket, and that split is the spine of the design.** An Account is a real mailbox: `catalog` sweeps it, `fetch` downloads from it, it has credentials. A Bucket (`travel`, `shopping`) is a topical destination with no mailbox behind it — nothing to sweep, nothing to authenticate. Both are just directories with a `manifest/` and a `messages/`, so every verb that reads a store works on either without knowing which it has.
 
-**The manifest is a cache; the `.eml` is the truth.** `downloaded` is ground-truthed against what is actually on disk, and a downloaded row's filing domain is read back off its committed path rather than recomputed. That is what makes the store rebuildable from mailbox plus disk, and it is also why re-folding an already-archived message is a *migration* and not a `reconcile` (§2.11).
+**The manifest is a cache; the `.eml` is the truth.** `downloaded` is ground-truthed against what is actually on disk, and a downloaded row's file is found by its `stem` under `messages/`, never by a recomputed path. That is what makes the store rebuildable from mailbox plus disk.
 
 **Identities is a test, not a list.** It answers "is this address me?", and it has to be a predicate: a catch-all (`*@shop.you.com`) has infinitely many members and cannot be enumerated.
 
@@ -379,10 +379,10 @@ The load-bearing detail:
 
 ### §2.5 Internal contracts
 
-- **The manifest row** (`wicket.manifest.Row`). Producer: `catalog` (observation), `ingest` (settlement, and observation for a message catalog never saw); `fetch` writes only a link (a Gmail msgid onto a row ingest filed). Consumer: `report`, `reconcile`, and **delphi**, which reads it as a data contract to map Message-ID → archive path and never imports wicket (`docs/adr/ADR-MAIL.md`). This is the one cross-repo wire shape: renaming a row field breaks a sibling repo silently. A row the owner marks `excluded` (`"duplicate of <row id>"`) is a Gmail copy fetch never downloads, ingest skips and counts, and the report views skip; a catalog carries it forward. `filed` records which filing rule placed a row (`rule`, `forced`, `self`, `sent`, `fallback`, `unfiled`); a catalog carries it too.
+- **The manifest row** (`wicket.manifest.Row`). Producer: `catalog` (observation), `ingest` (settlement, and observation for a message catalog never saw); `fetch` writes only a link (a Gmail msgid onto a row ingest filed). Consumer: `report`, `reconcile`, and **delphi**, which reads it as a data contract to map Message-ID → archive path and never imports wicket (`docs/adr/ADR-MAIL.md`). This is the one cross-repo wire shape: renaming a row field breaks a sibling repo silently. A row the owner marks `excluded` (`"duplicate of <row id>"`) is a Gmail copy fetch never downloads, ingest skips and counts, and the report views skip; a catalog carries it forward.
 - **`message_key`** (`wicket.message`). The provider-neutral identity: a normalized RFC `Message-ID`, or `<provider>:<native-id>` when a message has none. Producer: all three writing verbs. This is what makes a Gmail-harvested message and an Outlook-exported message the *same* message. A row is keyed per Gmail message (`mailbox_key`): the first message with a Message-ID keeps the bare key, and a later, different message reusing it gets `<key>|gmail:<gmail id>`, so a reader must not assume one row per Message-ID.
 - **`AccountFor`** (`wicket.filing`). A `Callable[[str], str | None]` resolving an address to the store that owns it. The api binds it from `env.account_of` plus the stores that exist, so the worker reads no config file and lists no directory of its own. The counterparty router has the same shape.
-- **`Target`** (`wicket.root.lib.ingest`). Where an ingest writes and who the owner is there: store dir, archive dir, account, Identities, DomainAliases. The five travel together because the filing rule cannot say who the counterparty is without knowing who *you* are.
+- **`Target`** (`wicket.root.lib.ingest`). Where an ingest writes and who the owner is there: store dir, messages dir, account, the run's `--tag` labels and the exclusions that apply there.
 - **The `uchg` immutable flag** (designed, not built — `ADR-MAIL.md`). The pin delphi sets on a wicket-owned `.eml` it references; wicket's prune must skip `UF_IMMUTABLE` files. A filesystem flag rather than a manifest bit, so neither repo writes the other's state.
 
 ### §2.6 Configuration
@@ -408,9 +408,9 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 
 1. **catalog.** Resolve the account and its store → load credentials (prompt unless `--non-interactive`) → open the mailbox read-only → per year, in parallel workers each with its own IMAP connection, fetch headers and build rows → merge into the year shard: an observed message is added or updated, and a message the sweep *should* have seen but did not is marked `deleted` (only when the sweep was complete for that year). **Idempotent**: re-running with nothing new changes nothing. **Failure**: a rejected app password exits non-zero and loudly — there is no silent fallback, because cron depends on the noise.
 
-2. **fetch.** Resolve account, store, staging dir, duplicates dir and the fold map → build the search (from `--domains`, expanded through the fold map, or a raw `--query`) → reconcile offline first, ground-truthing `downloaded` against disk → drop every message already **got** (filed, staged, excluded, or set aside as a duplicate) → download the rest into `<store>/staging/<thread>/<msgid>@<INTERNALDATE>.eml`, filing nothing and settling no row. **Idempotent**: a got message is skipped by the dedup, not re-downloaded. **With no filter** it runs that pass year by year (this year, last year, then the rest oldest first), repeating a year while the got count grows, until Gmail throttles. **Failure**: the first throttle (a rejected or timed-out command, a failed month, a short body) writes the account's HALT, `~/.local/state/wicket/halt/<account>`, logs it in `log/<account>.log`, stops every worker, and exits 2; no IMAP connection opens past a HALT, and a store another process holds exits 2. `ingest --staged` files what fetch got: lock, reconcile, key each body as catalog did, write the row, then move the body into `archive/` by `wicket.filing`'s rank; a body archived under another name goes to `<mail root>/.duplicates/<store>/`.
+2. **fetch.** Resolve account, store, staging dir, duplicates dir and the fold map → build the search (from `--domains`, expanded through the fold map, or a raw `--query`) → reconcile offline first, ground-truthing `downloaded` against disk → drop every message already **got** (filed, staged, excluded, or set aside as a duplicate) → download the rest into `<store>/staging/<thread>/<msgid>@<INTERNALDATE>.eml`, filing nothing and settling no row. **Idempotent**: a got message is skipped by the dedup, not re-downloaded. **With no filter** it runs that pass year by year (this year, last year, then the rest oldest first), one pass per year, month by month, with no done marker kept, until Gmail throttles. **Failure**: the first throttle (a rejected or timed-out command, a failed month, a short body) writes the account's HALT, `~/.local/state/wicket/halt/<account>`, logs it in `log/<account>.log`, stops every worker, and exits 2; no IMAP connection opens past a HALT, and a store another process holds exits 2. `ingest --staged` files what fetch got: lock, reconcile, key each body as catalog did, write the row, then write the body once to `<store>/messages/YYYY/MM/<stem>.eml` (`manifest.write_eml`); a body archived under another name goes to `<mail root>/.duplicates/<store>/`.
 
-3. **ingest.** Parse every `.eml` in `--src` — a folder (non-recursive) or a single file — and dedup by `message_key` → reconstruct threads from headers → **route each thread**: the mailbox that took part wins; failing that, a counterparty route; failing that, the thread is *unrouted* and left entirely alone → per destination, place each thread by `wicket.filing`'s rank (archived anchor, `--domain`, self, sent, counterparty domain, fallback, `_unfiled`) read from its opener, skip messages already archived or `excluded`, write the new bodies, and union the new rows into the year shards → move the source `.eml` of every durably-archived message to `~/.Trash`. **Idempotent**: a second run adds 0. The run summary counts the already-archived share separately (`; N already archived`), because a run that trashes every source file while adding fewer rows than it read is otherwise indistinguishable from one that lost mail. **Failures**: an absent mail root fails closed (§2.11); a `--mail-account` that disagrees with the source is refused; a source with no `.eml` errors.
+3. **ingest.** Parse every `.eml` in `--src` — a folder (non-recursive) or a single file — and dedup by `message_key` → reconstruct threads from headers → **route each thread**: the mailbox that took part wins; failing that, a counterparty route; failing that, the thread is *unrouted* and left entirely alone → per destination, skip messages already archived or `excluded`, write each new body once to `<store>/messages/YYYY/MM/<stem>.eml` by its own date, and union the new rows into the year shards → move the source `.eml` of every durably-archived message to `~/.Trash`. **Idempotent**: a second run adds 0. The run summary counts the already-archived share separately (`; N already archived`), because a run that trashes every source file while adding fewer rows than it read is otherwise indistinguishable from one that lost mail. **Failures**: an absent mail root fails closed (§2.11); a `--mail-account` that disagrees with the source is refused; a source with no `.eml` errors.
 
 4. **report --bucket.** Load the two domain maps → walk every store → fold each sender's domain → keep the rows whose folded domain routes to the named bucket → group by store. Read-only, no IMAP.
 
@@ -426,10 +426,10 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 - **A unified manifest, not two stores** (ADR 0002). One row per message carrying both observation (`deleted`) and settlement (`downloaded`), year-sharded so a write touches only the affected years. Rejected: separate "seen" and "held" indexes, which drift apart.
 - **The `.eml` is the truth, the manifest is a cache** (ADR 0002). `downloaded` is verified against disk, and a downloaded row's domain comes from its committed path, so the store rebuilds from mailbox plus disk. Consequence: `reconcile` deliberately will not move an archived file.
 - **The mailbox wins a message's physical home; buckets are views** (2026-07-13). A manifest is the observation record *of a mailbox*. If a topical rule could pull a Gmail-owned message into `shopping`, the next `catalog` would re-observe it in Gmail and write it back — the same message in two stores forever, recreated by every run. So a bucket is the physical home only for mail no mailbox owns, and `report --bucket` answers the topical question as a view. The counterparty map originally outranked the mailbox; it was inverted for exactly this reason.
-- **Routing is per thread, never per message** (2026-07-13). A conversation you were addressed on in some replies and cc'd on in others would otherwise split across two stores, and a thread has one `thread_id` and one folder by construction.
-- **The sender counts as a participant** (2026-07-13). Routing on recipients alone stranded every outbound thread, because mail *you sent* is addressed entirely to counterparties. Found in real data: 16 unrouted messages became 8.
+- **Routing is per thread, never per message** (2026-07-13). A conversation you were addressed on in some replies and cc'd on in others would otherwise split across two stores, and a thread has one `thread_id` and one store by construction.
+- **The sender counts as a participant** (2026-07-13). Routing on recipients alone stranded every outbound thread, because mail *you sent* is addressed entirely to counterparties.
 - **Three maps, not one** (2026-07-13). "This address is me" and "this counterparty's mail goes here" have the same file shape and opposite meanings. Listing IKEA in the identity map makes every message *from* IKEA look outbound, so it files under the recipient's domain instead of `ikea.com`. Separate files, separate loaders.
-- **`--mail-account` is a destination, not a filter, and the guard exists because that cost data** (2026-07-13). Ingesting one folder twice under two accounts filed 124 messages into two stores. Nothing was lost (ingest is additive), but the recovery was a hand-written script. A folder plainly addressed to another known account is now refused.
+- **`--mail-account` is a destination, not a filter, and the guard exists because that cost data** (2026-07-13). Ingesting one folder twice under two accounts filed the same messages into two stores. Nothing was lost (ingest is additive), but the recovery was a hand-written script. A folder plainly addressed to another known account is now refused.
 - **Never create a store; fail closed on an absent mail root** (2026-07-13). The tree is designed to live in an encrypted (Cryptomator) vault, and a *locked* vault leaves its mount point as an ordinary empty directory. wicket read that as "a fresh, empty store" and would `mkdir` an account and write mail **in plaintext underneath the vault**. Every verb now refuses and creates nothing; creating a destination is always an explicit owner `mkdir`.
 - **Trash, never unlink** (2026-07-13). The archive is the record and the source folder is a volatile inbox, so an ingested `.eml` is *moved* to `~/.Trash` once durably archived. The destructive default still has an undo.
 - **App password, not OAuth** (initial). No consent screen, no cloud project, no refresh dance. The cost is a standing credential; the mitigations are that it is account-scoped and revocable in one click, and that `SELECT` is read-only, so it can only ever read.
@@ -438,7 +438,7 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 ### §2.10 Operational
 
 - **Install:** `python3 -m venv .venv && pip install -e .` (Python 3.12+). `make install-dev` adds the dev tools and pre-commit hooks. No system dependencies, no services, no build step.
-- **Gate:** `make check` (isort, black, pylint, pytest) plus `lint-imports`, which must report `Contracts: 1 kept, 0 broken.` The import-linter contract in `pyproject.toml` is the source of truth for layering: face → api → worker → `reconcile` → shared → `env`, downward only.
+- **Gate:** `make check` (isort, black, pylint, pytest) plus `lint-imports`, which must report `Contracts: 1 kept, 0 broken.` The import-linter contract in `pyproject.toml` is the one statement of the layers, downward only; read them there.
 - **First run** prompts for an address and app password and caches it `0600`. `--non-interactive` never prompts and **fails loudly** — cron and launchd depend on that noise to surface a revoked password. Do not add a silent fallback.
 - **Scheduling** is the owner's (cron/launchd). wicket ships no scheduler, no healthcheck, no metrics, and no logging config; observability is each verb's stdout summary and its exit code.
 - **Backups are not wicket's problem, and currently do not exist.** The mail tree is deliberately never committed to git, is not in delphi's S3 corpus backup, and this machine has no Time Machine destination. Encryption (planned) is not a backup. Anything destructive should be preceded by an explicit copy.
@@ -447,7 +447,7 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 
 **An empty mail root is an error, not an empty store.** Every other tool treats "directory missing" as "nothing here yet, let me create it". wicket refuses and exits 2. The tree is designed to live in an encrypted vault, and a *locked* vault is indistinguishable from an empty directory — writing there would leave your mail in plaintext underneath the mount point, invisible to the vault forever. Fail closed.
 
-**`--mail-account` means the opposite of what you expect on `ingest`.** Everywhere else in wicket it selects *which mailbox's data* you are working with. On `ingest` it selects *where the output goes* and says nothing about the input. Omitting it is the safe, routing behavior; passing it is the sharp edge. It cost 124 misfiled messages before the guard existed.
+**`--mail-account` means the opposite of what you expect on `ingest`.** Everywhere else in wicket it selects *which mailbox's data* you are working with. On `ingest` it selects *where the output goes* and says nothing about the input. Omitting it is the safe, routing behavior; passing it is the sharp edge. It cost misfiled mail before the guard existed.
 
 **`report --bucket` ignores `--mail-account`.** Not a bug: a bucket is a question about every store at once, so scoping it to one account would answer a question nobody asked.
 
@@ -522,7 +522,7 @@ dependencies = ["wicket @ git+https://github.com/vishalapte/wicket.git@main"]
 
 **Not in this brief**
 
-- Roadmap intent beyond the recorded phases (the provider seam, Fastmail, rewiring factotum and meridian) — *unknown — ask user*.
+- Roadmap intent beyond the recorded phases (the portable query compiler, rewiring factotum and meridian) — *unknown — ask user*.
 - Whether factotum and meridian have actually been rewired to depend on wicket, or still carry copies of the moved code — *unknown — ask user*.
 - Any backup, retention, or disaster-recovery policy for the mail tree. There is currently no backup of any kind, and whether that is intentional beyond the "private, machine-only" decision is *unknown — ask user*.
 - Bus factor, oncall, or operational ownership beyond "the owner runs it by hand" — *unknown — ask user*.
