@@ -213,18 +213,18 @@ def test_a_failed_write_leaves_no_temp_file(
     def fail(_src: object, _dst: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(os, "replace", fail)
+    monkeypatch.setattr(os, "link", fail)
     with pytest.raises(OSError, match="disk full"):
         write_eml(target, b"body")
     assert not list(target.parent.iterdir())  # no target, no temp file
 
 
-def test_the_file_is_fsynced_before_the_rename_and_the_dir_after(
+def test_the_file_is_fsynced_before_the_link_and_the_dir_after(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     target = tmp_path / "2026" / "07" / "0123456789abcdef.eml"
     steps: list[str] = []
-    real_fsync, real_replace = os.fsync, os.replace
+    real_fsync, real_link = os.fsync, os.link
 
     def fsync(fd: int) -> None:
         steps.append(
@@ -232,14 +232,33 @@ def test_the_file_is_fsynced_before_the_rename_and_the_dir_after(
         )
         real_fsync(fd)
 
-    def replace(src: str, dst: str) -> None:
-        steps.append("rename")
-        real_replace(src, dst)
+    def link(src: str, dst: str) -> None:
+        steps.append("link")
+        real_link(src, dst)
 
     monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "link", link)
     write_eml(target, b"body")
-    assert steps == ["fsync file", "rename", "fsync dir"]
+    assert steps == ["fsync file", "link", "fsync dir"]
+
+
+def test_a_file_written_after_the_check_is_never_overwritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another tool files the same name between write_eml's check and its placement."""
+    target = tmp_path / "messages" / "2026" / "07" / "0123456789abcdef.eml"
+    real_fsync = os.fsync
+
+    def fsync_then_race(fd: int) -> None:
+        real_fsync(fd)
+        if not target.exists():
+            target.write_bytes(b"filed by another tool")
+
+    monkeypatch.setattr(os, "fsync", fsync_then_race)
+    with pytest.raises(FileExistsError):
+        write_eml(target, b"mine")
+    assert target.read_bytes() == b"filed by another tool"
+    assert [p.name for p in target.parent.iterdir()] == [target.name]  # no temp left
 
 
 def _shard_rows(id_: str) -> dict[str, Row]:

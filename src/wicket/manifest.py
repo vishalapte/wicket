@@ -70,27 +70,45 @@ EML_MODE = 0o444
 def write_eml(path: Path, raw: bytes) -> None:
     """Archive one message at ``path``, read-only (``-r--r--r--``), never overwriting.
 
-    The one way a verb writes an ``.eml``. It writes a temporary file with a unique
-    name beside the target (``<name>.<random>.tmp``), fsyncs it, makes it read-only,
-    renames it into place, and fsyncs the directory, so a crash leaves no partial or
-    writable ``.eml`` and a returned write is on disk before a caller deletes its
-    source. On any error the temporary file is removed; one a crash leaves behind
-    blocks no later write. An existing file is never replaced (``FileExistsError``),
-    because an archived message is never mutated.
+    The one way a verb writes an ``.eml``. It writes a temporary file beside the target
+    (`_write_temp`: fsynced, read-only), links it into place and fsyncs the directory,
+    so a crash leaves no partial or writable ``.eml`` and a returned write is on disk
+    before a caller deletes its source. An existing file is never replaced
+    (``FileExistsError``), because an archived message is never mutated: the link
+    refuses a target that exists, so a file another tool writes there between the
+    check and the link is kept, not overwritten.
     """
     if path.exists():
         raise FileExistsError(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(path, raw, EML_MODE)
+    tmp = _write_temp(path, raw, EML_MODE)
+    try:
+        os.link(tmp, path)  # refuses a path that exists; a rename would replace it
+    finally:
+        tmp.unlink(missing_ok=True)  # the second name; the file stays at ``path``
+    _fsync_dir(path.parent)
 
 
 def _write_atomic(path: Path, data: bytes, mode: int) -> None:
     """Replace ``path`` with ``data`` so a crash leaves the old file or the new, whole.
 
-    Writes a temporary file with a unique name beside the target
-    (``<name>.<random>.tmp``, ``0600`` from its first byte), fsyncs it, sets
-    ``mode``, renames it into place and fsyncs the directory. On any error the
-    temporary file is removed; one a crash leaves behind blocks no later write.
+    Renames a `_write_temp` file over ``path`` and fsyncs the directory. On any error
+    the temporary file is removed.
+    """
+    tmp = _write_temp(path, data, mode)
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)  # gone already once the rename lands
+    _fsync_dir(path.parent)
+
+
+def _write_temp(path: Path, data: bytes, mode: int) -> Path:
+    """``data`` in a new temporary file beside ``path``, fsynced and set to ``mode``.
+
+    Its name is unique (``<name>.<random>.tmp``, ``0600`` from its first byte), so one a
+    crash leaves behind blocks no later write. The caller puts it in place; on an error
+    here it is removed.
     """
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     tmp = Path(name)
@@ -100,10 +118,10 @@ def _write_atomic(path: Path, data: bytes, mode: int) -> None:
             out.flush()
             os.fsync(out.fileno())
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)  # gone already once the rename lands
-    _fsync_dir(path.parent)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp
 
 
 def _fsync_dir(directory: Path) -> None:

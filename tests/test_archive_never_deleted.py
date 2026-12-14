@@ -7,8 +7,8 @@ finds each call that deletes, renames or moves a path (`REMOVALS`, `QUALIFIED`),
 its module and the function it sits in. The list must be exactly `REVIEWED`: each entry
 was read and touches no file under ``<store>/messages/``. A new site fails the test until
 it is read and added, so a code path that would unlink an archived message cannot land
-unread. (``manifest._write_atomic`` renames into ``messages/`` for `manifest.write_eml`,
-which refuses a path that exists, so it adds a file and never replaces one.)
+unread. (`manifest.write_eml` puts its file into ``messages/`` by a hard link, which
+refuses a path that exists, so it adds a file and never replaces one.)
 
 The rule is also run on a planted violation, so the scan cannot pass by finding nothing.
 """
@@ -47,6 +47,8 @@ REVIEWED = Counter(
         ("account/api.py", "delete_account"): 2,  # the account's imap.json link
         ("auth.py", "clear_halt"): 1,  # the HALT file
         ("manifest.py", "_write_atomic"): 2,  # its own temp file, renamed into place
+        ("manifest.py", "_write_temp"): 1,  # its own temp file, on a failed write
+        ("manifest.py", "write_eml"): 1,  # its temp file's second name, once linked
         ("maps.py", "write_maps"): 2,  # a map file, and its temp file
         ("root/lib/ingest.py", "trash"): 1,  # an --src source file, moved to ~/.Trash
         ("root/lib/staged.py", "unstage"): 1,  # a staged body
