@@ -4,15 +4,18 @@ Read-only IMAP is a hard invariant (AGENTS.md). The scan reads every module unde
 ``src/wicket`` and fails on:
 
 - a ``readonly=`` keyword whose value is not the literal ``True``;
+- a ``conn.select`` with no ``readonly=`` keyword, which imaplib opens read-write;
+- a call on ``conn`` to ``xatom`` or to a private method (``_simple_command``, ...),
+  which sends a raw command the method rules below cannot read;
 - a call on ``conn`` to an IMAP method that writes (`WRITE_METHODS`);
 - ``conn.uid(X, ...)`` with a writing command (`WRITE_UID_COMMANDS`), or an ``X`` that is
   not a literal;
 - a sent FETCH items string holding ``BODY[``, which marks a message read (wicket fetches
-  ``BODY.PEEK[``). The items are the third argument of ``conn.uid("FETCH", ...)``; a
-  function that passes one of its own parameters there (`auth.uid_fetch`) is a wrapper,
-  and its callers' arguments are traced the same way, back to where each is assigned. An
-  items string the scan cannot render fails, so a new way of building one is read before
-  it passes;
+  ``BODY.PEEK[``). The items are the third argument of ``conn.uid("FETCH", ...)`` and the
+  second of ``conn.fetch``; a function that passes one of its own parameters there
+  (`auth.uid_fetch`) is a wrapper, and its callers' arguments are traced the same way,
+  back to where each is assigned. An items string the scan cannot render fails, so a new
+  way of building one is read before it passes;
 - an ``imaplib.IMAP4_SSL`` annotation on a name other than ``conn``, which keeps every
   connection named ``conn`` so the method rules see it.
 
@@ -47,6 +50,7 @@ WRITE_METHODS = frozenset(
     }
 )
 WRITE_UID_COMMANDS = frozenset({"STORE", "COPY", "MOVE", "APPEND", "EXPUNGE"})
+RAW_METHODS = frozenset({"xatom"})  # a command named by its caller, any command
 UNREAD = "\x00"  # stands in for a part of an items string the scan cannot render
 MAX_RENDERINGS = 4096  # alternatives per expression; more is a scan that cannot decide
 
@@ -291,6 +295,8 @@ class _Scan:
             if not (_on_conn(call) and _command(call) == "FETCH"):
                 return None
             return call.args[2] if len(call.args) > 2 else None
+        if name == "fetch" and _on_conn(call):  # conn.fetch(<set>, <items>)
+            wrappers = {Wrapper("fetch", 1, "message_parts")}
         for wrapper in wrappers:
             if wrapper.name != name or wrapper.name == "uid":
                 continue
@@ -315,21 +321,7 @@ class _Scan:
                 self._check_annotation(module, node)
         for call, fn in _calls(module.tree):
             if _on_conn(call) and isinstance(call.func, ast.Attribute):
-                method = call.func.attr
-                if method in WRITE_METHODS:
-                    self._say(module, call, f"conn.{method}() writes to the mailbox")
-                if method == "uid":
-                    command = _command(call)
-                    if command is None:
-                        self._say(
-                            module,
-                            call,
-                            "conn.uid() with a command that is not a literal",
-                        )
-                    elif command in WRITE_UID_COMMANDS:
-                        self._say(
-                            module, call, f"conn.uid({command!r}) writes to the mailbox"
-                        )
+                self._check_conn_call(module, call, call.func.attr)
             items = self.items_of(call, wrappers)
             if items is None:
                 continue
@@ -351,6 +343,22 @@ class _Scan:
                         module, call, f"FETCH items {text!r} mark mail read (not PEEK)"
                     )
                     break
+
+    def _check_conn_call(self, module: _Module, call: ast.Call, method: str) -> None:
+        if method in WRITE_METHODS:
+            self._say(module, call, f"conn.{method}() writes to the mailbox")
+        if method == "select" and not any(k.arg == "readonly" for k in call.keywords):
+            self._say(module, call, "conn.select() without readonly=True")
+        if method in RAW_METHODS or method.startswith("_"):
+            self._say(module, call, f"conn.{method}() sends a raw command")
+        if method == "uid":
+            command = _command(call)
+            if command is None:
+                self._say(
+                    module, call, "conn.uid() with a command that is not a literal"
+                )
+            elif command in WRITE_UID_COMMANDS:
+                self._say(module, call, f"conn.uid({command!r}) writes to the mailbox")
 
     def _check_annotation(self, module: _Module, node: ast.arg | ast.AnnAssign) -> None:
         annotation = node.annotation
@@ -445,6 +453,9 @@ PLANTED = {
     "readonly=False": 'def f(conn):\n    conn.select("x", readonly=False)\n',
     "readonly= a variable": 'def f(conn, ro):\n    conn.select("x", readonly=ro)\n',
     "a write method": 'def f(conn):\n    conn.store(b"1", "+FLAGS", "x")\n',
+    "select without readonly": 'def f(conn):\n    conn.select("INBOX")\n',
+    "a raw xatom": 'def f(conn):\n    conn.xatom("STORE", "1", "+FLAGS", "x")\n',
+    "a private raw command": 'def f(conn):\n    conn._simple_command("EXPUNGE")\n',
     "a uid STORE": 'def f(conn):\n    conn.uid("STORE", "1", "+FLAGS", "x")\n',
     "a uid command not a literal": "def f(conn, cmd):\n    conn.uid(cmd, '1')\n",
     "BODY[ through a wrapper and a variable": (
@@ -460,6 +471,10 @@ PLANTED = {
         "def g(conn, p):\n"
         '    return conn.uid("FETCH", "1", f"({p.item})")\n'
     ),
+    "BODY[ through conn.fetch": 'def f(conn):\n    conn.fetch("1", "(BODY[])")\n',
+    "BODY[ through conn.fetch by keyword": (
+        'def f(conn):\n    conn.fetch("1", message_parts="(BODY[])")\n'
+    ),
     "items the scan cannot read": (
         'def g(conn, p):\n    return conn.uid("FETCH", "1", p.items())\n'
     ),
@@ -474,10 +489,15 @@ FINDS = {
     "readonly=False": "readonly= is not the literal True",
     "readonly= a variable": "readonly= is not the literal True",
     "a write method": "conn.store() writes to the mailbox",
+    "select without readonly": "conn.select() without readonly=True",
+    "a raw xatom": "conn.xatom() sends a raw command",
+    "a private raw command": "conn._simple_command() sends a raw command",
     "a uid STORE": "conn.uid('STORE') writes to the mailbox",
     "a uid command not a literal": "conn.uid() with a command that is not a literal",
     "BODY[ through a wrapper and a variable": "'(RFC822.SIZE BODY[])' mark mail read",
     "body[ in lower case, through a class attribute": "'(body[text])' mark mail read",
+    "BODY[ through conn.fetch": "'(BODY[])' mark mail read",
+    "BODY[ through conn.fetch by keyword": "'(BODY[])' mark mail read",
     "items the scan cannot read": "FETCH items the scan cannot read",
     "a connection not named conn": "an IMAP connection named 'c', not 'conn'",
 }
