@@ -75,8 +75,7 @@ class IngestOptions:
     Exactly one source: ``src`` (a local export) or ``staged`` (what ``fetch`` got
     into the account's staging dir); the invariant is enforced here. ``src`` is a
     flat folder of ``.eml``, or a single ``.eml`` (one message is a folder of one;
-    the worker treats them alike). ``source`` names the export
-    profile ("local" is the only one today: an Outlook / Apple Mail drag-export). With
+    the worker treats them alike), such as an Outlook / Apple Mail drag-export. With
     ``dry_run`` the worker parses and reports what it would do but writes nothing
     and trashes nothing. ``force`` overrides the account-mismatch refusal (single-
     target only). ``to_trash`` moves the source files of messages that are durably
@@ -89,7 +88,6 @@ class IngestOptions:
 
     src: Path | None = None
     staged: bool = False
-    source: str = "local"
     dry_run: bool = False
     force: bool = False
     to_trash: bool = False

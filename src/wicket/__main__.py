@@ -141,7 +141,6 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         mail_account=args.mail_account,
         src=args.src,
         staged=args.staged,
-        source=args.source,
         tags=args.tag,
         no_delete=args.no_delete,
         force=args.force,
@@ -423,12 +422,6 @@ def parser() -> argparse.ArgumentParser:
         "not select which messages are ingested, so naming the wrong one files "
         "the whole folder into the wrong store (refused unless --force). Omit it "
         "to route.",
-    )
-    p_ingest.add_argument(
-        "--source",
-        default="local",
-        choices=["local"],
-        help="Export profile (only 'local' today: RFC822 .eml on disk).",
     )
     p_ingest.add_argument(
         "--tag",
