@@ -1,5 +1,5 @@
 ---
-summary: The package's own orientation: the five verbs, the layering contract, and how the modules divide the work.
+summary: The package's own orientation: the four verbs and five nouns, the layering contract, and how the modules divide the work.
 pnode: [../../README.md]
 bearing: record
 ---
@@ -58,19 +58,28 @@ key-by-key divergence table.
 ```
 src/wicket/
   __main__.py        python -m wicket <verb>  (the root noun's command line: four
-                      verbs, --json on each; lists the alias, store, halt and
-                      account nouns)
-  auth.py            IMAP login + SELECT (app password)
+                      verbs, --json on each; lists the five nouns)
+  alias/ store/ exclude/ halt/ account/
+                     the five nouns, each __main__.py face -> api.py -> lib/
+  auth.py            IMAP login + SELECT (app password), the HALT
   env.py             account / credential / store path resolution, IMAP host
+  provider.py        what differs between Gmail and Fastmail
   domains.py         sender-domain alias canonicalization
   message.py         provider-neutral key + field ownership
-  manifest.py        the year-sharded store (read / write / merge shards)
-  reconcile.py       offline downloaded/domain reconcile + the filing-domain rule
+  manifest.py        the year-sharded store (read / write / merge shards, write_eml)
+  records.py         the manifest row's one declaration (Row)
+  filing.py          which store a thread belongs in (the router)
+  reconcile.py       offline reconcile of `downloaded` against messages/
+  exclusions.py      the excluded lists and senders, and the one row rule
   maps.py            the owner-authored maps on disk: read, pure edits, whole-file write
+  errors.py          refusals (error-codes.jsonl) and the request wrapper
+  log.py             the one log formatter and the declared events (EVENTS)
+  schema.py, lib/    shared CLI and schema helpers
   root/              the four verbs' code, lib -> api -> face (the face is __main__.py):
     api.py           orchestration, and one request function per verb (VERBS)
-    lib/<verb>.py    the worker (engine): catalog, fetch, ingest, report;
-                      the face reaches it only through api
+    options.py       each verb's run options
+    lib/<verb>.py    the worker (engine): catalog, fetch, ingest, staged, report,
+                      with fetch_imap and events; the face reaches it only through api
     lib/results.py   each verb's result type
     lib/renderer/plaintext.py   every line the verbs print
 ```

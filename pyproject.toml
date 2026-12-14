@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wicket"
 version = "0.23.1"
-description = "Portable, read-only mail tooling over IMAP: catalog a mailbox into a year-sharded manifest, fetch matching .eml by counterparty domain, and report over the manifest. Gmail today, Fastmail planned."
+description = "Portable, read-only mail tooling over IMAP: catalog a mailbox into a year-sharded manifest, fetch matching .eml into staging, ingest them into the store, and report over the manifest. Gmail and Fastmail."
 requires-python = ">=3.12,<3.15"
 authors = [{ name = "Vishal Apte", email = "vishal@enine.com" }]
 license = "MIT"
@@ -16,7 +16,7 @@ dependencies = []
 [project.scripts]
 wicket = "wicket.__main__:main"
 
-# Canonical dev tool set per racecar's arch-coherence/PACKAGING.md, the
+# Canonical dev tool set per racecar's arch-python/PACKAGING.md, the
 # "Dev tooling" rules (PEP 735 dependency group).
 # Identical across racecar projects; modifying this list is a standards-change
 # conversation, not a project-by-project decision.
@@ -56,7 +56,7 @@ profile = "black"
 
 [tool.pylint."MESSAGES CONTROL"]
 # Canonical disable set — identical across racecar projects, enforced by
-# scripts/check_packaging.py (see arch-coherence/PACKAGING.md, "pylint canon").
+# scripts/check_packaging.py (see arch-python/PACKAGING.md, "pylint canon").
 disable = [
     # meta / pre-commit plumbing — never a real finding
     "raw-checker-failed",
@@ -137,18 +137,13 @@ exclude_lines = [
     "@(abc\\.)?abstractmethod",
 ]
 
-# racecar arch-coherence §4: the dependency graph is source-of-truth.
+# racecar arch-python: the dependency graph is source-of-truth.
 # Verify with `lint-imports` -> "Contracts: 1 kept, 0 broken."
 #
-# Layout: shared modules at the package root (`auth` / `domains` / `message` /
-# `manifest`, over `env`). The four root verbs (`catalog`, `fetch`, `ingest`,
-# `report`) are the root noun's: `wicket.__main__` is their face, `wicket.root.api`
-# their api, and each has its own worker under `wicket.root.lib`; the nouns
-# (`alias`, `store`, `halt`, `account`) each co-locate a thin __main__ face over
-# its api over its lib. faces > api > worker > results > reconcile > shared > errors >
-# env, downward only (`errors` sits over `env` because its refusal wrapper logs an
-# `log.event`); the workers and the nouns are independent siblings (no
-# cross-imports). The face -> api -> lib routing is convention; this contract
+# The layers below are the one statement of the package's import direction: faces over
+# apis over workers over the shared modules, downward only; the workers and the nouns
+# are independent siblings (no cross-imports). The face -> api -> lib routing is
+# convention; this contract
 # gates direction and acyclicity (defects), it does not wall the shape.
 [tool.importlinter]
 root_package = "wicket"

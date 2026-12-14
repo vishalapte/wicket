@@ -15,8 +15,8 @@ content_blind_identifiers_off: [gb-sedol]
 
 # wicket
 
-Archive a Gmail mailbox to local `.eml` files, filed by sender domain and
-queryable offline. **Read-only on the mailbox** by design: wicket can never send,
+Archive a Gmail or Fastmail mailbox to local `.eml` files, one file per message
+(`<store>/messages/YYYY/MM/<stem>.eml`), queryable offline. **Read-only on the mailbox** by design: wicket can never send,
 delete, flag, or modify a message. Pure Python standard library (no dependencies),
 an app password instead of OAuth, no cloud project. Secrets live in a file you choose,
 linked from `~/.config/wicket/accounts/<account>/imap.json`; what you keep lands in plain files under the **mail root**
@@ -90,8 +90,9 @@ wicket report --bucket travel
 
 ## Commands
 
-Four verbs over one year-sharded manifest: three that speak to the mailbox over
-IMAP, and `ingest` that files a local export offline. These are subcommands of
+Four verbs over one year-sharded manifest: two that speak to the mailbox over
+IMAP (`catalog`, `fetch`), `report` that reads the manifest, and `ingest` that
+files offline what `fetch` staged or a local export. These are subcommands of
 one CLI, not separate dotted modules: the `wicket` console script and `python
 -m wicket` are the same dispatcher (`wicket <verb> ...` == `python -m wicket
 <verb> ...`); bare `python -m wicket` (or `wicket` with no args) prints this
@@ -111,11 +112,12 @@ each its own module: `python -m wicket.alias <list|create|update|delete>`,
 | `wicket ingest` | The only verb that files. `--staged` files what `fetch` got; `--src` files local `.eml` — a folder (a desktop-client drag-export) or a single message — routing each thread to the account it belongs to, for mailboxes wicket can't reach over IMAP. **Additive**; never deletes an archived message. |
 | `python -m wicket.alias` | Edit `domain-aliases.json`: which domains are really another (`us.icapenergy.com` is `icapenergy.com`). No IMAP. |
 | `python -m wicket.store` | Edit which store mail goes to: a sender domain (`--from`, `domain-routes.json`) or one of your addresses (`--to`, `account-aliases.json`). No IMAP. |
+| `python -m wicket.exclude` | Edit `excluded-lists.json`: the mailing lists never fetched or filed. No IMAP. |
 | `python -m wicket.halt` | List, set or clear an account's HALT, each set and clear logged. No IMAP. |
 | `python -m wicket.account` | List, create or delete an account: a folder `~/.config/wicket/accounts/<name>/` holding an `imap.json` link. No IMAP, no mail root. |
 
-Each message's state is two booleans on its manifest row, `deleted` and
-`downloaded`. The design is recorded in
+Each message's state is on its manifest row: two booleans, `deleted` and
+`downloaded`, and `excluded`, a decided removal with its reason. The design is recorded in
 [`docs/adr/0002-unified-message-manifest.md`](docs/adr/0002-unified-message-manifest.md).
 
 ### Where a message goes
@@ -458,13 +460,13 @@ different questions, and keeping them apart is load bearing:
 |---|---|---|
 | `<mail-root>/account-aliases.json` | *Which addresses are **me**?* Maps an address you receive at to the store that owns it. **Exceptions only:** an address that already names a store (`you@work.com`) resolves to itself and must not be listed: listing it, in any case or with a `+tag` (`you+x@work.com`), refuses the run. Every entry is lowercased and loses its `+tag` before the file is checked, as every lookup does, so one address under two stores in two cases refuses too. A primary may be an account address or a **bucket** name; an alias may be a literal address or a `*@domain` catch-all. | `{"travel": ["hyatt@xcv.org"], "shopping": ["*@shop.you.com"]}` |
 | `<mail-root>/domain-routes.json` | *Which counterparties are **not me**, and where does their mail go?* Used only when no mailbox claims the thread. | `{"shopping": ["ikea.com", "llbean.com"]}` |
-| `<mail-root>/domain-aliases.json` | *What is this domain **called**?* Folds a marketing subdomain onto its primary when filing, so a store does not fragment into one folder per campaign host. Shared by `fetch` and `ingest`; override with `--alias-file`. | `{"delta.com": ["*.delta.com"]}` |
+| `<mail-root>/domain-aliases.json` | *What is this domain **called**?* Folds a marketing subdomain onto its primary before routing and in a domain search, so a route or `--domains` names one domain, not one per campaign host. Shared by `fetch` and `ingest`; override with `--alias-file`. | `{"delta.com": ["*.delta.com"]}` |
 | `<mail-root>/excluded-lists.json` | *Which **mailing lists** do I never keep?* A list-id (the text in a message's `List-Id` header) under `"*"` is excluded for every account, under an account for that account alone. `fetch` leaves it out of every search; `ingest --staged` and `--src` skip its mail and leave the file where it is; `catalog` still records the whole mailbox, and writes each message's list-id on its row as `list_id` (no key when it has no `List-Id`); `report` leaves out a row whose `list_id` is on the map as it is now, and counts it as excluded. A key that is neither `"*"` nor an account folder holding `imap.json` refuses the run, and so do two keys that name one account (`you@gmail.com`, `You@gmail.com`, `you+news@gmail.com`). | `{"*": ["made-of-meat.googlegroups.com"]}` |
 | `<mail-root>/excluded_senders.json` | *Which **senders** do I never keep?* Keyed as `excluded-lists.json` is. Each rule names a `domain`, which matches the sender's domain and every subdomain of it (`anthropic.com` matches `mail.anthropic.com`, not `notanthropic.com`), and an optional `subject`, text the Subject must hold, in any case. `fetch` reads each message's `From:` and `Subject:` before downloading and leaves a match out; `ingest --staged` and `--src` skip it and leave the file where it is; `catalog` records it; `report` counts its row as excluded. No noun writes this map; edit it by hand. | `{"*": [{"domain": "anthropic.com", "subject": "secure link"}]}` |
 
 > A counterparty must **never** go in `account-aliases.json`. That file means "this
 > is me", so listing IKEA there makes every message *from* IKEA look outbound, and
-> it files under the recipient's domain instead of `ikea.com`. Same file shape,
+> a thread with IKEA in it goes to the store that entry names, not by `ikea.com`'s route. Same file shape,
 > opposite meaning — hence two files.
 
 Domains are folded **before** routes are matched, so `domain-routes.json` lists
@@ -562,7 +564,7 @@ A `--dry-run` writes no account log; its events reach `wicket.log` alone, each w
 `dry_run=true`. The
 same line is in both. The terminal keeps its text: progress, summaries, warnings and refusals
 print as they always did, and no logfmt line reaches stderr. The events and their fields are
-listed once, in `wicket.env` beside the formatter. wicket never rotates `wicket.log`.
+listed once, in `wicket.log` (`EVENTS`) beside the formatter. wicket never rotates `wicket.log`.
 
 A **store** is either an **account** (a real mailbox, named by its address:
 `you@gmail.com`) or a **bucket** (a topical destination that is not a mailbox:
@@ -637,7 +639,7 @@ with a message saying so. Staged mail reaches `held_messages` once
 To depend on wicket from another project, pin a git tag:
 
 ```toml
-dependencies = ["wicket @ git+https://github.com/vishalapte/wicket.git@main"]
+dependencies = ["wicket @ git+https://github.com/vishalapte/wicket.git@v0.23.1"]
 ```
 
 ## Providers

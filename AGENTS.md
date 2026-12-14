@@ -4,7 +4,7 @@ Repo-level agent rules. Human overview is in `README.md`; do not duplicate it.
 Package-level rules live in `src/wicket/CLAUDE.md` and auto-load when working
 in that subtree, this file is repo-scope only and must not restate them.
 
-Bound by the racecar standards. Resolver: `$HOME/.meridian/README.md`: read it
+Bound by the racecar standards. Resolver: racecar's `AGENTS.md` (every session loads it through `~/.claude/RACECAR.md`): read it
 first to find which component applies; do not load component files
 speculatively.
 
@@ -46,13 +46,9 @@ mailbox owns, and topical grouping of mailbox-owned mail is a *view*
 - **src layout.** Code is under `src/wicket/`, import-only when installed.
   Never reintroduce a flat top-level package.
 - **Layering is the contract.** `[tool.importlinter]` in `pyproject.toml` is the
-  source of truth: one `layers` contract, `wicket.__main__` (root face) →
-  `wicket.root.api` (the four verbs' api) → each verb's worker under
-  `wicket.root.lib` → `reconcile` → `filing` | `search` → shared
-  (`auth`/`domains`/`message`/`manifest`) → `errors` → `log` → `env`, downward only (acyclic). The
-  workers are independent siblings (no cross-imports), but for `staged` (the
-  `--staged` filing), which builds on `ingest` one layer below. The
-  face → api → lib routing (a face reaches the engine through its api, not the
+  one statement of the layers: one `layers` contract, faces over apis over
+  workers over the shared modules, downward only (acyclic); read the layers
+  there, not in prose. The face → api → lib routing (a face reaches the engine through its api, not the
   worker/shared directly) is the recommended **convention**, reviewed not
   walled: the contract gates defects (cycles, direction); it does not forbid
   a defensible choice. Any package-structure change edits the contract in the

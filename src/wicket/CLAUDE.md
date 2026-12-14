@@ -2,8 +2,8 @@
 
 Agent rules for modifying this package. Human usage lives in `README.md`; do not
 duplicate it here. Bound by the racecar standards (resolver:
-`$HOME/.meridian/README.md`). For any structural change read
-`arch-coherence/PYTHON.md` first; do not restate it here.
+racecar's `AGENTS.md` (every session loads it through `~/.claude/RACECAR.md`)). For any structural change read
+racecar's `arch-python/PYTHON.md` first; do not restate it here.
 
 ## Architecture invariants (do not break)
 
@@ -166,16 +166,9 @@ duplicate it here. Bound by the racecar standards (resolver:
     `{primary: [items]}` engine serves the four maps the nouns edit, since they
     share that shape (`excluded_senders.json` is hand-written and not among
     them); validation is the readers' `parse_*` rules, not here.
-- **Import direction** is checked by `[tool.importlinter]` in `pyproject.toml`:
-  one `layers` contract, `wicket.__main__` (root face) → each noun's
-  `__main__` → `wicket.root.api` and each noun's `api` → each root verb's
-  worker (`wicket.root.lib.<verb>`), the root renderer and each noun's `lib` →
-  `wicket.root.lib.results` → `reconcile` → `filing` and `search` → shared
-  (`auth`/`domains`/`message`/`manifest`) → `errors` → `log` → `env`, `provider` and
-  `records` (the manifest row's one declaration, `Row`), downward only (acyclic).
-  The workers and nouns are independent siblings (no cross-imports), but for
-  `root.lib.staged`, which files with `root.lib.ingest` one layer below it, beside
-  `root.lib.fetch_imap`; `root.options` sits beside `results`. The face → api →
+- **Import direction** is checked by `[tool.importlinter]` in `pyproject.toml`,
+  the one statement of the layers: faces over apis over workers over the shared
+  modules, downward only (acyclic); read the layers there. The face → api →
   lib routing is convention, not a wall: the contract gates direction and
   acyclicity (defects); a face that bypasses its api is a reviewed
   convention-deviation, for the owner to judge. Top-level imports only; no
@@ -196,7 +189,8 @@ duplicate it here. Bound by the racecar standards (resolver:
   pass `readonly=True` and take no argument that changes it. **Never flip it.**
   These tools must never gain send/flag/modify/delete capability;
   `tests/test_imap_read_only.py` scans the package and fails on a write command, a
-  `readonly=` that is not `True`, or a FETCH that would mark mail read.
+  `readonly=` that is not `True`, a `select` with no `readonly=`, a raw command
+  (`xatom`, a private method), or a FETCH that would mark mail read.
 - The app-password file lives outside the repo under the state dir (dir `0700`,
   file `0600`). Never write it into the repo, log its contents, accept it as a CLI
   argument, or print it.

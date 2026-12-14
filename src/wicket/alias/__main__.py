@@ -1,7 +1,7 @@
 """CLI entry: python -m wicket.alias
 
-A domain that is really another: their domain → the domain it files under (domain-
-aliases.json).
+A domain that is really another: their domain → the domain it is routed and searched
+as (domain-aliases.json).
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
 and hands its result to a renderer. It decides nothing and prints nothing itself. Every
@@ -85,7 +85,7 @@ def parser() -> argparse.ArgumentParser:
         module="wicket.alias",
         description=(
             "A domain that is really another: their domain → the domain "
-            "it files under (domain-aliases.json)."
+            "it is routed and searched as (domain-aliases.json)."
         ),
         nodes=commands(),
     )

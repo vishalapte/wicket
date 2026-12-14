@@ -47,7 +47,7 @@ def commands() -> list[tuple[str, str]]:
             "alias",
             (
                 "A domain that is really another: their domain → the domain "
-                "it files under (domain-aliases.json)."
+                "it is routed and searched as (domain-aliases.json)."
             ),
         ),
         (
