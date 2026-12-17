@@ -214,23 +214,21 @@ def test_each_map_override_names_its_file(
 # --- the app-password file -------------------------------------
 
 
+# racecar: pins-existing the old test spied os.chmod, which write_secret never calls
+@pytest.mark.parametrize("existing", [None, 0o644], ids=["new file", "file at 0644"])
 def test_secret_is_never_readable_by_others(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, existing: int | None
 ) -> None:
-    seen: list[int] = []
-    real_chmod = os.chmod
-
-    def spy(path: str | os.PathLike[str], mode: int) -> None:
-        seen.append(stat.S_IMODE(os.stat(path).st_mode))
-        real_chmod(path, mode)
-
-    monkeypatch.setattr(os, "chmod", spy)
+    path = tmp_path / "imap.json"
+    if existing is not None:
+        path.write_text("old", encoding="utf-8")
+        path.chmod(existing)
     old = os.umask(0o022)
     try:
-        env.write_secret(tmp_path / "imap.json", '{"app_password": "x"}')
+        env.write_secret(path, '{"app_password": "x"}')
     finally:
         os.umask(old)
-    assert all(mode & 0o077 == 0 for mode in seen), [oct(m) for m in seen]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 def test_secret_file_is_created_owner_only(
