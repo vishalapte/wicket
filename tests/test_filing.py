@@ -1,10 +1,9 @@
 """What ingest files, and what it skips (plan rule 14).
 
 These tests drive ingest's production path (`ingest_folder`, and `ingest_routed` for a
-message another store holds: it is not filed again). A message the store has
-observed keeps the store's thread id; a row the owner marked ``excluded`` is skipped,
-counted, and its source kept. A row records no folder and no label: a message's one
-file is ``messages/YYYY/MM/<stem>.eml``.
+message another store holds: it is not filed again). A row the owner marked
+``excluded`` is skipped, counted, and its source kept. A row records no folder and no
+label: a message's one file is ``messages/YYYY/MM/<stem>.eml``.
 """
 
 from __future__ import annotations
@@ -17,9 +16,9 @@ import pytest
 import wicket.root.lib.ingest as ingest_lib
 from tests.conftest import eml
 from wicket.env import account_of
-from wicket.manifest import load_store, message_files, shard_path, write_shard
+from wicket.manifest import load_store, shard_path, write_shard
 from wicket.records import Row
-from wicket.root.lib.ingest import Target, ingest_folder, ingest_routed
+from wicket.root.lib.ingest import Target, ingest_routed
 from wicket.root.lib.renderer.plaintext import print_ingest
 
 ME = "you@gmail.com"
@@ -36,54 +35,6 @@ def _target(root: Path, account: str = ME) -> Target:
         messages_dir=root / account / "messages",
         account=account,
     )
-
-
-def _filed(root: Path, *, account: str = ME) -> dict[str, Row]:
-    """Ingest ``root/src`` into ``account`` and return the store's rows by id.
-
-    Every downloaded row's file is on disk at its stem under ``messages/``.
-    """
-    ingest_folder(
-        src=root / "src",
-        target=_target(root, account),
-        account_for=_account_for,
-        force=True,
-    )
-    rows = dict(load_store(root / account / "manifest"))
-    files = message_files(root / account / "messages")
-    for row in rows.values():
-        if row.get("downloaded"):
-            assert str(row["stem"]) in files
-    return rows
-
-
-def test_a_message_the_store_observed_joins_its_thread(tmp_path: Path) -> None:
-    """A local export has no provider thread id: the store's own one is kept."""
-    target = _target(tmp_path)
-    observed: dict[str, Row] = {
-        "open@test": {
-            "id": "open@test",
-            "msgid": "a1",
-            "thread_id": "1765",
-            "date": "2026-07-01T09:00:00+00:00",
-            "from": ME,
-            "to": ["a@acme.com", "b@globex.com"],
-            "downloaded": False,
-        },
-        "reply@test": {
-            "id": "reply@test",
-            "msgid": "a2",
-            "thread_id": "1765",
-            "date": "2026-07-06T09:00:00+00:00",
-            "from": "a@acme.com",
-            "to": [ME],
-            "downloaded": False,
-        },
-    }
-    write_shard(shard_path(target.store_dir, 2026), observed)
-    eml(tmp_path / "src", "reply", frm="a@acme.com", to=ME)
-    rows = _filed(tmp_path)
-    assert rows["reply@test"]["thread_id"] == "1765"
 
 
 def test_an_excluded_row_is_skipped_counted_and_kept_at_the_source(

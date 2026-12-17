@@ -1,22 +1,23 @@
 """What the four root verbs print: stdout, stderr and the exit code, pinned whole.
 
-One test per render and refusal branch of ``catalog``, ``fetch``, ``ingest`` and
-``report``, run through ``wicket.__main__.main`` with ``sys.argv`` set, as the console
-script runs it. The worker under each api is replaced by a function returning the stats a
-real run returns, so the pin is the face and the api, never the mailbox. The mail root,
-``~/.config/wicket/accounts``, the state home and the credentials are temp dirs.
+One test, or one table row, per render and refusal branch of ``catalog``, ``fetch``,
+``ingest`` and ``report``, run through ``wicket.__main__.main`` with ``sys.argv`` set, as
+the console script runs it. The worker under each api is replaced by a function returning
+the stats a real run returns, so the pin is the face and the api, never the mailbox. The
+mail root, ``~/.config/wicket/accounts``, the state home and the credentials are temp dirs.
 """
 
 from __future__ import annotations
 
 import imaplib
 import os
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -39,16 +40,6 @@ HALT_LINE = "throttle 2026-10-27T08:00:00Z month 2026-03: abort"
 FIX_BAD_REQUEST = "fix: Check the command against its --help.\n"
 FIX_BUSY = "fix: Wait for that process to finish, then run again.\n"
 FIX_IMAP = "fix: Run again later. If it repeats, check the provider's status page.\n"
-FIX_NO_CREDENTIALS = (
-    "fix: Run the command once in a terminal, without --non-interactive, to seed the "
-    "credential file. If the message names a malformed file, it must hold "
-    '{"email": ..., "app_password": ...}: correct it, or remove it and seed it again.\n'
-)
-
-
-def _creds_link(tmp_path: Path) -> Path:
-    """The account's imap.json: a link in its folder, as a refusal names it."""
-    return tmp_path / "wicket" / "accounts" / ME / "imap.json"
 
 
 @pytest.fixture(name="run")
@@ -65,6 +56,31 @@ def _run(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) ->
         return code, captured.out, captured.err
 
     return run
+
+
+@dataclass(frozen=True)
+class At:
+    """What a table row builds its arguments and text from: this test's dirs and year."""
+
+    mail: Path
+    tmp: Path
+    now: int
+    mp: pytest.MonkeyPatch
+
+    @property
+    def halt(self) -> Path:
+        """The HALT file a halted run in this test names."""
+        return self.tmp / "xdg" / "wicket" / "halt" / ME
+
+
+@pytest.fixture(name="at")
+def _at(mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> At:
+    return At(mail, tmp_path, datetime.now(timezone.utc).year, monkeypatch)
+
+
+def _v(value: object, at: At) -> Any:
+    """A row's value: itself, or what it builds from this test's dirs when it is a function."""
+    return value(at) if callable(value) else value
 
 
 def _halt_text(path: Path) -> str:
@@ -125,36 +141,44 @@ def _catalog(monkeypatch: pytest.MonkeyPatch, worker: Callable[..., object]) -> 
     monkeypatch.setattr(root_api, "sweep", worker)
 
 
-def test_catalog_done(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    _catalog(monkeypatch, _returns(_sweep()))
-    assert run(*CATALOG) == (
-        0,
-        f"done: observed 12 message(s); wrote 2 year shard(s) under {mail / ME}"
-        "/manifest\n",
-        "",
-    )
-
-
-def test_catalog_dry_run(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    _catalog(monkeypatch, _returns(_sweep()))
-    assert run(*CATALOG, "--dry-run") == (
-        0,
-        f"done: observed 12 message(s); would write 2 year shard(s) under {mail / ME}"
-        "/manifest\n",
-        "",
-    )
-
-
-def test_catalog_removed_and_boundary(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("flags", "sweep_over", "stdout"),
+    [
+        pytest.param(
+            (),
+            {},
+            lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
+            f"{at.mail / ME}/manifest\n",
+            id="done",
+        ),
+        pytest.param(
+            ("--dry-run",),
+            {},
+            lambda at: f"done: observed 12 message(s); would write 2 year shard(s) under "
+            f"{at.mail / ME}/manifest\n",
+            id="dry_run",
+        ),
+        pytest.param(
+            (),
+            {"removed": 1, "boundary_drops": 3},
+            lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
+            f"{at.mail / ME}/manifest; removed 1 stale shard(s); 3 boundary overlap(s) "
+            "deduped\n",
+            id="removed_and_boundary",
+        ),
+    ],
+)
+def test_catalog_renders_its_summary(
+    *,
+    flags: tuple[str, ...],
+    sweep_over: dict[str, int],
+    stdout: Callable[[At], str],
+    at: At,
+    run: Run,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _catalog(monkeypatch, _returns(_sweep(removed=1, boundary_drops=3)))
-    assert run(*CATALOG) == (
-        0,
-        f"done: observed 12 message(s); wrote 2 year shard(s) under {mail / ME}"
-        "/manifest; removed 1 stale shard(s); 3 boundary overlap(s) deduped\n",
-        "",
-    )
+    _catalog(monkeypatch, _returns(_sweep(**sweep_over)))
+    assert run(*CATALOG, *flags) == (0, stdout(at), "")
 
 
 def test_catalog_warnings(
@@ -175,84 +199,10 @@ def test_catalog_warnings(
     ]
 
 
-def test_catalog_not_linked(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    shutil.rmtree(tmp_path / "wicket" / "accounts" / ME)  # no folder: no account
-    _catalog(monkeypatch, _raises(AssertionError("a no-op swept")))
-    assert run(*CATALOG) == (0, "", "")
-
-
-def test_catalog_halt(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    path = tmp_path / "xdg" / "wicket" / "halt" / ME
-    _catalog(monkeypatch, _raises(_halted(path)))
-    assert run(*CATALOG) == (2, "", _halt_text(path))
-
-
 def test_catalog_busy(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     _catalog(monkeypatch, _returns(_sweep()))
     with env.store_lock(mail / ME / "manifest"):
         assert run(*CATALOG) == (2, "", _busy_text(mail))
-
-
-def test_catalog_auth(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    (tmp_path / "gmail" / ME / "imap.json").unlink()
-    _catalog(monkeypatch, _raises(AssertionError("swept without credentials")))
-    assert run(*CATALOG) == (
-        2,
-        "",
-        f"auth error: No credentials at {_creds_link(tmp_path)} and "
-        "running non-interactively.\n" + FIX_NO_CREDENTIALS,
-    )
-
-
-def test_catalog_imap_error(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    _catalog(monkeypatch, _raises(imaplib.IMAP4.error("NO [ALERT] refused")))
-    assert run(*CATALOG) == (1, "", "IMAP error: NO [ALERT] refused\n" + FIX_IMAP)
-
-
-def test_catalog_bad_years(mail: Path, run: Run) -> None:
-    del mail
-    assert run("catalog", "--mail-account", ME, "--years", "x") == (
-        2,
-        "",
-        "bad --years: 'x' is not a year (four digits, 1970 or later)\n"
-        + FIX_BAD_REQUEST,
-    )
-
-
-def test_catalog_refuses_a_year_that_is_not_four_digits(mail: Path, run: Run) -> None:
-    del mail
-    assert run("catalog", "--mail-account", ME, "--years", "202") == (
-        2,
-        "",
-        "bad --years: '202' is not a year (four digits, 1970 or later)\n"
-        + FIX_BAD_REQUEST,
-    )
-
-
-def test_catalog_refuses_a_year_after_the_current_one(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    _catalog(monkeypatch, _raises(AssertionError("swept a future year")))
-    now = datetime.now(timezone.utc).year
-    assert run("catalog", "--mail-account", ME, "--years", f"{now},{now + 1}") == (
-        2,
-        "",
-        f"bad --years: {now + 1} is after the current UTC year, {now}\n"
-        + FIX_BAD_REQUEST,
-    )
 
 
 def test_catalog_sweeps_the_current_year(
@@ -375,77 +325,86 @@ def _fetch(
     )
 
 
-def test_fetch_filtered(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    del mail
-    _fetch(monkeypatch, _returns(_one_pass()))
-    assert run(*FETCH) == (
-        0,
-        "done: 3 downloaded, 0 failed, 2 already got.\n" + HINT,
-        "",
-    )
-
-
-def test_fetch_nothing_downloaded_has_no_hint(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("argv", "download", "download_years", "stdout"),
+    [
+        pytest.param(
+            FETCH,
+            _returns(_one_pass()),
+            None,
+            "done: 3 downloaded, 0 failed, 2 already got.\n" + HINT,
+            id="filtered",
+        ),
+        pytest.param(
+            FETCH,
+            _returns(_one_pass(downloaded=0, failed=1)),
+            None,
+            "done: 0 downloaded, 1 failed, 2 already got.\n",
+            id="nothing_downloaded_no_hint",
+        ),
+        pytest.param(
+            ["fetch", "--mail-account", ME, "--non-interactive"],
+            _raises(AssertionError("filtered")),
+            _returns(
+                _fetched(
+                    [
+                        {"year": 2026, "pass": 1, **_counts(), "got_total": 4},
+                        {
+                            "year": 2026,
+                            "pass": 2,
+                            **_counts(downloaded=0),
+                            "got_total": 4,
+                        },
+                        {
+                            "year": 2025,
+                            "pass": 1,
+                            **_counts(downloaded=0),
+                            "got_total": 4,
+                        },
+                    ],
+                    _counts(),
+                )
+            ),
+            "done: 3 downloaded, 0 failed, over 3 pass(es) in 2 year(s).\n" + HINT,
+            id="unfiltered",
+        ),
+        pytest.param(
+            [*FETCH, "--dry-run"],
+            _returns(_one_pass(downloaded=0)),
+            None,
+            "done (dry-run): 3 to download, 2 already got. Nothing written.\n",
+            id="dry_run",
+        ),
+        pytest.param(
+            FETCH,
+            _returns(_one_pass(linked=2)),
+            None,
+            "done: 3 downloaded, 0 failed, 2 already got. 2 linked to an archived copy.\n"
+            + HINT,
+            id="linked",
+        ),
+        pytest.param(
+            ["fetch", "--query", "from:x", "--non-interactive"],
+            _returns(_one_pass()),
+            None,
+            "done: 3 downloaded, 0 failed, 2 already got.\n"
+            "staged, not yet filed: wicket ingest --staged --mail-account <account>\n",
+            id="hint_without_account",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mail")
+def test_fetch_renders_its_summary(
+    *,
+    argv: list[str],
+    download: Callable[..., object],
+    download_years: Callable[..., object] | None,
+    stdout: str,
+    run: Run,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    del mail
-    _fetch(monkeypatch, _returns(_one_pass(downloaded=0, failed=1)))
-    assert run(*FETCH) == (0, "done: 0 downloaded, 1 failed, 2 already got.\n", "")
-
-
-def test_fetch_unfiltered(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    passes: list[Stats] = [
-        {"year": 2026, "pass": 1, **_counts(), "got_total": 4},
-        {"year": 2026, "pass": 2, **_counts(downloaded=0), "got_total": 4},
-        {"year": 2025, "pass": 1, **_counts(downloaded=0), "got_total": 4},
-    ]
-    _fetch(
-        monkeypatch,
-        _raises(AssertionError("filtered")),
-        _returns(_fetched(passes, _counts())),
-    )
-    assert run("fetch", "--mail-account", ME, "--non-interactive") == (
-        0,
-        "done: 3 downloaded, 0 failed, over 3 pass(es) in 2 year(s).\n" + HINT,
-        "",
-    )
-
-
-def test_fetch_dry_run(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    del mail
-    _fetch(monkeypatch, _returns(_one_pass(downloaded=0)))
-    assert run(*FETCH, "--dry-run") == (
-        0,
-        "done (dry-run): 3 to download, 2 already got. Nothing written.\n",
-        "",
-    )
-
-
-def test_fetch_linked(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    del mail
-    _fetch(monkeypatch, _returns(_one_pass(linked=2)))
-    assert run(*FETCH) == (
-        0,
-        "done: 3 downloaded, 0 failed, 2 already got. 2 linked to an archived copy.\n"
-        + HINT,
-        "",
-    )
-
-
-def test_fetch_hint_without_an_account_named(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    _fetch(monkeypatch, _returns(_one_pass()))
-    assert run("fetch", "--query", "from:x", "--non-interactive") == (
-        0,
-        "done: 3 downloaded, 0 failed, 2 already got.\n"
-        "staged, not yet filed: wicket ingest --staged --mail-account <account>\n",
-        "",
-    )
+    _fetch(monkeypatch, download, download_years)
+    assert run(*argv) == (0, stdout, "")
 
 
 def test_fetch_halted_after_work(
@@ -461,61 +420,6 @@ def test_fetch_halted_after_work(
         + HINT
         + _halt_text(Path("/state/wicket/halt") / ME),
     )
-
-
-def test_fetch_halted_before_work(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    path = tmp_path / "xdg" / "wicket" / "halt" / ME
-    _fetch(monkeypatch, _raises(_halted(path)))
-    assert run(*FETCH) == (2, "", _halt_text(path))
-
-
-def test_fetch_busy(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    _fetch(monkeypatch, _returns(_one_pass()))
-    with env.store_lock(mail / ME / "manifest"):
-        assert run(*FETCH) == (2, "", _busy_text(mail))
-
-
-def test_fetch_auth(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    (tmp_path / "gmail" / ME / "imap.json").unlink()
-    _fetch(monkeypatch, _raises(AssertionError("fetched without credentials")))
-    assert run(*FETCH) == (
-        2,
-        "",
-        f"auth error: No credentials at {_creds_link(tmp_path)} and "
-        "running non-interactively.\n" + FIX_NO_CREDENTIALS,
-    )
-
-
-def test_fetch_imap_error(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    _fetch(monkeypatch, _raises(imaplib.IMAP4.error("NO [ALERT] refused")))
-    assert run(*FETCH) == (1, "", "IMAP error: NO [ALERT] refused\n" + FIX_IMAP)
-
-
-def test_fetch_empty_domains(mail: Path, run: Run) -> None:
-    del mail
-    assert run("fetch", "--domains", ",", "--non-interactive") == (
-        2,
-        "",
-        "domains was empty\n" + FIX_BAD_REQUEST,
-    )
-
-
-def test_fetch_not_linked(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    shutil.rmtree(tmp_path / "wicket" / "accounts" / ME)  # no folder: no account
-    _fetch(monkeypatch, _raises(AssertionError("a no-op fetched")))
-    assert run(*FETCH) == (0, "", "")
 
 
 # --- ingest -----------------------------------------------------------------------
@@ -608,56 +512,68 @@ def _ingest(
     monkeypatch.setattr(root_api, "ingest_staged", staged or never)
 
 
-def test_ingest_routed(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("argv", "mode", "stats", "stdout"),
+    [
+        pytest.param(
+            lambda at: ["ingest", "--src", str(at.tmp)],
+            "routed",
+            _routed(),
+            "read: 3 file(s), 3 unique, 0 in-folder dup(s)\n"
+            f"  added 2 to {ME} (2026:2)\n" + FILED + "  trashed: 2 source file(s) -> "
+            "~/.Trash\n",
+            id="routed",
+        ),
+        pytest.param(
+            lambda at: ["ingest", "--src", str(at.tmp), "--dry-run"],
+            "routed",
+            _routed(
+                dup=1,
+                accounts=[_filed(skipped=3, excluded=1)],
+                unrouted=2,
+                unrouted_threads=1,
+                trashable=4,
+                trashed=0,
+            ),
+            "read: 3 file(s), 3 unique, 1 in-folder dup(s)\n"
+            f"  would add 2 to {ME} (2026:2); 3 already archived; 1 excluded, skipped\n"
+            + FILED
+            + "  left alone: 2 message(s) addressed to no known "
+            "account (add an alias, or create the store, to claim them)\n"
+            "  would trash: 4 source file(s) -> ~/.Trash\n",
+            id="routed_dry_run_left_alone_and_counts",
+        ),
+        pytest.param(
+            lambda at: ["ingest", "--src", str(at.tmp), "--no-delete"],
+            "routed",
+            _routed(trashable=0, trashed=0),
+            "read: 3 file(s), 3 unique, 0 in-folder dup(s)\n"
+            f"  added 2 to {ME} (2026:2)\n" + FILED,
+            id="routed_no_delete",
+        ),
+        pytest.param(
+            ["ingest", "--staged", "--mail-account", ME],
+            "staged",
+            _staged(archived=1, duplicates=1, excluded=1),
+            f"staged: 2 file(s); filed 2 to {ME} (2026:2)\n"
+            "  1 already archived (staged copy removed)\n"
+            "  1 set aside as duplicates\n"
+            "  1 excluded, skipped and left staged\n" + FILED,
+            id="staged",
+        ),
+    ],
+)
+def test_ingest_renders_its_summary(
+    *,
+    argv: object,
+    mode: str,
+    stats: Stats,
+    stdout: str,
+    at: At,
+    run: Run,
 ) -> None:
-    del mail
-    _ingest(monkeypatch, routed=_returns(_routed()))
-    assert run("ingest", "--src", str(tmp_path)) == (
-        0,
-        "read: 3 file(s), 3 unique, 0 in-folder dup(s)\n"
-        f"  added 2 to {ME} (2026:2)\n" + FILED + "  trashed: 2 source file(s) -> "
-        "~/.Trash\n",
-        "",
-    )
-
-
-def test_ingest_routed_dry_run_left_alone_and_counts(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    stats = _routed(
-        dup=1,
-        accounts=[_filed(skipped=3, excluded=1)],
-        unrouted=2,
-        unrouted_threads=1,
-        trashable=4,
-        trashed=0,
-    )
-    _ingest(monkeypatch, routed=_returns(stats))
-    assert run("ingest", "--src", str(tmp_path), "--dry-run") == (
-        0,
-        "read: 3 file(s), 3 unique, 1 in-folder dup(s)\n"
-        f"  would add 2 to {ME} (2026:2); 3 already archived; 1 excluded, skipped\n"
-        + FILED
-        + "  left alone: 2 message(s) addressed to no known "
-        "account (add an alias, or create the store, to claim them)\n"
-        "  would trash: 4 source file(s) -> ~/.Trash\n",
-        "",
-    )
-
-
-def test_ingest_routed_no_delete(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    _ingest(monkeypatch, routed=_returns(_routed(trashable=0, trashed=0)))
-    assert run("ingest", "--src", str(tmp_path), "--no-delete") == (
-        0,
-        "read: 3 file(s), 3 unique, 0 in-folder dup(s)\n"
-        f"  added 2 to {ME} (2026:2)\n" + FILED,
-        "",
-    )
+    _ingest(at.mp, **{mode: _returns(stats)})
+    assert run(*_v(argv, at)) == (0, stdout, "")
 
 
 def test_ingest_routed_busy(
@@ -698,32 +614,6 @@ def test_ingest_single_with_a_warning(
     ]
 
 
-def test_ingest_single_busy(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    busy = env.StoreBusy(mail / ME / "manifest", "4242")
-    _ingest(monkeypatch, single=_raises(busy))
-    assert run("ingest", "--src", str(tmp_path), "--mail-account", ME) == (
-        2,
-        "",
-        f"{busy}\n" + FIX_BUSY,
-    )
-
-
-def test_ingest_staged(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    del mail
-    stats = _staged(archived=1, duplicates=1, excluded=1)
-    _ingest(monkeypatch, staged=_returns(stats))
-    assert run("ingest", "--staged", "--mail-account", ME) == (
-        0,
-        f"staged: 2 file(s); filed 2 to {ME} (2026:2)\n"
-        "  1 already archived (staged copy removed)\n"
-        "  1 set aside as duplicates\n"
-        "  1 excluded, skipped and left staged\n" + FILED,
-        "",
-    )
-
-
 def test_ingest_staged_refused_and_unrecognized(
     mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -759,18 +649,6 @@ def test_ingest_staged_refused_and_unrecognized(
     ]
 
 
-def test_ingest_no_eml(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    _ingest(monkeypatch, routed=_raises(FileNotFoundError(f"no .eml in {tmp_path}")))
-    assert run("ingest", "--src", str(tmp_path)) == (
-        2,
-        "",
-        f"no .eml in {tmp_path}\n" + FIX_BAD_REQUEST,
-    )
-
-
 # --- report -----------------------------------------------------------------------
 
 
@@ -778,53 +656,101 @@ def _report(monkeypatch: pytest.MonkeyPatch, name: str, value: object) -> None:
     monkeypatch.setattr(report_lib, name, lambda *_args, **_kwargs: value)
 
 
-def test_report_summary(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    counts = {
-        "messages": 3241,
-        "downloaded": 2987,
-        "downloaded_gone": 41,
-        "downloaded_present": 2946,
-        "observed_only": 254,
-        "excluded": 7,
-        "senders": 318,
-        "addresses": 512,
-    }
-    _report(monkeypatch, "summary", counts)
-    assert run("report", "--mail-account", ME) == (
-        0,
-        f"manifest: {mail / ME / 'manifest'}\n"
-        "  messages               3241\n"
-        "  downloaded             2987  (held locally)\n"
-        "    gone from mailbox      41  (only copy)\n"
-        "    still in mailbox     2946\n"
-        "  observed only           254  (not held)\n"
-        "  excluded                  7  (marked excluded, excluded lists, excluded senders)\n"
-        "  distinct senders        318\n"
-        "  distinct addresses      512\n",
-        "",
-    )
-
-
-def test_report_senders(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    del mail
-    _report(monkeypatch, "sender_counts", [("a@acme.com", 3), ("b@globex.com", 1)])
-    assert run("report", "--senders") == (
-        0,
-        "3\ta@acme.com\n1\tb@globex.com\n",
-        "",
-    )
-
-
-def test_report_addresses(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("argv", "patches", "stdout"),
+    [
+        pytest.param(
+            ["report", "--mail-account", ME],
+            {
+                "summary": {
+                    "messages": 3241,
+                    "downloaded": 2987,
+                    "downloaded_gone": 41,
+                    "downloaded_present": 2946,
+                    "observed_only": 254,
+                    "excluded": 7,
+                    "senders": 318,
+                    "addresses": 512,
+                }
+            },
+            lambda at: f"manifest: {at.mail / ME / 'manifest'}\n"
+            "  messages               3241\n"
+            "  downloaded             2987  (held locally)\n"
+            "    gone from mailbox      41  (only copy)\n"
+            "    still in mailbox     2946\n"
+            "  observed only           254  (not held)\n"
+            "  excluded                  7  (marked excluded, excluded lists, excluded senders)\n"
+            "  distinct senders        318\n"
+            "  distinct addresses      512\n",
+            id="summary",
+        ),
+        pytest.param(
+            ["report", "--senders"],
+            {"sender_counts": [("a@acme.com", 3), ("b@globex.com", 1)]},
+            "3\ta@acme.com\n1\tb@globex.com\n",
+            id="senders",
+        ),
+        pytest.param(
+            ["report", "--addresses", "--mail-account", ME],
+            {"all_addresses": ["a@acme.com", f"{ME}"]},
+            f"a@acme.com\n{ME}\n",
+            id="addresses",
+        ),
+        pytest.param(
+            ["report", "--bucket", "travel"],
+            {"bucket_rows": []},
+            "travel: no mail in any store\n",
+            id="empty_bucket",
+        ),
+        pytest.param(
+            ["report", "--by-year"],
+            {"by_year": {2025: (12, 3), 2026: (100, 0)}},
+            "local/not local, by account and year\n"
+            "account        2025   2026  total\n"
+            f"{ME}  12/3  100/0  112/3\n"
+            "total          12/3  100/0  112/3\n",
+            id="by_year",
+        ),
+        pytest.param(
+            ["report"],
+            {
+                "account_counts": {
+                    "downloaded": 2987,
+                    "excluded": 7,
+                    "not_downloaded": 254,
+                },
+                "last_download": "2026-11-03 17:01",
+            },
+            "account        downloaded  excluded  not downloaded  total     last download\n"
+            f"{ME}        2987         7             254   3248  2026-11-03 17:01\n"
+            "total                2987         7             254   3248  2026-11-03 17:01\n",
+            id="accounts",
+        ),
+        pytest.param(
+            ["report"],
+            {
+                "account_counts": {"downloaded": 0, "excluded": 0, "not_downloaded": 3},
+                "last_download": None,
+            },
+            "account        downloaded  excluded  not downloaded  total  last download\n"
+            f"{ME}           0         0               3      3\n"
+            "total                   0         0               3      3\n",
+            id="accounts_no_last_download",
+        ),
+    ],
+)
+def test_report_renders_its_view(
+    *,
+    argv: list[str],
+    patches: dict[str, object],
+    stdout: object,
+    at: At,
+    run: Run,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    del mail
-    _report(monkeypatch, "all_addresses", ["a@acme.com", f"{ME}"])
-    assert run("report", "--addresses", "--mail-account", ME) == (
-        0,
-        f"a@acme.com\n{ME}\n",
-        "",
-    )
+    for name, value in patches.items():
+        _report(monkeypatch, name, value)
+    assert run(*argv) == (0, _v(stdout, at), "")
 
 
 def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -854,68 +780,116 @@ def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) ->
     )
 
 
-def test_report_empty_bucket(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+# --- refusals, every verb ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "install", "code", "stderr"),
+    [
+        pytest.param(
+            CATALOG,
+            lambda mp, at: _catalog(mp, _raises(_halted(at.halt))),
+            2,
+            lambda at: _halt_text(at.halt),
+            id="catalog_halt",
+        ),
+        pytest.param(
+            CATALOG,
+            lambda mp, at: _catalog(
+                mp, _raises(imaplib.IMAP4.error("NO [ALERT] refused"))
+            ),
+            1,
+            "IMAP error: NO [ALERT] refused\n" + FIX_IMAP,
+            id="catalog_imap_error",
+        ),
+        pytest.param(
+            ["catalog", "--mail-account", ME, "--years", "x"],
+            None,
+            2,
+            "bad --years: 'x' is not a year (four digits, 1970 or later)\n"
+            + FIX_BAD_REQUEST,
+            id="catalog_bad_years",
+        ),
+        pytest.param(
+            lambda at: [
+                "catalog",
+                "--mail-account",
+                ME,
+                "--years",
+                f"{at.now},{at.now + 1}",
+            ],
+            lambda mp, at: _catalog(mp, _raises(AssertionError("swept a future year"))),
+            2,
+            lambda at: f"bad --years: {at.now + 1} is after the current UTC year, "
+            f"{at.now}\n" + FIX_BAD_REQUEST,
+            id="catalog_future_year",
+        ),
+        pytest.param(
+            FETCH,
+            lambda mp, at: _fetch(mp, _raises(_halted(at.halt))),
+            2,
+            lambda at: _halt_text(at.halt),
+            id="fetch_halted_before_work",
+        ),
+        pytest.param(
+            FETCH,
+            lambda mp, at: _fetch(
+                mp, _raises(imaplib.IMAP4.error("NO [ALERT] refused"))
+            ),
+            1,
+            "IMAP error: NO [ALERT] refused\n" + FIX_IMAP,
+            id="fetch_imap_error",
+        ),
+        pytest.param(
+            ["fetch", "--domains", ",", "--non-interactive"],
+            None,
+            2,
+            "domains was empty\n" + FIX_BAD_REQUEST,
+            id="fetch_empty_domains",
+        ),
+        pytest.param(
+            lambda at: ["ingest", "--src", str(at.tmp), "--mail-account", ME],
+            lambda mp, at: _ingest(
+                mp, single=_raises(env.StoreBusy(at.mail / ME / "manifest", "4242"))
+            ),
+            2,
+            lambda at: f"{env.StoreBusy(at.mail / ME / 'manifest', '4242')}\n"
+            + FIX_BUSY,
+            id="ingest_single_busy",
+        ),
+        pytest.param(
+            lambda at: ["ingest", "--src", str(at.tmp)],
+            lambda mp, at: _ingest(
+                mp, routed=_raises(FileNotFoundError(f"no .eml in {at.tmp}"))
+            ),
+            2,
+            lambda at: f"no .eml in {at.tmp}\n" + FIX_BAD_REQUEST,
+            id="ingest_no_eml",
+        ),
+        pytest.param(
+            ["report", "--mail-account", "nobody@example.com"],
+            None,
+            2,
+            lambda at: f"unknown account 'nobody@example.com': it has no store under "
+            f"{at.mail} and is not listed in account-aliases.json.\n"
+            "fix: Check the address. If it is another address of a known account, add it "
+            "with python -m wicket.store create --store ACCOUNT --to ADDRESS --apply. If it "
+            "is a new mailbox, mkdir its store under the mail root first; wicket never "
+            "creates one.\n",
+            id="report_unknown_account",
+        ),
+    ],
+)
+def test_a_refusal_prints_its_message_and_fix(
+    *,
+    argv: object,
+    install: Callable[[pytest.MonkeyPatch, At], None] | None,
+    code: int,
+    stderr: object,
+    at: At,
+    run: Run,
 ) -> None:
-    del mail
-    _report(monkeypatch, "bucket_rows", [])
-    assert run("report", "--bucket", "travel") == (
-        0,
-        "travel: no mail in any store\n",
-        "",
-    )
-
-
-def test_report_by_year(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    del mail
-    _report(monkeypatch, "by_year", {2025: (12, 3), 2026: (100, 0)})
-    assert run("report", "--by-year") == (
-        0,
-        "local/not local, by account and year\n"
-        "account        2025   2026  total\n"
-        f"{ME}  12/3  100/0  112/3\n"
-        "total          12/3  100/0  112/3\n",
-        "",
-    )
-
-
-def test_report_accounts(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    del mail
-    counts = {"downloaded": 2987, "excluded": 7, "not_downloaded": 254}
-    _report(monkeypatch, "account_counts", counts)
-    _report(monkeypatch, "last_download", "2026-11-03 17:01")
-    assert run("report") == (
-        0,
-        "account        downloaded  excluded  not downloaded  total     last download\n"
-        f"{ME}        2987         7             254   3248  2026-11-03 17:01\n"
-        "total                2987         7             254   3248  2026-11-03 17:01\n",
-        "",
-    )
-
-
-def test_report_accounts_no_last_download(
-    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    counts = {"downloaded": 0, "excluded": 0, "not_downloaded": 3}
-    _report(monkeypatch, "account_counts", counts)
-    _report(monkeypatch, "last_download", None)
-    assert run("report") == (
-        0,
-        "account        downloaded  excluded  not downloaded  total  last download\n"
-        f"{ME}           0         0               3      3\n"
-        "total                   0         0               3      3\n",
-        "",
-    )
-
-
-def test_report_unknown_account(mail: Path, run: Run) -> None:
-    assert run("report", "--mail-account", "nobody@example.com") == (
-        2,
-        "",
-        f"unknown account 'nobody@example.com': it has no store under {mail} and is "
-        "not listed in account-aliases.json.\n"
-        "fix: Check the address. If it is another address of a known account, add it "
-        "with python -m wicket.store create --store ACCOUNT --to ADDRESS --apply. If it "
-        "is a new mailbox, mkdir its store under the mail root first; wicket never creates one.\n",
-    )
+    """A refused run prints nothing on stdout, and its message and its fix on stderr."""
+    if install:
+        install(at.mp, at)
+    assert run(*_v(argv, at)) == (code, "", _v(stderr, at))

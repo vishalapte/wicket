@@ -3,8 +3,9 @@
 ``excluded-lists.json`` at the mail root holds ``{"*": [list-id], "<account>": [list-id]}``:
 ``"*"`` is every account (owner, 2026-10-29). fetch leaves an excluded list out of every
 search; ingest skips its mail and leaves the file where it is; catalog and ingest record
-each row's ``list_id``, and report leaves out a row whose list is on the map. No test
-reaches the network.
+each row's ``list_id``, and report leaves out a row whose list is on the map. The ingest
+and report tables run each case on ``excluded_senders.json`` too, whose rules exclude by
+sender. No test reaches the network.
 """
 
 from __future__ import annotations
@@ -23,18 +24,23 @@ import wicket.exclude.__main__ as exclude_cli
 import wicket.root.lib.fetch as fetch_lib
 import wicket.root.lib.ingest as ingest_lib
 from tests.conftest import ME
+from wicket.env import BadMap
 from wicket.errors import ApiError
 from wicket.exclusions import (
     excluded_for,
     excluded_lists_path,
+    excluded_senders_path,
     normalize_list_id,
     parse_excluded_lists,
+    parse_excluded_senders,
 )
 from wicket.manifest import load_store, read_index, shard_path, write_shard
 from wicket.provider import FASTMAIL, GMAIL
 from wicket.root import api as root_api
 
 LIST = "made-of-meat.googlegroups.com"
+LOGIN_MAIL = "Your secure link to Claude.ai is here"
+RULE = {"domain": "anthropic.com", "subject": "secure link"}
 Run = Callable[..., tuple[int, str, str]]
 
 
@@ -63,10 +69,6 @@ def test_every_account_and_one_account_add_up() -> None:
 @pytest.mark.parametrize(
     "raw,why",
     [
-        (
-            {"travel": [LIST]},
-            "not '\\*' or an account folder",
-        ),  # a bucket is no account
         ({"typo@gmail.com": [LIST]}, "not '\\*' or an account folder"),
         ({"*": ["<made-of-meat.googlegroups.com>"]}, "is not a list-id"),
         ({"*": ["two words"]}, "is not a list-id"),
@@ -79,15 +81,52 @@ def test_a_malformed_map_refuses(raw: object, why: str) -> None:
         parse_excluded_lists(raw, Path("m.json"), [ME])
 
 
-@pytest.mark.parametrize("other", [ME.capitalize(), ME.replace("@", "+news@")])
-def test_two_keys_that_name_one_account_refuse_naming_both(other: str) -> None:
-    """A second key in another case, or with a ``+tag``, would replace the first's lists."""
-    raw = {ME: ["a.example.com"], other: ["b.example.com"]}
+@pytest.mark.parametrize(
+    "parse,raw,other,error",
+    [
+        pytest.param(
+            parse_excluded_lists,
+            {ME: ["a.example.com"], ME.capitalize(): ["b.example.com"]},
+            ME.capitalize(),
+            ValueError,
+            id="lists-case",
+        ),
+        pytest.param(
+            parse_excluded_lists,
+            {ME: ["a.example.com"], ME.replace("@", "+news@"): ["b.example.com"]},
+            ME.replace("@", "+news@"),
+            ValueError,
+            id="lists-tag",
+        ),
+        pytest.param(
+            parse_excluded_senders,
+            {ME: [RULE], ME.upper(): [RULE]},
+            ME.upper(),
+            BadMap,
+            id="senders-case",
+        ),
+        pytest.param(
+            parse_excluded_senders,
+            {ME: [RULE], ME.replace("@", "+news@"): [RULE]},
+            ME.replace("@", "+news@"),
+            BadMap,
+            id="senders-tag",
+        ),
+    ],
+)
+def test_two_keys_that_name_one_account_refuse_naming_both(
+    parse: Callable[[object, Path, list[str]], object],
+    raw: object,
+    other: str,
+    error: type[Exception],
+) -> None:
+    """A second key in another case, or with a ``+tag``, would replace the first's lists
+    (or rules)."""
     with pytest.raises(
-        ValueError,
+        error,
         match=f"'{ME}' and '{re.escape(other)}' both name the account '{ME}'",
     ):
-        parse_excluded_lists(raw, Path("m.json"), [ME])
+        parse(raw, Path("m.json"), [ME])
 
 
 def test_a_list_id_header_reads_as_its_bracketed_id() -> None:
@@ -172,23 +211,31 @@ def _fetched(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     return seen
 
 
-def test_fetch_carries_every_and_own_exclusions(
-    mail: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "mapping,expected",
+    [
+        pytest.param(
+            {"*": [LIST], ME: ["x.example.org"]},
+            GMAIL.exclude_list(LIST) + GMAIL.exclude_list("x.example.org"),
+            id="map",
+        ),
+        # No map: fetch searches as before.
+        pytest.param(None, (), id="no-map"),
+    ],
+)
+def test_fetch_carries_the_exclusions(
+    mail: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mapping: dict[str, list[str]] | None,
+    expected: tuple[str, ...],
 ) -> None:
-    _write_map(mail, {"*": [LIST], ME: ["x.example.org"]})
+    """fetch passes '*' and the account's own lists into its run context."""
+    if mapping is not None:
+        _write_map(mail, mapping)
+    assert (mail / "excluded-lists.json").exists() is (mapping is not None)
     seen = _fetched(monkeypatch)
     root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
-    ctx = cast(fetch_lib.FetchRun, seen["ctx"])
-    assert ctx.exclude == GMAIL.exclude_list(LIST) + GMAIL.exclude_list("x.example.org")
-
-
-def test_fetch_with_no_map_searches_as_before(
-    mail: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert not (mail / "excluded-lists.json").exists()
-    seen = _fetched(monkeypatch)
-    root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
-    assert cast(fetch_lib.FetchRun, seen["ctx"]).exclude == ()
+    assert cast(fetch_lib.FetchRun, seen["ctx"]).exclude == expected
 
 
 def test_every_pass_appends_the_exclusion_to_its_search(
@@ -234,33 +281,91 @@ def test_a_malformed_map_refuses_the_fetch(mail: Path, run_cli: Run) -> None:
 # --- ingest -------------------------------------------------------------------------
 
 
-def _eml(mid: str, list_id: str | None = None) -> bytes:
+def _eml(
+    mid: str,
+    list_id: str | None = None,
+    *,
+    sender: str = "someone@acme.com",
+    subject: str = "s",
+) -> bytes:
     header = f"List-Id: Made of meat <{list_id}>\r\n" if list_id else ""
     return (
-        f"Message-ID: <{mid}>\r\nFrom: someone@acme.com\r\nTo: {ME}\r\n{header}"
-        "Date: Mon, 06 Jul 2026 09:00:00 +0000\r\nSubject: s\r\n\r\nbody\r\n"
+        f"Message-ID: <{mid}>\r\nFrom: {sender}\r\nTo: {ME}\r\n{header}"
+        f"Date: Mon, 06 Jul 2026 09:00:00 +0000\r\nSubject: {subject}\r\n\r\nbody\r\n"
     ).encode()
 
 
-def test_ingest_staged_leaves_an_excluded_lists_mail_staged(mail: Path) -> None:
-    _write_map(mail, {"*": [LIST]})
+# An excluded map (where it is, what it holds), for the tables run on both maps.
+ExcludedMap = tuple[Callable[[Path], Path], object]
+
+
+def _write_excluded(mail: Path, excluded: ExcludedMap) -> None:
+    path_of, mapping = excluded
+    path_of(mail).write_text(json.dumps(mapping), encoding="utf-8")
+
+
+ON_A_LIST = _eml("a@acme", LIST)
+FROM_A_SENDER = _eml("a@acme", sender="no-reply@mail.anthropic.com", subject=LOGIN_MAIL)
+
+
+@pytest.mark.parametrize(
+    "excluded,message,counted",
+    [
+        pytest.param(
+            (excluded_lists_path, {"*": [LIST]}),
+            ON_A_LIST,
+            "excluded_lists",
+            id="lists",
+        ),
+        pytest.param(
+            (excluded_senders_path, {"*": [RULE]}),
+            FROM_A_SENDER,
+            "excluded_senders",
+            id="senders",
+        ),
+    ],
+)
+def test_ingest_staged_leaves_excluded_mail_staged(
+    mail: Path, excluded: ExcludedMap, message: bytes, counted: str
+) -> None:
+    _write_excluded(mail, excluded)
     staging = mail / ME / "staging" / "1765"
     staging.mkdir(parents=True)
-    (staging / "18f2@20260706T090004Z.eml").write_bytes(_eml("a@acme", LIST))
+    (staging / "18f2@20260706T090004Z.eml").write_bytes(message)
     (staging / "18f3@20260706T090004Z.eml").write_bytes(_eml("b@acme"))
     result = root_api.ingest(ME, options=root_api.IngestOptions(staged=True))
-    assert (result["added"], result["excluded_lists"]) == (1, 1)
+    assert (result["added"], result[counted]) == (1, 1)
     assert (staging / "18f2@20260706T090004Z.eml").exists()  # left staged
     assert set(load_store(mail / ME / "manifest")) == {"b@acme"}
 
 
-def test_ingest_src_files_nothing_of_an_excluded_list_and_trashes_nothing(
-    mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "excluded,message,counted",
+    [
+        pytest.param(
+            (excluded_lists_path, {ME: [LIST]}), ON_A_LIST, "excluded_lists", id="lists"
+        ),
+        pytest.param(
+            (excluded_senders_path, {ME: [RULE]}),
+            FROM_A_SENDER,
+            "excluded_senders",
+            id="senders",
+        ),
+    ],
+)
+def test_ingest_src_files_nothing_excluded_and_trashes_nothing(
+    *,
+    mail: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    excluded: ExcludedMap,
+    message: bytes,
+    counted: str,
 ) -> None:
-    _write_map(mail, {ME: [LIST]})
+    _write_excluded(mail, excluded)
     src = tmp_path / "export"
     src.mkdir()
-    (src / "a.eml").write_bytes(_eml("a@acme", LIST))
+    (src / "a.eml").write_bytes(message)
     (src / "b.eml").write_bytes(_eml("b@acme"))
     trashed: list[Path] = []
 
@@ -270,8 +375,8 @@ def test_ingest_src_files_nothing_of_an_excluded_list_and_trashes_nothing(
 
     monkeypatch.setattr(ingest_lib, "trash", trash)
     result = root_api.ingest(ME, options=root_api.IngestOptions(src=src, to_trash=True))
-    assert (result["added"], result["excluded_lists"]) == (1, 1)
-    assert trashed == [src / "b.eml"]  # the excluded list's file stays in the export
+    assert (result["added"], result[counted]) == (1, 1)
+    assert trashed == [src / "b.eml"]  # the excluded file stays in the export
     assert set(load_store(mail / ME / "manifest")) == {"b@acme"}
 
 
@@ -317,22 +422,79 @@ def _rows_on_lists(mail: Path) -> None:
     )
 
 
-def test_report_leaves_out_a_row_whose_list_is_on_the_map_now(mail: Path) -> None:
-    _rows_on_lists(mail)
-    _write_map(mail, {"*": [LIST]})
-    counts = root_api.report(ME)
-    assert (counts["messages"], counts["excluded"], counts["observed_only"]) == (
-        2,
-        1,
-        1,
+def _rows_from_an_excluded_sender(mail: Path) -> None:
+    write_shard(
+        shard_path(mail / ME / "manifest", 2026),
+        {
+            "a@x": {
+                "id": "a@x",
+                "date": "2026-01-01T00:00:00+00:00",
+                "from": "no-reply-x@mail.anthropic.com",
+                "subject": LOGIN_MAIL,
+            },
+            "b@x": {
+                "id": "b@x",
+                "date": "2026-01-01T00:00:00+00:00",
+                "from": "b@acme.com",
+                "subject": "s",
+            },
+        },
     )
-    assert "a@acme.com" not in dict(root_api.sender_counts(ME))
-    _write_map(mail, {})  # the list removed: its rows count again, with no catalog
-    assert root_api.report(ME)["messages"] == 3
 
 
-def test_report_refuses_a_malformed_map(mail: Path) -> None:
+@pytest.mark.parametrize(
+    "seed,excluded,counts,dropped,messages_after",
+    [
+        pytest.param(
+            _rows_on_lists,
+            (excluded_lists_path, {"*": [LIST]}),
+            {"messages": 2, "excluded": 1, "observed_only": 1},
+            "a@acme.com",
+            3,
+            id="lists",
+        ),
+        pytest.param(
+            _rows_from_an_excluded_sender,
+            (excluded_senders_path, {"*": [RULE]}),
+            {"messages": 1, "excluded": 1},
+            "no-reply-x@mail.anthropic.com",
+            2,
+            id="senders",
+        ),
+    ],
+)
+def test_report_leaves_out_a_row_excluded_on_the_map_now(
+    *,
+    mail: Path,
+    seed: Callable[[Path], None],
+    excluded: ExcludedMap,
+    counts: dict[str, int],
+    dropped: str,
+    messages_after: int,
+) -> None:
+    seed(mail)
+    _write_excluded(mail, excluded)
+    report = root_api.report(ME)
+    assert {key: report[key] for key in counts} == counts
+    assert dropped not in dict(root_api.sender_counts(ME))
+    # The entry removed: its rows count again, with no catalog.
+    _write_excluded(mail, (excluded[0], {}))
+    assert root_api.report(ME)["messages"] == messages_after
+
+
+@pytest.mark.parametrize(
+    "path_of,text",
+    [
+        pytest.param(excluded_lists_path, "{", id="lists"),
+        pytest.param(
+            excluded_senders_path, json.dumps({"*": ["anthropic.com"]}), id="senders"
+        ),
+    ],
+)
+def test_report_refuses_a_malformed_map(
+    mail: Path, path_of: Callable[[Path], Path], text: str
+) -> None:
     _rows_on_lists(mail)
-    (mail / "excluded-lists.json").write_text("{", encoding="utf-8")
+    path_of(mail).write_text(text, encoding="utf-8")
     with pytest.raises(ApiError):
         root_api.report_root(ME)

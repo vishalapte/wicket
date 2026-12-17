@@ -20,7 +20,6 @@ from typing import Any, get_type_hints
 
 import pytest
 
-import wicket.__main__ as root
 import wicket.schema
 from wicket import env
 from wicket.account import __main__ as cli
@@ -60,10 +59,6 @@ def test_account_verbs_return_the_type_they_declare(verb: str, config: Path) -> 
     fn = api.VERBS[verb]
     result = fn(**SAMPLES[verb](config))
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
-
-
-def test_the_root_lists_the_account_noun() -> None:
-    assert "account" in dict(root.commands())
 
 
 # --- create ------------------------------------------------------------------
@@ -152,25 +147,28 @@ def test_relative_config_links_where_it_was_checked(
     assert link.resolve().parent == config.resolve()
 
 
-@pytest.mark.parametrize("name", ["../../escaped", "you+x@example.com"])
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        pytest.param("../../escaped", "is not one folder name", id="escaping"),
+        pytest.param(
+            "You+x@Example.com",
+            "'you@example.com'",
+            id="non-canonical, naming its canonical form",
+        ),
+    ],
+)
 def test_account_name_is_refused(
-    config: Path, tmp_path: Path, run_cli: Run, name: str
+    config: Path, tmp_path: Path, run_cli: Run, name: str, said: str
 ) -> None:
     code, out, err = run_cli(
         cli.main, ["create", "--apply", name, "--config", str(config), "--json"]
     )
     assert (code, out) == (2, "")
-    assert json.loads(err)["code"] == "invalid_param_value"
+    refusal = json.loads(err)
+    assert refusal["code"] == "invalid_param_value"
+    assert said in refusal["message"]
     assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("imap.json")) == []
-
-
-def test_a_non_canonical_name_is_refused_with_its_canonical_form(
-    config: Path, run_cli: Run
-) -> None:
-    argv = ["create", "--apply", "You+x@Example.com", "--config", str(config)]
-    code, out, err = run_cli(cli.main, argv)
-    assert (code, out) == (2, "")
-    assert "'you@example.com'" in err
 
 
 def test_delete_refuses_a_name_outside_the_accounts_folder(

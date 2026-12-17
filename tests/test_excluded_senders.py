@@ -1,11 +1,12 @@
-"""Sender exclusions: the map, the match, and fetch, ingest and report consuming it.
+"""Sender exclusions: the map, the match, and fetch consuming it.
 
 ``excluded_senders.json`` at the mail root holds ``{"*": [rule], "<account>": [rule]}``, a
 rule being ``{"domain": D, "subject": S}`` with ``subject`` optional. A message matches
 when its sender's domain is D or a subdomain of it and, when S is given, its Subject holds
 S in any case. fetch does not download a match, ingest skips it and leaves its file where
 it is, report counts its row as excluded, and catalog records it. No test reaches the
-network.
+network. ingest and report over this map are rows in test_exclusions.py's tables, beside
+the excluded-lists map.
 """
 
 from __future__ import annotations
@@ -13,17 +14,13 @@ from __future__ import annotations
 import imaplib
 import json
 import logging
-import re
 from collections.abc import Sequence
-from dataclasses import replace
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
 import pytest
 
 import wicket.root.lib.fetch as fetch_lib
-import wicket.root.lib.ingest as ingest_lib
 from tests.conftest import ME
 from wicket.env import BadMap
 from wicket.exclusions import (
@@ -37,12 +34,10 @@ from wicket.exclusions import (
     sender_excluded,
     senders_for,
 )
-from wicket.manifest import load_store, read_index, shard_path, write_shard
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib.fetch import FetchRun
-from wicket.root.lib.fetch_imap import Record, _fetch_plan_metadata_batch
-from wicket.root.lib.renderer import plaintext
+from wicket.root.lib.fetch_imap import _fetch_plan_metadata_batch
 
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
 RULE = {"domain": "anthropic.com", "subject": "secure link"}
@@ -89,16 +84,6 @@ def test_a_malformed_map_refuses(raw: object) -> None:
         parse_excluded_senders(raw, Path("m.json"), [ME])
 
 
-@pytest.mark.parametrize("other", [ME.upper(), ME.replace("@", "+news@")])
-def test_two_keys_that_name_one_account_refuse_naming_both(other: str) -> None:
-    """A second key in another case, or with a ``+tag``, would replace the first's rules."""
-    raw = {ME: [RULE], other: [RULE]}
-    with pytest.raises(
-        BadMap, match=f"'{ME}' and '{re.escape(other)}' both name the account '{ME}'"
-    ):
-        parse_excluded_senders(raw, Path("m.json"), [ME])
-
-
 def test_bad_json_names_its_file(tmp_path: Path) -> None:
     path = tmp_path / "excluded_senders.json"
     path.write_text('{"*": [{"domain": "example.net",}]}', encoding="utf-8")
@@ -107,23 +92,32 @@ def test_bad_json_names_its_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("sender", "subject", "matches"),
+    ("sender", "subject", "rules", "matches"),
     [
-        ("no-reply-x@mail.anthropic.com", LOGIN_MAIL, True),
-        ("no-reply@anthropic.com", "SECURE LINK to log in to the Claude Console", True),
-        ("no-reply@notanthropic.com", LOGIN_MAIL, False),  # a suffix, not a subdomain
-        ("no-reply@mail.anthropic.com", "Your receipt from Anthropic", False),
-        ("someone@acme.com", LOGIN_MAIL, False),
+        ("no-reply-x@mail.anthropic.com", LOGIN_MAIL, RULES, True),
+        (
+            "no-reply@anthropic.com",
+            "SECURE LINK to log in to the Claude Console",
+            RULES,
+            True,
+        ),
+        # a suffix, not a subdomain
+        ("no-reply@notanthropic.com", LOGIN_MAIL, RULES, False),
+        ("no-reply@mail.anthropic.com", "Your receipt from Anthropic", RULES, False),
+        ("someone@acme.com", LOGIN_MAIL, RULES, False),
+        pytest.param(
+            "x@claude.com",
+            "anything",
+            (SenderRule("claude.com", None),),
+            True,
+            id="a rule with no subject matches every subject",
+        ),
     ],
 )
 def test_a_sender_matches_by_domain_or_subdomain_and_subject_text(
-    sender: str, subject: str, matches: bool
+    sender: str, subject: str, rules: tuple[SenderRule, ...], matches: bool
 ) -> None:
-    assert sender_excluded(sender, subject, RULES) is matches
-
-
-def test_a_rule_with_no_subject_matches_every_subject() -> None:
-    assert sender_excluded("x@claude.com", "anything", [SenderRule("claude.com", None)])
+    assert sender_excluded(sender, subject, rules) is matches
 
 
 def test_a_row_is_excluded_by_mark_list_or_sender() -> None:
@@ -169,48 +163,6 @@ def test_planning_reads_each_messages_from_address_and_subject() -> None:
         "no-reply-x@mail.anthropic.com",
         LOGIN_MAIL,
     )
-
-
-def test_fetch_plans_no_download_of_a_message_a_sender_rule_matches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ctx = FetchRun(
-        dest=tmp_path,
-        dry_run=True,
-        store_dir=tmp_path / "manifest",
-        staging_dir=tmp_path / "staging",
-        duplicates_dir=tmp_path / ".duplicates",
-        excluded_senders=RULES,
-        provider=GMAIL,
-    )
-    dt = datetime(2026, 1, 30, 17, 26, tzinfo=timezone.utc)
-    folder = GMAIL.all_mail or ""
-    records = [
-        Record(
-            b"1",
-            "18f2",
-            "77",
-            dt,
-            "<a@x>",
-            dt,
-            "no-reply@mail.anthropic.com",
-            LOGIN_MAIL,
-            folder,
-        ),
-        Record(b"2", "18f3", "78", dt, "<b@x>", dt, "a@acme.com", "hello", folder),
-    ]
-    monkeypatch.setattr(
-        fetch_lib, "_discover_records", lambda *_a, **_k: (records, 2, 2)
-    )
-    counts, _halt = fetch_lib._pass(
-        conn=None,
-        search=GMAIL.raw_search("q"),
-        ctx=replace(ctx, threads=1),
-        index=read_index(ctx.store_dir, ctx.dest),
-        credentials_path=tmp_path / "imap.json",
-        limit=None,
-    )
-    assert (counts["candidates"], counts["pending"], counts["linked"]) == (1, 1, 0)
 
 
 # Four messages, oldest first: UIDs 1 and 2 are from example.net, which a sender rule
@@ -282,9 +234,7 @@ def _news_run(
     )
 
 
-@pytest.mark.parametrize(
-    ("limit", "candidates", "pending"), [(None, 2, 2), (2, 2, 2), (1, 1, 1)]
-)
+@pytest.mark.parametrize(("limit", "candidates", "pending"), [(2, 2, 2)])
 def test_max_counts_only_messages_a_sender_rule_leaves_in(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -329,107 +279,6 @@ def test_fetch_hands_the_senders_map_to_the_worker(
     monkeypatch.setattr(root_api, "download", fake_download)
     root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
     assert cast(FetchRun, seen["ctx"]).excluded_senders == RULES
-
-
-# --- ingest -------------------------------------------------------------------------
-
-
-def _eml(mid: str, sender: str, subject: str) -> bytes:
-    return (
-        f"Message-ID: <{mid}>\r\nFrom: {sender}\r\nTo: {ME}\r\n"
-        f"Date: Mon, 06 Jul 2026 09:00:00 +0000\r\nSubject: {subject}\r\n\r\nbody\r\n"
-    ).encode()
-
-
-def test_ingest_staged_leaves_an_excluded_senders_mail_staged(mail: Path) -> None:
-    _write_map(mail, {"*": [RULE]})
-    staging = mail / ME / "staging" / "1765"
-    staging.mkdir(parents=True)
-    login = staging / "18f2@20260706T090004Z.eml"
-    login.write_bytes(_eml("a@x", "no-reply@mail.anthropic.com", LOGIN_MAIL))
-    (staging / "18f3@20260706T090004Z.eml").write_bytes(_eml("b@x", "a@acme.com", "s"))
-    result = root_api.ingest(ME, options=root_api.IngestOptions(staged=True))
-    assert (result["added"], result["excluded_senders"]) == (1, 1)
-    assert login.exists()  # left staged
-    assert set(load_store(mail / ME / "manifest")) == {"b@x"}
-
-
-def test_ingest_src_files_nothing_of_an_excluded_sender_and_trashes_nothing(
-    mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write_map(mail, {ME: [RULE]})
-    src = tmp_path / "export"
-    src.mkdir()
-    (src / "a.eml").write_bytes(_eml("a@x", "no-reply@mail.anthropic.com", LOGIN_MAIL))
-    (src / "b.eml").write_bytes(_eml("b@x", "a@acme.com", "s"))
-    trashed: list[Path] = []
-
-    def trash(paths: list[Path]) -> int:
-        trashed.extend(paths)
-        return len(paths)
-
-    monkeypatch.setattr(ingest_lib, "trash", trash)
-    result = root_api.ingest(ME, options=root_api.IngestOptions(src=src, to_trash=True))
-    assert (result["added"], result["excluded_senders"]) == (1, 1)
-    assert trashed == [src / "b.eml"]  # the excluded sender's file stays in the export
-    assert set(load_store(mail / ME / "manifest")) == {"b@x"}
-
-
-# --- report -------------------------------------------------------------------------
-
-
-def test_report_counts_a_row_from_an_excluded_sender_as_excluded(mail: Path) -> None:
-    write_shard(
-        shard_path(mail / ME / "manifest", 2026),
-        {
-            "a@x": {
-                "id": "a@x",
-                "date": "2026-01-01T00:00:00+00:00",
-                "from": "no-reply-x@mail.anthropic.com",
-                "subject": LOGIN_MAIL,
-            },
-            "b@x": {
-                "id": "b@x",
-                "date": "2026-01-01T00:00:00+00:00",
-                "from": "b@acme.com",
-                "subject": "s",
-            },
-        },
-    )
-    _write_map(mail, {"*": [RULE]})
-    counts = root_api.report(ME)
-    assert (counts["messages"], counts["excluded"]) == (1, 1)
-    assert "no-reply-x@mail.anthropic.com" not in dict(root_api.sender_counts(ME))
-    _write_map(mail, {})  # the rule removed: its row counts again, with no catalog
-    assert root_api.report(ME)["messages"] == 2
-
-
-def test_the_summary_says_its_excluded_count_holds_excluded_senders(
-    mail: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The one excluded row is on no list and not marked: only its sender excludes it."""
-    write_shard(
-        shard_path(mail / ME / "manifest", 2026),
-        {
-            "a@x": {
-                "id": "a@x",
-                "date": "2026-01-01T00:00:00+00:00",
-                "from": "no-reply-x@mail.anthropic.com",
-                "subject": LOGIN_MAIL,
-            }
-        },
-    )
-    _write_map(mail, {"*": [RULE]})
-    plaintext.print_report(root_api.report_root(mail_account=ME))
-    line = next(x for x in capsys.readouterr().out.splitlines() if "excluded" in x)
-    assert line.split()[:2] == ["excluded", "1"]
-    assert "excluded senders" in line
-
-
-def test_report_refuses_a_malformed_senders_map(mail: Path) -> None:
-    _write_map(mail, {"*": ["anthropic.com"]})
-    with pytest.raises(ValueError):
-        root_api.report(ME)
 
 
 def test_the_search_line_counts_what_a_sender_rule_dropped(

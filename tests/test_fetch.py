@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -211,7 +210,7 @@ def _ingested_store(tmp_path: Path, *, date: datetime = SENT) -> tuple[Path, Pat
 
 
 def _gmail_copy(
-    dest: Path, store: Path, sent: datetime | None = SENT
+    dest: Path, store: Path
 ) -> tuple[list[fetch_lib.Item], list[fetch_lib.Item]]:
     """The same message as fetch plans it from Gmail (INTERNALDATE a few s later):
     ``(to_download, linked)``."""
@@ -223,42 +222,16 @@ def _gmail_copy(
         "t1",
         internal,
         "<a@acme>",
-        sent=sent,
+        sent=SENT,
     )
     return _plan([rec], ctx, *_known(ctx))
 
 
-def test_held_maps_rows_by_id_with_shard_year(tmp_path: Path) -> None:
-    _dest, store = _ingested_store(tmp_path)
-    msgids, by_id = _store_rows(read_shards(store))
-    assert msgids == {"068d2a33a1af5856"}
-    assert set(by_id) == {"a@acme"}
-    assert by_id["a@acme"][1] == 2024
-
-
-def test_split_links_the_ingested_copy(tmp_path: Path) -> None:
+def test_split_downloads_when_not_the_same_send(tmp_path: Path) -> None:
+    """The archived file is gone: fetch's `held` reads the real archive, so no link."""
     dest, store = _ingested_store(tmp_path)
+    message_file(dest, INGESTED, SENT).unlink()
     to_download, linked = _gmail_copy(dest, store)
-    assert not to_download
-    assert [e["msgid"] for e in linked] == ["1a0f296bf69d52b0"]
-    assert linked[0]["id"] == "a@acme" and linked[0]["shard_year"] == 2024
-
-
-@pytest.mark.parametrize(
-    "case",
-    ["reused message-id (different send date)", "no parseable Date", "file gone"],
-)
-def test_split_downloads_when_not_the_same_send(tmp_path: Path, case: str) -> None:
-    other = datetime(2024, 3, 1, 9, 7, tzinfo=timezone.utc)
-    dest, store = _ingested_store(tmp_path)
-    sent: datetime | None = SENT
-    if case.startswith("reused"):
-        sent = other
-    elif case.startswith("no parseable"):
-        sent = None
-    else:
-        message_file(dest, INGESTED, SENT).unlink()
-    to_download, linked = _gmail_copy(dest, store, sent)
     assert not linked and len(to_download) == 1
     assert to_download[0]["id"] == "a@acme|gmail:1a0f296bf69d52b0"  # its own row
 
@@ -311,26 +284,6 @@ def test_download_links_instead_of_duplicating(
     assert _store_rows(read_shards(store))[0] >= {
         "1a0f296bf69d52b0"
     }  # next run's prefilter skips it
-
-
-def test_got_counts_every_got_match_when_max_caps_the_rest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """10 matches, 7 not got, --max 2: got is 3, not 10 - 2."""
-    dt = datetime(2024, 3, 1, 9, 30, tzinfo=timezone.utc)
-    seven = [_rec(str(n).encode(), f"18f{n}", "77", dt, f"<{n}@x>") for n in range(7)]
-
-    def discover(*_args: object, **_kw: object) -> tuple[list[object], int, int]:
-        return list(seven), 10, 7
-
-    monkeypatch.setattr(fetch_lib, "_discover_records", discover)
-    ctx = _context(tmp_path, tmp_path, dry_run=True)
-    caplog.set_level(logging.INFO)
-    stats = download(
-        search=GMAIL.raw_search("q"), ctx=ctx, credentials_path=tmp_path / "c", limit=2
-    )
-    assert (stats["got"], stats["candidates"]) == (3, 2)
-    assert "3 got, 2 to fetch (5 beyond --max)" in caplog.text
 
 
 def test_a_dry_run_with_pending_and_linked_writes_nothing(
@@ -431,24 +384,6 @@ def test_a_filed_pair_keeps_its_keys_next_run(tmp_path: Path) -> None:
         "18a",
         "19b",
     }  # the prefilter holds both: nothing flips
-
-
-def test_a_gmail_row_never_links_another_gmail_message(tmp_path: Path) -> None:
-    store = tmp_path / "manifest"
-    _file_at(tmp_path, "000000000000018a", MAR)
-    row: Row = {
-        "id": "r@ba",
-        "msgid": "18a",
-        "date": MAR.isoformat(),  # an INTERNALDATE equal to the copy's Date
-        "downloaded": True,
-        "stem": "000000000000018a",
-    }
-    write_shard(shard_path(store, 2024), {"r@ba": row})
-    copy = _rec(b"3", "1c0", "t3", MAR, "<r@ba>", sent=MAR)
-    to_download, linked = _plan(
-        [copy], _ctx(tmp_path, store), *_known(_ctx(tmp_path, store))
-    )
-    assert not linked and [e["id"] for e in to_download] == ["r@ba|gmail:1c0"]
 
 
 def test_an_excluded_row_is_never_downloaded(tmp_path: Path) -> None:

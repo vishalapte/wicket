@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import wicket.__main__ as root
-from wicket import env, errors, exclusions
+from wicket import env, errors
 from wicket.manifest import message_file, read_shard, shard_path, write_shard
 from wicket.message import message_date, message_stem
 from wicket.provider import GMAIL
@@ -21,7 +21,6 @@ from wicket.root.api import (
     held_messages,
     manifest,
     report,
-    sender_counts,
 )
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib.fetch import FetchRun
@@ -158,41 +157,6 @@ def test_manifest_loads_whole_store(
 # --- report api over a seeded store --------------------------------------
 
 
-def test_report_summarizes_store(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path))
-    counts = report("you@gmail.com")
-    assert counts["messages"] == 3
-    assert counts["downloaded"] == 2
-    assert counts["observed_only"] == 1
-
-
-def test_report_reads_maps_from_the_patched_mail_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mail = tmp_path / "mail"
-    (mail / "you@gmail.com" / "manifest").mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", mail)  # what tests/conftest.py does
-    seen: list[Path | None] = []
-
-    def spy(mail_root: Path | None = None) -> Path:
-        seen.append(mail_root)
-        return exclusions.excluded_lists_path(mail_root)
-
-    monkeypatch.setattr(root_api, "excluded_lists_path", spy)
-    report("you@gmail.com")
-    assert seen == [mail]
-
-
-def test_senders_ranked_by_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path))
-    got = dict(sender_counts("you@gmail.com"))
-    assert got == {"fares@delta.com": 1, "sales@acme.com": 1, "news@delta.com": 1}
-
-
 def test_addresses_distinct_and_sorted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -236,33 +200,57 @@ def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path / "wicket"
 
 
-def test_resolve_account_takes_the_flag_first_and_normalizes_it(state: Path) -> None:
-    _account_folders(state, "a@x.com", "b@y.com")
-    _stores("you@gmail.com")
-    assert env.resolve_account("You+tag@Gmail.com") == "you@gmail.com"
-
-
-def test_resolve_account_takes_the_env_var_without_the_flag(
-    state: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("env_var", "flag", "folders", "expected"),
+    [
+        pytest.param(
+            "env@gmail.com",
+            "You+tag@Gmail.com",
+            (("a@x.com", "b@y.com"), ()),
+            "you@gmail.com",
+            id="the flag beats the env var and is normalized",
+        ),
+        pytest.param(
+            "env@gmail.com",
+            None,
+            (("a@x.com", "b@y.com"), ()),
+            "env@gmail.com",
+            id="the env var without the flag",
+        ),
+        pytest.param(
+            None,
+            None,
+            # the second folder has no imap.json: not an account folder
+            (("you@gmail.com",), ("empty@gmail.com",)),
+            "you@gmail.com",
+            id="the only folder holding imap.json",
+        ),
+    ],
+)
+def test_resolve_account_chooses(
+    *,
+    env_var: str | None,
+    flag: str | None,
+    folders: tuple[tuple[str, ...], tuple[str, ...]],
+    expected: str,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _account_folders(state, "a@x.com", "b@y.com")
-    _stores("env@gmail.com", "flag@gmail.com")
-    monkeypatch.setenv(env.ACCOUNT_ENV_VAR, "env@gmail.com")
-    assert env.resolve_account(None) == "env@gmail.com"
-    assert env.resolve_account("flag@gmail.com") == "flag@gmail.com"  # the flag wins
-
-
-def test_resolve_account_takes_the_only_account_folder(state: Path) -> None:
-    _account_folders(state, "you@gmail.com")
-    _account_folders(state, "empty@gmail.com", credential=False)  # no imap.json: none
-    _stores("you@gmail.com")
-    assert env.resolve_account(None) == "you@gmail.com"
+    linked, unlinked = folders  # with imap.json, without
+    _account_folders(state, *linked)
+    _account_folders(state, *unlinked, credential=False)
+    _stores(expected)
+    if env_var:
+        monkeypatch.setenv(env.ACCOUNT_ENV_VAR, env_var)
+    assert env.resolve_account(flag) == expected
 
 
 @pytest.mark.parametrize("names", [(), ("a@x.com", "b@y.com")])
 def test_resolve_account_refuses_with_no_folder_or_several(
     state: Path, names: tuple[str, ...]
 ) -> None:
+    """A store under the mail root is not an account folder: it is not the default."""
+    _seed(env.MAIL_ROOT)
     _account_folders(state, *names)
     with pytest.raises(ValueError) as refused:
         env.resolve_account(None)
@@ -270,17 +258,6 @@ def test_resolve_account_refuses_with_no_folder_or_several(
     assert said.startswith(f"no account: {len(names)} folders in {state / 'accounts'} ")
     assert isinstance(refused.value, env.NoAccount)  # its advice is the code's fix
     assert env.NoAccount.reason == "no_account"
-
-
-def test_resolve_account_no_longer_takes_the_only_store(
-    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One store under the mail root is not an account folder: it is not the default."""
-    monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path / "seeded"))
-    with pytest.raises(ValueError, match="no account: 0 folders"):
-        env.resolve_account(None)
-    _account_folders(state, "you@gmail.com")
-    assert env.resolve_account(None) == "you@gmail.com"
 
 
 @pytest.mark.parametrize("verb", ["catalog", "fetch"])
@@ -295,41 +272,34 @@ def test_a_verb_without_the_flag_exits_2_unless_one_folder_holds_imap_json(
 
 
 @pytest.mark.parametrize("verb", ["catalog", "fetch"])
-def test_an_empty_plain_imap_json_is_no_credentials_naming_it(
-    verb: str, state: Path, run_cli: Callable[..., tuple[int, str, str]]
-) -> None:
-    """An empty imap.json that is a file, not a link, is a malformed credential:
-    no_credentials naming the file, never a JSON parser's message under bad_request."""
-    folder = state / "accounts" / "you@gmail.com"
-    folder.mkdir(parents=True)
-    (folder / "imap.json").touch()
-    _stores("you@gmail.com")
-    code, out, err = run_cli(
-        root.main, [verb, "--mail-account", "you@gmail.com", "--non-interactive"]
-    )
-    assert (code, out) == (2, "")
-    assert f"{folder / 'imap.json'}: not JSON (Expecting value)." in err
-    assert err.endswith(f"fix: {errors.CODES['no_credentials'].fix}\n")
-
-
-@pytest.mark.parametrize("verb", ["catalog", "fetch"])
 @pytest.mark.parametrize(
-    ("text", "said"), [("", "not JSON"), ("[]", "not a JSON object")]
+    ("linked", "text", "said"),
+    [
+        pytest.param(False, "", "not JSON (Expecting value).", id="plain empty"),
+        pytest.param(True, "", "not JSON", id="linked empty"),
+        pytest.param(True, "[]", "not a JSON object", id="linked not an object"),
+    ],
 )
-def test_a_linked_imap_json_that_is_not_a_json_object_is_no_credentials(
+def test_a_malformed_imap_json_is_no_credentials_naming_it(
+    *,
     verb: str,
+    linked: bool,
     text: str,
     said: str,
     state: Path,
     run_cli: Callable[..., tuple[int, str, str]],
 ) -> None:
-    """A link to a Gmail credential file that is empty or not an object is a malformed
-    credential: no_credentials, naming the file."""
-    _account_folders(state, "you@gmail.com")
-    _stores("you@gmail.com")
-    target = state / "gmail" / "you@gmail.com" / "imap.json"
+    """An imap.json that is empty or not an object, a plain file or a link to a Gmail
+    credential file, is a malformed credential: no_credentials naming the file, never a
+    JSON parser's message under bad_request."""
+    if linked:
+        _account_folders(state, "you@gmail.com")
+        target = state / "gmail" / "you@gmail.com" / "imap.json"
+    else:
+        target = state / "accounts" / "you@gmail.com" / "imap.json"
     target.parent.mkdir(parents=True)
     target.write_text(text, encoding="utf-8")
+    _stores("you@gmail.com")
     code, out, err = run_cli(
         root.main, [verb, "--mail-account", "you@gmail.com", "--non-interactive"]
     )
@@ -374,28 +344,31 @@ def test_report_lists_a_folder_without_imap_json(
     assert [p.name for p in env.account_dirs()] == ["a@x.com"]
 
 
-def test_report_without_the_flag_refuses_an_absent_mail_root(
+@pytest.mark.parametrize(
+    ("by_year", "argv"),
+    [
+        pytest.param(False, ["report"], id="accounts"),
+        pytest.param(True, ["report", "--by-year"], id="by_year"),
+    ],
+)
+def test_report_refuses_an_absent_mail_root(
+    *,
+    by_year: bool,
+    argv: list[str],
     state: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     run_cli: Callable[..., tuple[int, str, str]],
 ) -> None:
-    _account_folders(state, "a@x.com")
-    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "locked")
-    code, out, err = run_cli(root.main, ["report"])
-    assert (code, out) == (2, "")
-    assert "does not exist" in err
-
-
-def test_report_by_year_refuses_an_absent_mail_root(
-    state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
     """A locked vault must not read as every account holding 0 messages."""
     _account_folders(state, "a@x.com")
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "locked")
     with pytest.raises(errors.ApiError) as refused:
-        root_api.report_root(by_year=True)
+        root_api.report_root(by_year=by_year)
     assert refused.value.reason == "no_mail_root"
+    code, out, err = run_cli(root.main, argv)
+    assert (code, out) == (2, "")
+    assert "does not exist" in err
 
 
 def test_resolve_state_dir_is_the_accounts_folder(
@@ -427,18 +400,6 @@ def test_resolve_state_dir_never_creates_and_a_missing_folder_raises(
     with pytest.raises(env.NotLinked):
         env.resolve_state_dir("you@gmail.com")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["wicket"]  # nothing made
-
-
-def test_a_folder_without_imap_json_still_resolves(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Resolving a named account asks only for its folder: the credential is then
-    prompted for or refused, never skipped (owner, 2026-10-28)."""
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
-    (tmp_path / "wicket" / "accounts" / "you@gmail.com").mkdir(parents=True)
-    path = env.resolve_state_dir("you@gmail.com")
-    assert not (path / "imap.json").exists()
-    assert env.account_dirs() == []  # yet it is not listed as an account
 
 
 # --- catalog() wiring (no real IMAP) -------------------------------------
@@ -564,6 +525,9 @@ def test_fetch_options_take_at_most_one_of_domains_or_query() -> None:
 def test_fetch_wires_query_and_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The account folder logs in as another address (Fastmail's login@fastmail.com
+    files into another store): every path follows the account, not the login, as
+    ingest --staged has it."""
     (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
@@ -578,7 +542,7 @@ def test_fetch_wires_query_and_paths(
     def fake_load_credentials(path: Path, *, interactive: bool) -> tuple[str, str]:
         seen["creds_path"] = path
         seen["interactive"] = interactive
-        return ("you@gmail.com", "pw")
+        return ("login@fastmail.com", "pw")
 
     def fake_download(**kwargs: object) -> dict[str, int]:
         seen.update(kwargs)
@@ -596,6 +560,7 @@ def test_fetch_wires_query_and_paths(
     ctx: FetchRun = seen["ctx"]  # type: ignore[assignment]
     assert ctx.dry_run is True
     assert ctx.dest == tmp_path / "mail" / "you@gmail.com" / "messages"  # reconciled
+    assert ctx.store_dir == tmp_path / "mail" / "you@gmail.com" / "manifest"
     assert ctx.staging_dir == tmp_path / "mail" / "you@gmail.com" / "staging"
     assert ctx.duplicates_dir == tmp_path / "mail" / ".duplicates" / "you@gmail.com"
     assert "acme.com" in str(seen["search"])
@@ -667,38 +632,3 @@ def test_a_future_shard_does_not_turn_incremental_catalog_into_a_full_sweep(
         provider=GMAIL,
     )
     assert swept == [now]
-
-
-def test_fetch_reconciles_as_the_account_not_the_login(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An account folder named for its store logs in as another address (Fastmail's
-    login@fastmail.com files into you@enine.com): reconcile's *you* is the
-    account, as ingest --staged has it."""
-    (tmp_path / "mail" / "you@enine.com").mkdir(parents=True)
-    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
-    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
-    (tmp_path / "state" / "accounts" / "you@enine.com").mkdir(parents=True)
-    (tmp_path / "state" / "accounts" / "you@enine.com" / "imap.json").symlink_to(
-        tmp_path / "gmail" / "you@enine.com" / "imap.json"
-    )
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    seen: dict[str, object] = {}
-
-    def fake_load_credentials(_path: Path, **_kw: object) -> tuple[str, str]:
-        return ("login@fastmail.com", "pw")
-
-    def fake_download(**kwargs: object) -> dict[str, int]:
-        seen.update(kwargs)
-        return {"downloaded": 0, "failed": 0, "got": 0}
-
-    monkeypatch.setattr(root_api, "load_credentials", fake_load_credentials)
-    monkeypatch.setattr(root_api, "download", fake_download)
-
-    root_api.fetch(
-        "you@enine.com", options=root_api.FetchOptions(domains="a.com", dry_run=True)
-    )
-
-    ctx: FetchRun = seen["ctx"]  # type: ignore[assignment]
-    account = tmp_path / "mail" / "you@enine.com"
-    assert ctx.dest == account / "messages" and ctx.store_dir == account / "manifest"

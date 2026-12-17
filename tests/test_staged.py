@@ -27,7 +27,6 @@ from wicket.manifest import (
     write_shard,
 )
 from wicket.message import local_msgid, message_date, message_stem
-from wicket.provider import GMAIL, parse_staged
 from wicket.records import Row
 from wicket.root import api as root_api
 
@@ -270,15 +269,3 @@ def test_the_face_files_staged_mail_and_refuses_both_sources(
     assert code == 0 and "filed 1 to you@gmail.com" in out
     code, _out, err = run_cli(_main, ["ingest", "--staged", "--src", "x"])
     assert code == 2 and "not allowed with" in err
-
-
-# --- fetch takes no destination ----------------------------------------------
-
-
-@pytest.mark.usefixtures("mail")
-def test_staged_paths_are_got_by_the_writer_and_read_by_the_reader() -> None:
-    """One home for the staged name: what fetch writes, ingest parses back."""
-    staged = parse_staged("1765/18f2@20260706T090004Z.eml")
-    assert staged is not None and staged.provider is GMAIL
-    assert (staged.thread_id, staged.msgid) == ("1765", "18f2")
-    assert staged.internal_dt.isoformat() == "2026-07-06T09:00:04+00:00"

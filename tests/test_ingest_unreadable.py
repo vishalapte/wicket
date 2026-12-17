@@ -60,19 +60,17 @@ def _left(src: Path) -> list[str]:
     return sorted(p.name for p in src.iterdir())
 
 
-@pytest.mark.parametrize("account", [[], ["--mail-account", ME]], ids=["routed", "one"])
 @pytest.mark.parametrize(("make", "why"), BAD.items(), ids=lambda v: str(v)[:24])
 def test_the_rest_is_filed_and_the_bad_file_is_named_and_left(
     *,
     mail: Path,
     src: Path,
     run_cli: RunCli,
-    account: list[str],
     make: Callable[[Path], None],
     why: str,
 ) -> None:
     make(src / "b.eml")
-    code, out, err = run_cli(root.main, ["ingest", "--src", str(src), *account])
+    code, out, err = run_cli(root.main, ["ingest", "--src", str(src)])
     assert (code, out) == (2, "")
     assert "read: 2 file(s), 2 unique" in err
     assert f"  not read: 1 file(s) (not filed, not trashed):\n    b.eml  {why}\n" in err

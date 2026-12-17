@@ -20,10 +20,9 @@ from typing import cast
 import pytest
 
 from tests.conftest import ME
-from wicket.manifest import load_store, merge_catalog, message_files
+from wicket.manifest import load_store, message_files
 from wicket.message import attachment_names, message_date, message_stem
 from wicket.provider import GMAIL
-from wicket.records import Row
 from wicket.root import api as root_api
 from wicket.root.lib import ingest as ingest_lib
 from wicket.root.lib.catalog import _attachments, _fetch_rows_batch
@@ -69,27 +68,30 @@ def _unlock(tmp_path: Path) -> Iterator[None]:
 # --- the stem and the month ------------------------------------------------
 
 
-def test_the_stem_hashes_message_id_utc_date_and_from() -> None:
-    raw = _raw(date="Mon, 06 Jul 2026 14:30:00 +0530")
-    assert message_stem(raw) == _sha("a@x\n2026-07-06T09:00:00Z\nthem@acme.com")
+BASE = "a@x\n2026-07-06T09:00:00Z\nthem@acme.com"  # id, UTC date, lower-cased From
+NO_DATE = "a@x\n\nthem@acme.com"  # a missing or unreadable header contributes nothing
 
 
-def test_a_missing_or_unreadable_header_contributes_nothing() -> None:
-    blank = _sha("a@x\n\nthem@acme.com")
-    assert message_stem(_raw(date=None)) == blank
-    assert message_stem(_raw(date="+0530")) == blank  # unreadable, like a missing one
-    assert message_stem(_raw("", frm="")) == _sha("\n2026-07-06T09:00:00Z\n")
-
-
-def test_a_date_past_year_9999_in_utc_reads_as_unreadable() -> None:
-    far = _raw(date="Fri, 31 Dec 9999 23:00:00 -0100")  # 00:00 on 1 Jan 10000 in UTC
-    assert message_stem(far) == message_stem(_raw(date=None))
-
-
-def test_two_copies_of_one_message_share_a_stem_whatever_else_differs() -> None:
-    one = _raw(extra="X-Gmail-Labels: Inbox\n")
-    other = _raw(subject="[CATCH-ALL] s")
-    assert message_stem(one) == message_stem(other)
+@pytest.mark.parametrize(
+    ("raw", "text"),
+    [
+        pytest.param(
+            _raw(date="Mon, 06 Jul 2026 14:30:00 +0530"), BASE, id="offset-date"
+        ),
+        pytest.param(_raw(date=None), NO_DATE, id="no-date"),
+        pytest.param(_raw(date="+0530"), NO_DATE, id="bad-date"),  # like a missing one
+        pytest.param(_raw("", frm=""), "\n2026-07-06T09:00:00Z\n", id="no-id-no-from"),
+        # 00:00 on 1 Jan 10000 in UTC reads as unreadable.
+        pytest.param(
+            _raw(date="Fri, 31 Dec 9999 23:00:00 -0100"), NO_DATE, id="year-10000"
+        ),
+        # Two copies of one message share a stem whatever else differs.
+        pytest.param(_raw(extra="X-Gmail-Labels: Inbox\n"), BASE, id="extra-header"),
+        pytest.param(_raw(subject="[CATCH-ALL] s"), BASE, id="other-subject"),
+    ],
+)
+def test_the_stem(raw: bytes, text: str) -> None:
+    assert message_stem(raw) == _sha(text)
 
 
 def test_the_month_is_the_date_header_then_received_then_the_fallback() -> None:
@@ -213,28 +215,14 @@ def test_a_message_files_once_at_its_stem_and_its_row_names_the_stem(
     assert not (tmp_path / ME / "archive").exists()
 
 
-def test_a_second_copy_is_not_filed_and_a_different_subject_is_reported(
-    tmp_path: Path,
+def test_a_copy_whose_subject_differs_keeps_its_source_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     src = tmp_path / "src"
     src.mkdir()
     # No Message-ID: each is keyed by its bytes, so two keys share one stem.
     (src / "a.eml").write_bytes(_raw(None, extra="X-A: 1\n"))
     (src / "b.eml").write_bytes(_raw(None, subject="[CATCH-ALL] s"))
-    stats = _ingest(tmp_path, src, to_trash=False)
-    assert stats["added"] == 1 and stats["copies"] == 1
-    (mismatch,) = cast(list[dict[str, object]], stats["subject_mismatches"])
-    assert {mismatch["subject"], mismatch["holder_subject"]} == {"s", "[CATCH-ALL] s"}
-    assert len(message_files(tmp_path / ME / "messages")) == 1
-
-
-def test_a_copy_whose_subject_differs_keeps_its_source_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "a.eml").write_bytes(_raw(None, extra="X-A: 1\n"))
-    (src / "b.eml").write_bytes(_raw(None, subject="other"))
     trash, original = tmp_path / "trash", ingest_lib.trash
     moved: list[Path] = []
 
@@ -243,7 +231,11 @@ def test_a_copy_whose_subject_differs_keeps_its_source_file(
         return original(paths, trash)
 
     monkeypatch.setattr(ingest_lib, "trash", fake_trash)
-    _ingest(tmp_path, src, to_trash=True)
+    stats = _ingest(tmp_path, src, to_trash=True)
+    assert stats["added"] == 1 and stats["copies"] == 1
+    (mismatch,) = cast(list[dict[str, object]], stats["subject_mismatches"])
+    assert {mismatch["subject"], mismatch["holder_subject"]} == {"s", "[CATCH-ALL] s"}
+    assert len(message_files(tmp_path / ME / "messages")) == 1
     names = {p.name for p in moved}
     assert "a.eml" in names and "b.eml" not in names  # possibly a different message
 
@@ -295,10 +287,3 @@ def test_a_staged_copy_catalog_never_saw_gets_a_whole_excluded_row(mail: Path) -
     assert not staged.exists()
     assert list((mail / ".duplicates" / ME).rglob("18f3.eml"))
     assert len(message_files(mail / ME / "messages")) == 1
-
-
-def test_a_catalog_keeps_the_stem() -> None:
-    prior: dict[str, Row] = {"a": {"id": "a", "downloaded": True, "stem": "s"}}
-    observed: dict[str, Row] = {"a": {"id": "a", "from": "x@y.com", "to": []}}
-    merged = merge_catalog(prior, observed, complete=False)
-    assert merged["a"]["stem"] == "s" and merged["a"]["downloaded"] is True

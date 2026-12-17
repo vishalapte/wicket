@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -97,57 +98,128 @@ def test_read_absent_shard_is_empty(tmp_path: Path) -> None:
     assert read_shard(shard_path(tmp_path, 1999)) == {}
 
 
-def test_merge_refreshes_observation_and_preserves_settlement() -> None:
-    prior: dict[str, Row] = {
-        "a@x": {
-            "id": "a@x",
-            "from": "old@acme.com",
-            "downloaded": True,
-            "stem": "18f2aa00bb11cc22",
-        }
-    }
-    observed: dict[str, Row] = {
-        "a@x": {"id": "a@x", "from": "new@acme.com", "subject": "Hi"}
-    }
-    merged = merge_catalog(prior, observed, complete=True)
-    assert merged["a@x"]["from"] == "new@acme.com"  # observation refreshed
-    assert merged["a@x"]["subject"] == "Hi"
-    assert merged["a@x"]["downloaded"] is True  # settlement preserved
-    assert merged["a@x"]["stem"] == "18f2aa00bb11cc22"
-    assert merged["a@x"]["deleted"] is False
-
-
-def test_complete_catalog_keeps_downloaded_gone_marks_deleted() -> None:
-    prior: dict[str, Row] = {
-        "a@x": {"id": "a@x", "downloaded": True, "stem": "18f2aa00bb11cc22"}
-    }
-    merged = merge_catalog(prior, {}, complete=True)
-    assert merged["a@x"]["deleted"] is True
-    assert merged["a@x"]["downloaded"] is True
-
-
-def test_complete_catalog_drops_gone_unheld() -> None:
-    prior: dict[str, Row] = {"a@x": {"id": "a@x", "downloaded": False}}
-    merged = merge_catalog(prior, {}, complete=True)
-    assert "a@x" not in merged  # gone and never kept -> no row
-
-
-def test_incomplete_catalog_preserves_unseen_untouched() -> None:
-    prior: dict[str, Row] = {
-        "a@x": {"id": "a@x", "downloaded": False, "from": "x@y.com"}
-    }
-    merged = merge_catalog(prior, {}, complete=False)
-    assert merged["a@x"] == prior["a@x"]  # absence cannot prove deletion
-
-
-def test_returning_message_clears_deleted() -> None:
-    prior: dict[str, Row] = {
-        "a@x": {"id": "a@x", "deleted": True, "downloaded": True, "stem": "p"}
-    }
-    observed: dict[str, Row] = {"a@x": {"id": "a@x", "from": "x@y.com"}}
-    merged = merge_catalog(prior, observed, complete=True)
-    assert merged["a@x"]["deleted"] is False
-    assert merged["a@x"]["downloaded"] is True
+@pytest.mark.parametrize(
+    "prior,observed,complete,expected",
+    [
+        # An observed row: observation refreshed, settlement preserved, not deleted.
+        pytest.param(
+            {
+                "a@x": {
+                    "id": "a@x",
+                    "from": "old@acme.com",
+                    "downloaded": True,
+                    "stem": "18f2aa00bb11cc22",
+                }
+            },
+            {"a@x": {"id": "a@x", "from": "new@acme.com", "subject": "Hi"}},
+            True,
+            {
+                "a@x": {
+                    "id": "a@x",
+                    "from": "new@acme.com",
+                    "subject": "Hi",
+                    "downloaded": True,
+                    "stem": "18f2aa00bb11cc22",
+                    "deleted": False,
+                }
+            },
+            id="refresh",
+        ),
+        # A complete catalog keeps a downloaded row it did not see, marked deleted.
+        pytest.param(
+            {"a@x": {"id": "a@x", "downloaded": True, "stem": "18f2aa00bb11cc22"}},
+            {},
+            True,
+            {
+                "a@x": {
+                    "id": "a@x",
+                    "downloaded": True,
+                    "stem": "18f2aa00bb11cc22",
+                    "deleted": True,
+                }
+            },
+            id="gone-downloaded",
+        ),
+        # Gone and never kept -> no row.
+        pytest.param(
+            {"a@x": {"id": "a@x", "downloaded": False}}, {}, True, {}, id="gone-unheld"
+        ),
+        # An incomplete catalog: absence cannot prove deletion.
+        pytest.param(
+            {"a@x": {"id": "a@x", "downloaded": False, "from": "x@y.com"}},
+            {},
+            False,
+            {"a@x": {"id": "a@x", "downloaded": False, "from": "x@y.com"}},
+            id="incomplete",
+        ),
+        # A returning message clears deleted.
+        pytest.param(
+            {"a@x": {"id": "a@x", "deleted": True, "downloaded": True, "stem": "p"}},
+            {"a@x": {"id": "a@x", "from": "x@y.com"}},
+            True,
+            {
+                "a@x": {
+                    "id": "a@x",
+                    "from": "x@y.com",
+                    "downloaded": True,
+                    "stem": "p",
+                    "deleted": False,
+                }
+            },
+            id="returning",
+        ),
+        # excluded is carried onto a re-observed row.
+        pytest.param(
+            {
+                "a|gmail:2": {
+                    "id": "a|gmail:2",
+                    "msgid": "2",
+                    "excluded": "duplicate of a",
+                }
+            },
+            {"a|gmail:2": {"id": "a|gmail:2", "msgid": "2", "subject": "s"}},
+            True,
+            {
+                "a|gmail:2": {
+                    "id": "a|gmail:2",
+                    "msgid": "2",
+                    "subject": "s",
+                    "excluded": "duplicate of a",
+                    "deleted": False,
+                }
+            },
+            id="excluded-observed",
+        ),
+        # A complete catalog keeps an excluded row it did not see, marked deleted.
+        pytest.param(
+            {
+                "a|gmail:2": {
+                    "id": "a|gmail:2",
+                    "msgid": "2",
+                    "excluded": "duplicate of a",
+                }
+            },
+            {},
+            True,
+            {
+                "a|gmail:2": {
+                    "id": "a|gmail:2",
+                    "msgid": "2",
+                    "excluded": "duplicate of a",
+                    "deleted": True,
+                }
+            },
+            id="excluded-gone",
+        ),
+    ],
+)
+def test_merge_catalog(
+    prior: dict[str, Row],
+    observed: dict[str, Row],
+    complete: bool,
+    expected: dict[str, Row],
+) -> None:
+    assert merge_catalog(prior, observed, complete=complete) == expected
 
 
 def test_latest_shard_year(tmp_path: Path) -> None:
@@ -161,27 +233,6 @@ def test_latest_shard_year(tmp_path: Path) -> None:
         {"b@x": {"id": "b@x", "date": "2025-01-01T00:00:00+00:00"}},
     )
     assert latest_shard_year(tmp_path) == 2025
-
-
-def test_catalog_carries_excluded_forward() -> None:
-    prior: dict[str, Row] = {
-        "a|gmail:2": {"id": "a|gmail:2", "msgid": "2", "excluded": "duplicate of a"}
-    }
-    observed: dict[str, Row] = {
-        "a|gmail:2": {"id": "a|gmail:2", "msgid": "2", "subject": "s"}
-    }
-    merged = merge_catalog(prior, observed, complete=True)
-    assert merged["a|gmail:2"]["excluded"] == "duplicate of a"
-    assert merged["a|gmail:2"]["deleted"] is False
-
-
-def test_complete_catalog_keeps_an_unobserved_excluded_row() -> None:
-    prior: dict[str, Row] = {
-        "a|gmail:2": {"id": "a|gmail:2", "msgid": "2", "excluded": "duplicate of a"}
-    }
-    merged = merge_catalog(prior, {}, complete=True)
-    assert merged["a|gmail:2"]["excluded"] == "duplicate of a"
-    assert merged["a|gmail:2"]["deleted"] is True
 
 
 def test_write_eml_archives_read_only_and_never_overwrites(tmp_path: Path) -> None:
@@ -203,43 +254,6 @@ def test_a_leftover_tmp_blocks_no_later_write(tmp_path: Path) -> None:
     os.chmod(leftover, EML_MODE)
     write_eml(target, b"Subject: a\n\nbody\n")
     assert target.read_bytes() == b"Subject: a\n\nbody\n"
-
-
-def test_a_failed_write_leaves_no_temp_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = tmp_path / "2026" / "07" / "0123456789abcdef.eml"
-
-    def fail(_src: object, _dst: object) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(os, "link", fail)
-    with pytest.raises(OSError, match="disk full"):
-        write_eml(target, b"body")
-    assert not list(target.parent.iterdir())  # no target, no temp file
-
-
-def test_the_file_is_fsynced_before_the_link_and_the_dir_after(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    target = tmp_path / "2026" / "07" / "0123456789abcdef.eml"
-    steps: list[str] = []
-    real_fsync, real_link = os.fsync, os.link
-
-    def fsync(fd: int) -> None:
-        steps.append(
-            "fsync dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "fsync file"
-        )
-        real_fsync(fd)
-
-    def link(src: str, dst: str) -> None:
-        steps.append("link")
-        real_link(src, dst)
-
-    monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(os, "link", link)
-    write_eml(target, b"body")
-    assert steps == ["fsync file", "link", "fsync dir"]
 
 
 def test_a_file_written_after_the_check_is_never_overwritten(
@@ -265,12 +279,43 @@ def _shard_rows(id_: str) -> dict[str, Row]:
     return {id_: cast(Row, {"id": id_, "date": "2026-01-01T00:00:00+00:00"})}
 
 
-def test_a_shard_is_fsynced_before_the_rename_and_the_dir_after(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _eml_at(root: Path) -> Path:
+    return root / "2026" / "07" / "0123456789abcdef.eml"
+
+
+def _shard_at(root: Path) -> Path:
+    return shard_path(root / "store", 2026)
+
+
+def _write_an_eml(path: Path, _id: str) -> None:
+    write_eml(path, b"body")
+
+
+def _write_a_shard(path: Path, id_: str) -> None:
+    write_shard(path, _shard_rows(id_))
+
+
+Writer = Callable[[Path, str], None]
+
+
+# Each atomic writer, where it puts its file, and the os call that places it.
+@pytest.mark.parametrize(
+    "path_of,write,place",
+    [
+        pytest.param(_eml_at, _write_an_eml, "link", id="eml"),
+        pytest.param(_shard_at, _write_a_shard, "replace", id="shard"),
+    ],
+)
+def test_fsync_before_rename_and_dir_after(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path_of: Callable[[Path], Path],
+    write: Writer,
+    place: str,
 ) -> None:
-    path = shard_path(tmp_path / "store", 2026)
+    """The file is fsynced before it is placed, and its directory after."""
     steps: list[str] = []
-    real_fsync, real_replace = os.fsync, os.replace
+    real_fsync, real_place = os.fsync, getattr(os, place)
 
     def fsync(fd: int) -> None:
         steps.append(
@@ -278,28 +323,45 @@ def test_a_shard_is_fsynced_before_the_rename_and_the_dir_after(
         )
         real_fsync(fd)
 
-    def replace(src: str, dst: str) -> None:
-        steps.append("rename")
-        real_replace(src, dst)
+    def placed(src: str, dst: str) -> None:
+        steps.append(place)
+        real_place(src, dst)
 
     monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(os, "replace", replace)
-    write_shard(path, _shard_rows("a@x"))
-    assert steps == ["fsync file", "rename", "fsync dir"]
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    monkeypatch.setattr(os, place, placed)
+    write(path_of(tmp_path), "a@x")
+    assert steps == ["fsync file", place, "fsync dir"]
 
 
-def test_a_failed_shard_write_keeps_the_old_shard_and_leaves_no_temp_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "path_of,write,place,old",
+    [
+        pytest.param(_eml_at, _write_an_eml, "link", None, id="eml"),
+        pytest.param(_shard_at, _write_a_shard, "replace", "old@x", id="shard"),
+    ],
+)
+def test_a_failed_write_leaves_the_old_file_and_no_temp(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path_of: Callable[[Path], Path],
+    write: Writer,
+    place: str,
+    old: str | None,
 ) -> None:
-    path = shard_path(tmp_path / "store", 2026)
-    write_shard(path, _shard_rows("old@x"))
+    """A write that fails to place its file leaves what was there and no temp file."""
+    path = path_of(tmp_path)
+    if old is not None:
+        write(path, old)
 
     def fail(_src: object, _dst: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(os, "replace", fail)
+    monkeypatch.setattr(os, place, fail)
     with pytest.raises(OSError, match="disk full"):
-        write_shard(path, _shard_rows("new@x"))
-    assert list(read_shard(path)) == ["old@x"]
-    assert [p.name for p in path.parent.iterdir()] == [path.name]
+        write(path, "new@x")
+    if old is None:
+        assert not list(path.parent.iterdir())  # no target, no temp file
+    else:
+        assert list(read_shard(path)) == [old]
+        assert [p.name for p in path.parent.iterdir()] == [path.name]

@@ -44,10 +44,16 @@ def test_summary_counts(tmp_path: Path) -> None:
                 "from": "b@globex.com",
                 "to": ["you@g.com"],
             },
+            "4@x": {
+                "id": "4@x",
+                "date": "2024-01-01T00:00:00+00:00",
+                "from": "a@acme.com",
+                "deleted": True,
+            },  # deleted before download: not observed_only
         },
     )
     s = summary(tmp_path)
-    assert s["messages"] == 3
+    assert s["messages"] == 4
     assert (s["downloaded"], s["downloaded_gone"], s["downloaded_present"]) == (2, 1, 1)
     assert s["observed_only"] == 1
     assert s["senders"] == 2
@@ -175,82 +181,6 @@ def test_an_excluded_row_is_counted_apart_and_listed_nowhere(tmp_path: Path) -> 
     assert "copy@dup.com" not in all_addresses(tmp_path)
 
 
-def test_observed_only_leaves_out_a_message_deleted_before_download(
-    tmp_path: Path,
-) -> None:
-    write_shard(
-        shard_path(tmp_path, 2026),
-        {
-            "1@x": {
-                "id": "1@x",
-                "date": "2026-01-01T00:00:00+00:00",
-                "from": "a@acme.com",
-            },
-            "2@x": {
-                "id": "2@x",
-                "date": "2026-01-01T00:00:00+00:00",
-                "from": "a@acme.com",
-                "deleted": True,
-            },
-        },
-    )
-    s = summary(tmp_path)
-    assert (s["messages"], s["observed_only"]) == (2, 1)
-
-
-def test_by_year_counts_local_and_not_local_per_shard(tmp_path: Path) -> None:
-    write_shard(
-        shard_path(tmp_path, 2025),
-        {
-            "1@x": {
-                "id": "1@x",
-                "date": "2025-01-01T00:00:00+00:00",
-                "downloaded": True,
-            },
-            "2@x": {"id": "2@x", "date": "2025-01-01T00:00:00+00:00"},
-            "3@x": {
-                "id": "3@x",
-                "date": "2025-01-01T00:00:00+00:00",
-                "deleted": True,
-            },  # gone before download: neither
-            "4@x": {
-                "id": "4@x",
-                "date": "2025-01-01T00:00:00+00:00",
-                "list_id": "news.example.com",
-            },  # excluded: neither
-            "5@x": {
-                "id": "5@x",
-                "date": "2025-01-01T00:00:00+00:00",
-                "excluded": "duplicate of 1@x",
-            },  # excluded: neither
-            "6@x": {
-                "id": "6@x",
-                "date": "2025-01-01T00:00:00+00:00",
-            },  # also in 2026's shard, which wins
-        },
-    )
-    write_shard(
-        shard_path(tmp_path, 2026),
-        {
-            "6@x": {
-                "id": "6@x",
-                "date": "2026-01-01T00:00:00+00:00",
-                "downloaded": True,
-            },
-            "7@x": {
-                "id": "7@x",
-                "date": "2026-01-01T00:00:00+00:00",
-                "downloaded": True,
-                "deleted": True,
-            },  # only copy: local
-        },
-    )
-    assert by_year(tmp_path, Excluded(frozenset({"news.example.com"}))) == {
-        2025: (1, 1),
-        2026: (2, 0),
-    }
-
-
 def test_account_counts_sorts_each_row_once(tmp_path: Path) -> None:
     write_shard(
         shard_path(tmp_path, 2025),
@@ -308,6 +238,7 @@ def test_account_counts_sorts_each_row_once(tmp_path: Path) -> None:
         "not_downloaded": 1,
     }
     years = by_year(tmp_path, Excluded(frozenset({"news.example.com"})))
+    assert years == {2025: (1, 1), 2026: (2, 0)}  # per shard; a later shard wins
     assert sum(local for local, _ in years.values()) == 3  # the same rule
     assert sum(not_local for _, not_local in years.values()) == 1
 

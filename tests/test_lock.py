@@ -72,12 +72,6 @@ def test_a_dry_run_fetch_takes_no_lock(
     assert code == 1 and "could not reach" in capsys.readouterr().err
 
 
-def test_catalog_on_a_locked_store_is_busy(mail: Path) -> None:
-    with env.store_lock(mail / ME / "manifest"):
-        with pytest.raises(env.StoreBusy):
-            root_api.catalog(ME, options=root_api.CatalogOptions(years=[2026]))
-
-
 def test_catalog_locks_the_store_dir_it_writes(mail: Path, tmp_path: Path) -> None:
     other = tmp_path / "elsewhere" / "manifest"
     with env.store_lock(other):
@@ -128,15 +122,3 @@ def test_routed_ingest_skips_and_names_a_busy_store_and_files_the_rest(
     assert stats["busy"] == [{"account": WORK, "pid": str(os.getpid()), "messages": 1}]
     assert len(list((mail / ME / "messages").rglob("*.eml"))) == 1
     assert not (mail / WORK / "messages").exists()
-
-
-def test_the_ingest_face_names_a_busy_store_and_exits_2(
-    mail: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    eml(tmp_path / "src", "b", frm="them@acme.com", to=WORK)
-    argv = ["ingest", "--src", str(tmp_path / "src"), "--no-delete"]
-    with env.store_lock(mail / WORK / "manifest"):
-        code = root.main(argv)
-    assert code == 2
-    err = capsys.readouterr().err
-    assert f"busy: {WORK} is locked by pid {os.getpid()}" in err

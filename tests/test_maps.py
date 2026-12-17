@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -35,35 +36,70 @@ def test_render_map_is_deterministic() -> None:
     )
 
 
-def test_create_entry_refuses_an_existing_primary() -> None:
-    with pytest.raises(ValueError, match="already exists"):
-        create_entry({"travel": ["a"]}, "travel", ["b"])
+Edit = Callable[..., dict[str, list[str]]]
 
 
-def test_update_entry_adds_and_removes() -> None:
-    assert update_entry({"t": ["a", "b"]}, "t", add=["c"], remove=["a"]) == {
-        "t": ["b", "c"]
-    }
+@pytest.mark.parametrize(
+    "fn,cases",
+    [
+        pytest.param(
+            update_entry,
+            [(({"t": ["a", "b"]}, "t", ["c"], ["a"]), {"t": ["b", "c"]})],
+            id="update",
+        ),
+        # Creates an entry or merges, sorted, no repeats.
+        pytest.param(
+            add_items,
+            [
+                (({}, "t", ["b", "a"]), {"t": ["a", "b"]}),
+                (({"t": ["a"]}, "t", ["a", "c"]), {"t": ["a", "c"]}),
+            ],
+            id="add",
+        ),
+        # Skips what is already gone.
+        pytest.param(
+            remove_items,
+            [
+                (({"t": ["a", "b"]}, "t", ["a", "zzz"]), {"t": ["b"]}),
+                (({}, "t", ["a"]), {}),
+            ],
+            id="remove-gone",
+        ),
+        # Drops an emptied primary, or the whole primary when items is None.
+        pytest.param(
+            remove_items,
+            [
+                (({"t": ["a"], "u": ["b"]}, "t", ["a"]), {"u": ["b"]}),
+                (({"t": ["a"], "u": ["b"]}, "t", None), {"u": ["b"]}),
+            ],
+            id="remove-primary",
+        ),
+    ],
+)
+def test_an_edit_gives(
+    fn: Edit, cases: list[tuple[tuple[object, ...], dict[str, list[str]]]]
+) -> None:
+    for args, expected in cases:
+        assert fn(*args) == expected
 
 
-def test_update_entry_refuses_an_unknown_primary() -> None:
-    with pytest.raises(ValueError, match="not found"):
-        update_entry({}, "t", add=["a"], remove=[])
-
-
-def test_add_items_creates_or_merges() -> None:
-    assert add_items({}, "t", ["b", "a"]) == {"t": ["a", "b"]}
-    assert add_items({"t": ["a"]}, "t", ["a", "c"]) == {"t": ["a", "c"]}
-
-
-def test_remove_items_skips_what_is_already_gone() -> None:
-    assert remove_items({"t": ["a", "b"]}, "t", ["a", "zzz"]) == {"t": ["b"]}
-    assert remove_items({}, "t", ["a"]) == {}
-
-
-def test_remove_items_drops_an_emptied_or_named_primary() -> None:
-    assert remove_items({"t": ["a"], "u": ["b"]}, "t", ["a"]) == {"u": ["b"]}
-    assert remove_items({"t": ["a"], "u": ["b"]}, "t", None) == {"u": ["b"]}
+@pytest.mark.parametrize(
+    "fn,args,match",
+    [
+        pytest.param(
+            create_entry,
+            ({"travel": ["a"]}, "travel", ["b"]),
+            "already exists",
+            id="create-existing",
+        ),
+        pytest.param(
+            update_entry, ({}, "t", ["a"], []), "not found", id="update-unknown"
+        ),
+    ],
+)
+def test_an_edit_refuses(fn: Edit, args: tuple[object, ...], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        fn(*args)
 
 
 def test_write_maps_replaces_each_file_and_leaves_no_temp(tmp_path: Path) -> None:

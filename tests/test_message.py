@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 import pytest
@@ -24,31 +26,36 @@ from wicket.message import (
         ("<CAa+1X@mail.gmail.com>", "caa+1x@mail.gmail.com"),
         ("  <abc@x.com>  ", "abc@x.com"),
         ("Message body (comment) <Def@Y.COM>", "def@y.com"),
-        ("", None),
         (None, None),
         ("no-brackets-token", "no-brackets-token"),
+        # A malformed/empty header is treated the same as missing.
+        pytest.param("   ", None, id="blank"),
+        # parseaddr returns nothing for a colon id; it normalizes whole.
+        pytest.param("<urn:a:b@amazon.com>", "urn:a:b@amazon.com", id="colon"),
+        # Exchange's bracketed local part keys lowercased, brackets kept.
+        pytest.param(
+            "<[AB12-CD=@microsoft.com]>", "[ab12-cd=@microsoft.com]", id="exchange"
+        ),
     ],
 )
 def test_normalize_message_id(raw: str | None, expected: str | None) -> None:
     assert normalize_message_id(raw) == expected
 
 
-def test_message_key_prefers_message_id() -> None:
+@pytest.mark.parametrize(
+    "message_id,provider,native_id,expected",
+    [
+        pytest.param("<ABC@x.com>", "gmail", "18f2", "abc@x.com", id="message-id"),
+        pytest.param(None, "gmail", "18f2a3", "gmail:18f2a3", id="native-id"),
+    ],
+)
+def test_message_key(
+    message_id: str | None, provider: str, native_id: str, expected: str
+) -> None:
+    """The normalized Message-ID when present, else ``<provider>:<native id>``."""
     assert (
-        message_key(message_id="<ABC@x.com>", provider="gmail", native_id="18f2")
-        == "abc@x.com"
-    )
-
-
-def test_message_key_falls_back_to_provider_tagged_native_id() -> None:
-    assert (
-        message_key(message_id=None, provider="gmail", native_id="18f2a3")
-        == "gmail:18f2a3"
-    )
-    # Malformed/empty header is treated the same as missing.
-    assert (
-        message_key(message_id="   ", provider="fastmail", native_id="42")
-        == "fastmail:42"
+        message_key(message_id=message_id, provider=provider, native_id=native_id)
+        == expected
     )
 
 
@@ -65,7 +72,6 @@ def test_message_key_falls_back_to_provider_tagged_native_id() -> None:
             datetime(2026, 10, 25, 7, 23, 10, tzinfo=timezone.utc),
         ),
         ("not a date", None),
-        ("", None),
         (None, None),
     ],
 )
@@ -97,13 +103,6 @@ def test_sent_date(header: str | None, expected: datetime | None) -> None:
 )
 def test_message_id_of_reads_the_header_whole(header: bytes, expected: str) -> None:
     assert message_id_of(header + b"\r\n\r\nbody") == expected
-
-
-def test_a_colon_id_keys_whole() -> None:
-    raw = message_id_of(b"Message-ID: <urn:a:b@amazon.com>\r\n")
-    assert message_key(message_id=raw, provider="gmail", native_id="x") == (
-        "urn:a:b@amazon.com"
-    )
 
 
 # --- one row per Gmail message (mailbox_key) ------------------------------
@@ -138,66 +137,78 @@ def test_local_msgid_is_ingests_filename() -> None:
     assert local_msgid("a@x") == hashlib.sha1(b"a@x").hexdigest()[:16]
 
 
-def test_mailbox_key_keeps_the_row_carrying_its_gmail_id() -> None:
-    rows: dict[str, MailRow] = {"a@x": {"id": "a@x", "msgid": "18a"}}
-    assert _key(rows, "18a") == "a@x"
-
-
-def test_mailbox_key_finds_its_split_row() -> None:
-    rows: dict[str, MailRow] = {
-        "a@x": {"id": "a@x", "msgid": "18a"},
-        "a@x|gmail:19b": {"id": "a@x|gmail:19b", "msgid": "19b"},
-    }
-    assert _key(rows, "19b") == "a@x|gmail:19b"
-
-
-def test_mailbox_key_takes_a_free_key_and_records_it() -> None:
-    rows: dict[str, MailRow] = {}
-    assert _key(rows, "18a") == "a@x"
-    assert rows["a@x"]["msgid"] == "18a"
-
-
-def test_mailbox_key_splits_a_second_gmail_message() -> None:
-    rows: dict[str, MailRow] = {"a@x": {"id": "a@x", "msgid": "18a"}}
-    assert _key(rows, "19b") == "a@x|gmail:19b"
-    assert rows["a@x|gmail:19b"]["msgid"] == "19b"
-    assert rows["a@x"]["msgid"] == "18a"  # the first message keeps its row
-
-
-def test_mailbox_key_in_one_run_is_stable_across_runs() -> None:
-    rows: dict[str, MailRow] = {}
-    first = [_key(rows, g) for g in ("18a", "19b")]
-    again = [_key(rows, g) for g in ("18a", "19b")]
-    assert first == again == ["a@x", "a@x|gmail:19b"]
-
-
-def test_mailbox_key_links_the_copy_ingest_filed() -> None:
-    row = _ingest_row()
-    rows: dict[str, MailRow] = {"a@x": row}
-    assert _key(rows, "18a") == "a@x"
-    assert rows["a@x"]["msgid"] == "18a"
-    assert row["msgid"] == local_msgid(
-        "a@x"
-    )  # the caller's row is replaced, not mutated
+_ONE: MailRow = {"id": "a@x", "msgid": "18a"}
+_SPLIT: MailRow = {"id": "a@x|gmail:19b", "msgid": "19b"}
 
 
 @pytest.mark.parametrize(
-    "case", ["different send time", "no parseable Date", "file not held", "a Gmail row"]
+    "rows_before,gmail_id,key,rows_after",
+    [
+        pytest.param({"a@x": _ONE}, "18a", "a@x", {"a@x": _ONE}, id="keeps"),
+        pytest.param(
+            {"a@x": _ONE, "a@x|gmail:19b": _SPLIT},
+            "19b",
+            "a@x|gmail:19b",
+            {"a@x": _ONE, "a@x|gmail:19b": _SPLIT},
+            id="finds-split",
+        ),
+        pytest.param({}, "18a", "a@x", {"a@x": _ONE}, id="takes-free"),
+        # The first message keeps its row.
+        pytest.param(
+            {"a@x": _ONE},
+            "19b",
+            "a@x|gmail:19b",
+            {"a@x": _ONE, "a@x|gmail:19b": _SPLIT},
+            id="splits-second",
+        ),
+    ],
 )
-def test_mailbox_key_never_links_anything_else(case: str) -> None:
-    row = _ingest_row()
-    sent: datetime | None = SENT
-    held = _always_held
-    if case == "different send time":
-        sent = datetime(2024, 3, 1, 9, 7, tzinfo=timezone.utc)
-    elif case == "no parseable Date":
-        sent = None
-    elif case == "file not held":
-        held = _never_held
-    else:
-        row["msgid"] = "17f"
+def test_mailbox_key(
+    rows_before: dict[str, MailRow],
+    gmail_id: str,
+    key: str,
+    rows_after: dict[str, MailRow],
+) -> None:
+    """One row per Gmail message: a known id finds its row, a later one splits."""
+    rows = copy.deepcopy(rows_before)
+    assert _key(rows, gmail_id) == key
+    assert rows == rows_after
+
+
+@pytest.mark.parametrize(
+    "sent,held,msgid,key",
+    [
+        pytest.param(SENT, _always_held, local_msgid("a@x"), "a@x", id="ingest copy"),
+        pytest.param(
+            datetime(2024, 3, 1, 9, 7, tzinfo=timezone.utc),
+            _always_held,
+            local_msgid("a@x"),
+            "a@x|gmail:18a",
+            id="different send time",
+        ),
+        pytest.param(
+            None,
+            _always_held,
+            local_msgid("a@x"),
+            "a@x|gmail:18a",
+            id="no parseable Date",
+        ),
+        pytest.param(
+            SENT, _never_held, local_msgid("a@x"), "a@x|gmail:18a", id="file not held"
+        ),
+        pytest.param(SENT, _always_held, "17f", "a@x|gmail:18a", id="a Gmail row"),
+    ],
+)
+def test_mailbox_key_links_only_an_ingest_copy(
+    sent: datetime | None, held: Callable[[MailRow], bool], msgid: str, key: str
+) -> None:
+    row: MailRow = {**_ingest_row(), "msgid": msgid}
     rows: dict[str, MailRow] = {"a@x": row}
-    key = mailbox_key(
-        key="a@x", native_id="18a", tag="gmail", sent=sent, rows=rows, held=held
+    assert (
+        mailbox_key(
+            key="a@x", native_id="18a", tag="gmail", sent=sent, rows=rows, held=held
+        )
+        == key
     )
-    assert key == "a@x|gmail:18a"
+    assert rows[key]["msgid"] == "18a"
+    assert row["msgid"] == msgid  # the caller's row is replaced, not mutated

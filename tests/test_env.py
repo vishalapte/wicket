@@ -43,30 +43,37 @@ def test_load_account_aliases_absent_file_is_silent(tmp_path: Path) -> None:
     assert load_account_aliases(account_aliases_path(tmp_path)) == {}
 
 
-def test_load_account_aliases_rejects_ambiguous_alias(tmp_path: Path) -> None:
-    _aliases(tmp_path, {"a@x.com": ["shared@z.com"], "b@y.com": ["shared@z.com"]})
-    with pytest.raises(ValueError, match="aliased to both"):
-        load_account_aliases(account_aliases_path(tmp_path))
-
-
-def test_load_account_aliases_rejects_non_address(tmp_path: Path) -> None:
-    _aliases(tmp_path, {"a@x.com": ["not-an-address"]})
-    with pytest.raises(ValueError, match="invalid alias address"):
-        load_account_aliases(account_aliases_path(tmp_path))
-
-
-def test_aliases_are_normalized_before_the_conflict_check(tmp_path: Path) -> None:
-    # A lookup lowercases, so two primaries claiming one address in two cases would
-    # leave the result to key order.
-    with pytest.raises(env.BadMap, match="aliased to both"):
-        env.parse_account_aliases(
+@pytest.mark.parametrize(
+    ("mapping", "match"),
+    [
+        pytest.param(
+            {"a@x.com": ["shared@z.com"], "b@y.com": ["shared@z.com"]},
+            "aliased to both",
+            id="ambiguous",
+        ),
+        # A lookup lowercases, so two primaries claiming one address in two cases
+        # would leave the result to key order.
+        pytest.param(
             {
                 "you@example.com": ["Burner@example.net"],
                 "travel": ["burner@example.net"],
             },
-            tmp_path / ACCOUNT_ALIASES_FILENAME,
-            set(),
-        )
+            "aliased to both",
+            id="ambiguous after normalizing",
+        ),
+        pytest.param(
+            {"a@x.com": ["not-an-address"]},
+            "invalid alias address",
+            id="not an address",
+        ),
+    ],
+)
+def test_a_bad_alias_map_is_refused(
+    mapping: dict[str, list[str]], match: str, tmp_path: Path
+) -> None:
+    _aliases(tmp_path, mapping)
+    with pytest.raises(env.BadMap, match=match):
+        load_account_aliases(account_aliases_path(tmp_path))
 
 
 @pytest.mark.parametrize(
@@ -97,52 +104,33 @@ def test_resolve_account_maps_an_alias_to_its_primary(
     assert resolve_account("burner@duck.com") == "you@gmail.com"
 
 
-def test_resolve_account_rejects_an_unknown_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "you@gmail.com").mkdir()
-    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
-    with pytest.raises(ValueError, match="unknown account"):
-        resolve_account("typo@gmial.com")  # a typo must not become a store
-
-
-def test_empty_mail_root_refuses_an_unknown_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "stores",
+    [
+        pytest.param(["you@gmail.com"], id="one store"),
+        # what a locked vault leaves: an empty mount point
+        pytest.param([], id="empty mail root"),
+    ],
+)
+def test_an_unknown_account_is_refused_and_nothing_is_made(
+    stores: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv(env.ACCOUNT_ALIASES_ENV_VAR, raising=False)
     root = tmp_path / "mail"
-    root.mkdir()  # what a locked vault leaves: an empty mount point
+    root.mkdir()
+    for store in stores:
+        (root / store).mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", root)
-    with pytest.raises(env.UnknownAccount):
-        account = env.resolve_account("typo@exmaple.com")
+    with pytest.raises(env.UnknownAccount, match="unknown account"):
+        account = env.resolve_account(
+            "typo@gmial.com"
+        )  # a typo must not become a store
         with env.store_lock(env.resolve_store_dir(account)):
             pass
-    assert list(root.iterdir()) == []
+    assert sorted(p.name for p in root.iterdir()) == stores
 
 
 # --- fail closed on an unmounted vault ------------------------------------
-
-
-def test_require_mail_root_refuses_an_absent_root(tmp_path: Path) -> None:
-    # A locked Cryptomator vault leaves no directory (or an empty mount point).
-    # Treating that as "a fresh store" would mkdir an account and write mail in
-    # PLAINTEXT underneath the vault. So: refuse, and say why.
-    with pytest.raises(ValueError, match="not mounted"):
-        env.require_mail_root(tmp_path / "vault" / "mail")
-
-
-def test_require_mail_root_returns_a_present_root(tmp_path: Path) -> None:
-    assert env.require_mail_root(tmp_path) == tmp_path
-
-
-def test_resolve_account_fails_closed_when_the_root_is_absent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
-    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "gone")
-    # Not "no account" — that would read as an empty store and bootstrap one.
-    with pytest.raises(ValueError, match="not mounted"):
-        env.resolve_account("you@gmail.com")
 
 
 def test_no_store_is_created_when_the_root_is_absent(
@@ -180,15 +168,19 @@ def _mail_root_in_a_fresh_process(home: Path, mail_root: str | None) -> str:
     return done.stdout.strip()
 
 
-def test_the_mail_root_defaults_to_dot_data_mail(tmp_path: Path) -> None:
-    got = _mail_root_in_a_fresh_process(tmp_path, None)
-    assert got == str(tmp_path / ".data" / "mail")
-
-
-def test_a_tilde_in_the_mail_root_override_is_expanded(tmp_path: Path) -> None:
-    # A quoted "~/..." reaches wicket unexpanded; it must still mean the home dir.
-    got = _mail_root_in_a_fresh_process(tmp_path, "~/vault/mail")
-    assert got == str(tmp_path / "vault" / "mail")
+@pytest.mark.parametrize(
+    ("data_dir", "expected"),
+    [
+        pytest.param(None, ".data/mail", id="default"),
+        # A quoted "~/..." reaches wicket unexpanded; it must still mean the home dir.
+        pytest.param("~/vault/mail", "vault/mail", id="tilde expanded"),
+    ],
+)
+def test_the_mail_root_in_a_fresh_process(
+    data_dir: str | None, expected: str, tmp_path: Path
+) -> None:
+    got = _mail_root_in_a_fresh_process(tmp_path, data_dir)
+    assert got == str(tmp_path / expected)
 
 
 @pytest.mark.parametrize(

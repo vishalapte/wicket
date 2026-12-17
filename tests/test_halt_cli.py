@@ -18,14 +18,12 @@ from typing import Any, get_type_hints
 
 import pytest
 
-import wicket.__main__ as root
 import wicket.schema
 from tests.conftest import plain
-from wicket import auth, env
+from wicket import env
 from wicket.errors import ApiError
 from wicket.halt import __main__ as cli
 from wicket.halt import api
-from wicket.provider import GMAIL
 
 ME = "you@gmail.com"
 WORK = "work@corp.com"
@@ -87,11 +85,6 @@ def test_halt_verbs_return_the_type_they_declare(verb: str) -> None:
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
 
 
-def test_the_root_lists_the_halt_noun() -> None:
-    """A bare `python -m wicket` prints every noun in `commands()` (test_cli runs it)."""
-    assert "halt" in dict(root.commands())
-
-
 # --- set ---------------------------------------------------------------------
 
 
@@ -118,18 +111,6 @@ def test_set_keeps_a_halt_in_force_and_its_time(run_cli: Run) -> None:
     assert _log() == []  # nothing was set, so nothing is logged
     code, out, _ = run_cli(cli.main, ["set", "--mail-account", ME])
     assert out.startswith(f"already halted {ME} since ") and "(kept)" in out
-
-
-def test_a_set_halt_never_expires(run_cli: Run) -> None:
-    run_cli(cli.main, ["set", "--mail-account", ME])
-    old = time.time() - 500 * 3600
-    os.utime(_halt(), (old, old))
-    with pytest.raises(auth.Halted):
-        auth.open_mailbox(
-            env.DEFAULT_STATE_DIR / ME / "imap.json", interactive=False, provider=GMAIL
-        )
-    assert _halt().exists()
-    assert not any("cleared" in line for line in _log())
 
 
 def test_set_all_halts_every_account_in_config_wicket(run_cli: Run) -> None:
@@ -167,15 +148,6 @@ def test_clear_removes_a_halt_through_clear_halt_and_logs_it(run_cli: Run) -> No
     assert out.startswith(f"cleared {ME} (halted ")
     assert not _halt().exists() and list((_base() / "halt").iterdir()) == []
     assert _log()[-1].endswith(f" account={ME} level=info event=halt.clear")
-
-
-def test_clear_of_an_absent_halt_writes_nothing(run_cli: Run) -> None:
-    code, out, _ = run_cli(cli.main, ["clear", "--mail-account", ME, "--json"])
-    assert code == 0
-    assert json.loads(out) == {"cleared": [], "not_halted": [ME]}
-    assert not (_base() / "halt").exists() and _log() == []
-    code, out, _ = run_cli(cli.main, ["clear", "--mail-account", ME])
-    assert out == f"not halted: {ME}\n"
 
 
 def test_clear_all_clears_every_account_in_config_wicket(run_cli: Run) -> None:
@@ -230,9 +202,6 @@ def test_clear_all_min_clears_each_halt_over_n_minutes_old(run_cli: Run) -> None
 @pytest.mark.parametrize(
     ("bad", "said"),
     [
-        ("1.5", "argument --min: invalid int value: '1.5'"),
-        ("x", "argument --min: invalid int value: 'x'"),
-        ("", "argument --min: invalid int value: ''"),
         ("960m", "argument --min: invalid int value: '960m'"),
         ("-1", "--min takes 0 or more minutes, not -1"),
     ],

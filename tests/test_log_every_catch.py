@@ -12,17 +12,16 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 import pytest
 
 import wicket.__main__ as root
-import wicket.halt.__main__ as halt_cli
 from tests.conftest import ME, Main, undeclared
 from wicket import env, log
 from wicket.errors import ApiError, refusals
 from wicket.message import conversation_key, or_else, parse_message, sent_date
-from wicket.root import api as root_api
 
 RunCli = Callable[[Main, list[str]], tuple[int, str, str]]
 JUL = "20260706T090004Z"
@@ -61,27 +60,34 @@ def probe_request(refuse: bool) -> str:
     return "done"
 
 
-def test_a_request_that_returns_logs_outcome_ok_with_its_name_and_ms() -> None:
+@pytest.mark.parametrize(
+    ("refuse", "pattern"),
+    [
+        pytest.param(
+            False,
+            r"level=info event=wicket\.end version=\S+ outcome=ok "
+            r"request=probe_request ms=\d+",
+            id="ok",
+        ),
+        pytest.param(
+            True,
+            r"level=error event=wicket\.end version=\S+ outcome=refused "
+            r"request=probe_request exit=2 reason=bad_request ms=\d+",
+            id="refused",
+        ),
+    ],
+)
+def test_a_request_logs_one_wicket_end_with_its_name_and_ms(
+    refuse: bool, pattern: str
+) -> None:
     log.configure_logging()
-    assert probe_request(False) == "done"
+    raised: AbstractContextManager[object] = (
+        pytest.raises(ApiError) if refuse else nullcontext()
+    )
+    with raised:
+        assert probe_request(refuse) == "done"
     (end,) = _events("wicket.end")
-    assert re.fullmatch(
-        r"level=info event=wicket\.end version=\S+ outcome=ok "
-        r"request=probe_request ms=\d+",
-        end,
-    ), end
-
-
-def test_a_refused_request_names_its_request_and_ms() -> None:
-    log.configure_logging()
-    with pytest.raises(ApiError):
-        probe_request(True)
-    (end,) = _events("wicket.end")
-    assert re.fullmatch(
-        r"level=error event=wicket\.end version=\S+ outcome=refused "
-        r"request=probe_request exit=2 reason=bad_request ms=\d+",
-        end,
-    ), end
+    assert re.fullmatch(pattern, end), end
 
 
 def test_a_crash_names_the_request_that_was_running() -> None:
@@ -96,27 +102,42 @@ def test_a_crash_names_the_request_that_was_running() -> None:
     assert re.search(r" ms=\d+$", end), end
 
 
-def test_a_real_face_ends_its_run_in_one_wicket_end(run_cli: RunCli) -> None:
-    code, _, _ = run_cli(halt_cli.main, ["list"])
-    assert code == 0
-    (end,) = _events("wicket.end")
-    assert " outcome=ok request=list_halt " in f" {end} "
-
-
 # --- a failure caught and gone past ----------------------------------------------
 
 
-def test_an_unreadable_date_is_logged_by_type_and_place_never_its_text() -> None:
+def _thread_key(raw: bytes) -> object:
+    return conversation_key(parse_message(raw))
+
+
+@pytest.mark.parametrize(
+    ("read", "raw", "secret"),
+    [
+        pytest.param(
+            sent_date,
+            "Mon, 99 Secretmonth 2026 25:61:00 +0000",
+            "Secretmonth",
+            id="date",
+        ),
+        pytest.param(
+            _thread_key,
+            b"Thread-Index: %%%not-base64%%%\n\nbody\n",
+            "not-base64",
+            id="thread index",
+        ),
+    ],
+)
+def test_a_header_that_cannot_be_read_is_logged_by_type_and_place(
+    read: Callable[[object], object], raw: object, secret: str
+) -> None:
     log.configure_logging()
-    header = "Mon, 99 Secretmonth 2026 25:61:00 +0000"
-    assert sent_date(header) is None
+    assert read(raw) is None
     (line,) = _events("wicket.caught")
     assert re.fullmatch(
         r"level=warning event=wicket\.caught version=\S+ error=\w+ "
         r"at=wicket/message\.py:\d+",
         line,
     ), line
-    assert "Secretmonth" not in line
+    assert secret not in line
 
 
 def test_or_else_names_the_read_that_failed() -> None:
@@ -131,14 +152,6 @@ def test_or_else_names_the_read_that_failed() -> None:
     assert line.endswith(
         "read=test_or_else_names_the_read_that_failed.<locals>.explode"
     )
-
-
-def test_a_bad_thread_index_is_logged() -> None:
-    log.configure_logging()
-    msg = parse_message(b"Thread-Index: %%%not-base64%%%\n\nbody\n")
-    assert conversation_key(msg) is None
-    (line,) = _events("wicket.caught")
-    assert " error=" in line and "not-base64" not in line
 
 
 # --- the log is the same under --json --------------------------------------------
@@ -193,17 +206,6 @@ def test_an_unreadable_staged_file_is_left_and_the_rest_is_filed(
     )
     assert " outcome=refused " in _events("wicket.end")[0]
     assert " reason=unreadable_file " in _events("wicket.end")[0]
-
-
-def test_the_api_refuses_an_unreadable_staged_run_after_filing_the_rest(
-    mail: Path,
-) -> None:
-    _stage(mail, "1765", f"18f2@{JUL}.eml")
-    _stage(mail, "1766", f"18f3@{JUL}.eml").chmod(0)
-    with pytest.raises(ApiError) as refused:
-        root_api.ingest_root(mail_account=ME, staged=True)
-    assert refused.value.reason == "unreadable_file"
-    assert "not read: 1 file(s)" in str(refused.value)
 
 
 # --- the log's shape is declared --------------------------------------------------

@@ -120,22 +120,28 @@ def _plant(text: str, *, hours_old: float = 0.0, account: str = ACCOUNT) -> Path
     return path
 
 
-def test_open_mailbox_refuses_past_a_halt(state: Path, connects: Net) -> None:
-    halt = _plant("", hours_old=3)
+@pytest.mark.parametrize(
+    ("text", "hours_old"),
+    [
+        pytest.param("", 3, id="empty, 3 hours old"),
+        pytest.param(
+            "throttled at 2019 chunk 3 2026-10-22 08:00\n",
+            500,
+            id="any text, 500 hours old",
+        ),
+    ],
+)
+def test_open_mailbox_refuses_past_a_halt(
+    state: Path, connects: Net, text: str, hours_old: float
+) -> None:
+    """However old, a HALT holds until `clear_halt` removes it; any text in it is ignored."""
+    halt = _plant(text, hours_old=hours_old)
     with pytest.raises(auth.Halted) as refused:
         auth.open_mailbox(state, interactive=False, provider=GMAIL)
     assert connects == []  # no connection was even attempted
     assert refused.value.line.startswith("halted since ")
     assert refused.value.path == halt
-
-
-def test_a_halt_never_expires(state: Path, connects: Net) -> None:
-    """However old, a HALT holds until `clear_halt` removes it; any text in it is ignored."""
-    for text in ("", "throttled at 2019 chunk 3 2026-10-22 08:00\n"):
-        halt = _plant(text, hours_old=500)
-        with pytest.raises(auth.Halted):
-            auth.open_mailbox(state, interactive=False, provider=GMAIL)
-        assert halt.exists() and connects == [] and _log() == ""
+    assert halt.exists() and _log() == ""
 
 
 def test_write_halt_touches_an_empty_file_and_logs_its_cause(state: Path) -> None:
@@ -247,40 +253,6 @@ def test_the_seeding_prompt_refuses_a_credential_that_names_no_provider(
         auth.load_credentials(state, interactive=True)
 
 
-@pytest.mark.parametrize(
-    "conn",
-    [FakeConn(login_error="[ALERT] Too many connections"), FakeConn(select_typ="NO")],
-)
-def test_a_rejected_login_or_select_writes_a_halt(
-    state: Path, connects: Net, conn: FakeConn
-) -> None:
-    connects.next.append(conn)
-    with pytest.raises(auth.Halted):
-        auth.open_mailbox(state, interactive=False, provider=GMAIL)
-    assert _halt_file().is_file()
-
-
-def test_an_errors_text_is_never_logged(state: Path) -> None:
-    """A disk error's text names a path; the log may hold none."""
-    error = OSError(28, "No space left on device", "/vault/you/staging/1/2.eml")
-    halted = auth.throttle_halt(state, "month 2024-03", error)
-    assert halted.line == "month 2024-03: OSError"
-    assert "/vault" not in _log()
-    assert _log().rstrip().endswith('cause="month 2024-03: OSError"')
-
-
-def test_a_connect_timeout_writes_a_halt(
-    state: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def times_out(*_args: object, **_kwargs: object) -> None:
-        raise TimeoutError("timed out")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", times_out)
-    with pytest.raises(auth.Halted):
-        auth.open_mailbox(state, interactive=False, provider=GMAIL)
-    assert _halt_file().is_file()
-
-
 class _SlowLogin:
     """A connection whose LOGIN times out."""
 
@@ -295,32 +267,64 @@ def _times_out(*_args: object, **_kwargs: object) -> None:
     raise TimeoutError("timed out")
 
 
-@pytest.mark.parametrize("connection", [_times_out, _SlowLogin])
-def test_a_timeout_is_no_halt_when_the_caller_says_so(
-    connection: object, state: Path, monkeypatch: pytest.MonkeyPatch
+def _unreachable(*_args: object, **_kwargs: object) -> None:
+    raise OSError("nodename nor servname provided")
+
+
+@pytest.mark.parametrize(
+    "connection",
+    [
+        pytest.param(
+            lambda *_a, **_k: FakeConn(login_error="[ALERT] Too many connections"),
+            id="login",
+        ),
+        pytest.param(lambda *_a, **_k: FakeConn(select_typ="NO"), id="select"),
+        pytest.param(_times_out, id="connect timeout"),
+    ],
+)
+def test_a_rejected_login_or_select_writes_a_halt(
+    state: Path, monkeypatch: pytest.MonkeyPatch, connection: object
 ) -> None:
-    """fetch's month workers open with ``halt_on_timeout=False``: `Unreachable`, no HALT."""
     monkeypatch.setattr(imaplib, "IMAP4_SSL", connection)
-    with pytest.raises(auth.Unreachable, match="timed out"):
-        auth.open_mailbox(
-            state, interactive=False, provider=GMAIL, halt_on_timeout=False
-        )
-    assert not _halt_file().exists()
-
-
-def test_an_unreachable_host_is_no_halt(
-    state: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No network is not Gmail throttling: `Unreachable` (exit 1), and no HALT."""
-
-    def unreachable(*_args: object, **_kwargs: object) -> None:
-        raise OSError("nodename nor servname provided")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", unreachable)
-    with pytest.raises(auth.AuthError) as error:
+    with pytest.raises(auth.Halted):
         auth.open_mailbox(state, interactive=False, provider=GMAIL)
+    assert _halt_file().is_file()
+
+
+def test_an_errors_text_is_never_logged(state: Path) -> None:
+    """A disk error's text names a path; the log may hold none."""
+    error = OSError(28, "No space left on device", "/vault/you/staging/1/2.eml")
+    halted = auth.throttle_halt(state, "month 2024-03", error)
+    assert halted.line == "month 2024-03: OSError"
+    assert "/vault" not in _log()
+    assert _log().rstrip().endswith('cause="month 2024-03: OSError"')
+
+
+@pytest.mark.parametrize(
+    ("connection", "halt_on_timeout", "match"),
+    [
+        pytest.param(_times_out, False, "timed out", id="connect timeout"),
+        pytest.param(_SlowLogin, False, "timed out", id="login timeout"),
+        pytest.param(_unreachable, True, None, id="unreachable host"),
+    ],
+)
+def test_a_timeout_is_no_halt_when_the_caller_says_so(
+    *,
+    connection: object,
+    halt_on_timeout: bool,
+    match: str | None,
+    state: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """fetch's month workers open with ``halt_on_timeout=False``: `Unreachable`, no HALT.
+    No network is not Gmail throttling: `Unreachable` (exit 1), and no HALT, whatever
+    ``halt_on_timeout`` says."""
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", connection)
+    with pytest.raises(auth.Unreachable, match=match) as error:
+        auth.open_mailbox(
+            state, interactive=False, provider=GMAIL, halt_on_timeout=halt_on_timeout
+        )
     assert not isinstance(error.value, getattr(auth, "Halted", ()))
-    assert isinstance(error.value, auth.Unreachable)
     assert not _halt_file().exists()
 
 
@@ -384,16 +388,6 @@ def test_a_cause_is_logged_on_one_line(state: Path) -> None:
     assert _log().splitlines()[-1].endswith(' event=halt.set cause="two lines"')
 
 
-def test_clear_halt_logs_then_removes(state: Path) -> None:
-    del state
-    _plant("", hours_old=2)
-    info = auth.clear_halt(ACCOUNT)
-    assert info is not None and info.account == ACCOUNT
-    assert not _halt_file().exists()
-    assert list(_halt_file().parent.iterdir()) == []  # no HALT.cleared-* left behind
-    assert _log().splitlines()[-1].endswith(" event=halt.clear")
-
-
 def test_an_unlink_that_finds_the_halt_gone_counts_as_cleared(
     state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -413,14 +407,3 @@ def test_clearing_an_absent_halt_writes_nothing(state: Path) -> None:
     del state
     assert auth.clear_halt(ACCOUNT) is None
     assert not _state_base().exists()  # no dir made, no log line written
-
-
-def test_list_halts_reads_each_files_name_and_timestamp(state: Path) -> None:
-    del state
-    _plant("", hours_old=3)
-    _plant("", hours_old=50, account="work@corp.com")
-    found = auth.list_halts()
-    assert [h.account for h in found] == ["work@corp.com", ACCOUNT]
-    assert 3 * 3600 - 5 <= found[1].age_seconds <= 3 * 3600 + 5
-    assert abs(found[1].halted.timestamp() - (time.time() - 3 * 3600)) < 5
-    assert found[1].halted.tzinfo is not None

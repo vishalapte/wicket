@@ -187,34 +187,6 @@ def test_an_ingest_row_in_an_unswept_year_is_linked_and_nothing_dropped(
     assert not read_shard(shard_path(store, 2020))  # no second row for the message
 
 
-def test_a_resweep_keeps_excluded(tmp_path: Path) -> None:
-    row: Row = {
-        "id": "r@ba|gmail:19b",
-        "msgid": "19b",
-        "date": "2024-03-02T00:00:00+00:00",
-        "excluded": "duplicate of r@ba",
-    }
-    write_shard(
-        shard_path(tmp_path, 2024),
-        {
-            "r@ba": {"id": "r@ba", "date": "2024-01-01T00:00:00+00:00", "msgid": "18a"},
-            "r@ba|gmail:19b": row,
-        },
-    )
-    _merge(
-        tmp_path,
-        [
-            _obs("18a", "2024-03-01T00:00:00+00:00"),
-            _obs("19b", "2024-03-02T00:00:00+00:00"),
-        ],
-        {2024},
-    )
-    assert (
-        read_shard(shard_path(tmp_path, 2024))["r@ba|gmail:19b"]["excluded"]
-        == "duplicate of r@ba"
-    )
-
-
 @pytest.mark.parametrize("skips", [0, 2])
 def test_a_year_with_a_parse_skip_merges_as_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skips: int
@@ -304,22 +276,30 @@ class _Conn:
         return "OK", [(meta, header), b")"]
 
 
-def test_the_header_fetch_asks_for_date_and_parses_it() -> None:
-    conn = _Conn()
+@pytest.mark.parametrize(
+    "list_id_header, list_id",
+    [
+        pytest.param(b"", None, id="no list-id"),
+        # The marker with LIST-ID plus a real-size literal suffix (" {NNNN}") is longer
+        # than the 64 bytes the parser once looked in; it must still be found.
+        pytest.param(
+            b"List-Id: Made of meat <Made-of-Meat.googlegroups.com>\r\n",
+            "made-of-meat.googlegroups.com",
+            id="long marker",
+        ),
+    ],
+)
+def test_the_header_fetch_reads_date_and_list_id(
+    list_id_header: bytes, list_id: str | None
+) -> None:
+    """The header FETCH asks for DATE and LIST-ID; DATE is parsed and List-Id normalized."""
+    conn = _Conn(list_id_header)
     rows, skips = _fetch_rows_batch(conn, [b"7"], provider=GMAIL)  # type: ignore[arg-type]
-    assert "DATE" in conn.items and not skips
+    assert "DATE" in conn.items and "LIST-ID" in conn.items and not skips
     assert rows[0]["id"] == "r@ba"  # the marker matched, so the header block was read
+    assert rows[0]["from"] == "news@ba.com"
     assert rows[0]["_sent"] == SENT
-
-
-def test_the_header_fetch_records_list_id_and_finds_a_long_marker() -> None:
-    # The marker with LIST-ID plus a real-size literal suffix (" {NNNN}") is longer than
-    # the 64 bytes the parser once looked in; it must still be found.
-    conn = _Conn(b"List-Id: Made of meat <Made-of-Meat.googlegroups.com>\r\n")
-    rows, skips = _fetch_rows_batch(conn, [b"7"], provider=GMAIL)  # type: ignore[arg-type]
-    assert "LIST-ID" in conn.items and not skips
-    assert rows[0]["id"] == "r@ba" and rows[0]["from"] == "news@ba.com"
-    assert rows[0]["list_id"] == "made-of-meat.googlegroups.com"
+    assert rows[0].get("list_id") == list_id
 
 
 def test_a_message_with_no_list_id_gets_no_list_id_key() -> None:

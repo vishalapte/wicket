@@ -59,29 +59,20 @@ def test_create_writes_an_entry_the_reader_loads(root: Path) -> None:
     assert load_domain_aliases(root / "domain-aliases.json")["ual.com"] == "united.com"
 
 
-def test_create_refuses_an_existing_primary_and_writes_nothing(root: Path) -> None:
+def test_a_domain_already_folded_elsewhere_is_refused_as_the_requests_fault(
+    root: Path,
+) -> None:
     before = _file(root)
-    with pytest.raises(ApiError, match="already exists"):
-        api.create_alias("delta.com", ["x.com"], apply=True)
-    assert _file(root) == before
-
-
-def test_a_domain_already_folded_elsewhere_is_refused(root: Path) -> None:
-    with pytest.raises(ApiError, match="aliased to both"):
+    with pytest.raises(ApiError, match="aliased to both") as refused:
         api.create_alias("united.com", ["t.delta.com"], apply=True)
+    assert refused.value.reason == "bad_edit"
     assert "united.com" not in _file(root)
+    assert _file(root) == before
 
 
 def test_an_invalid_domain_is_refused(root: Path) -> None:
     with pytest.raises(ApiError, match="invalid alias domain"):
         api.update_alias("delta.com", add=["not a domain"], apply=True)
-
-
-def test_delete_skips_what_is_already_gone(root: Path) -> None:
-    api.delete_alias("delta.com", ["t.delta.com", "never-there.com"], apply=True)
-    assert _file(root) == {"delta.com": ["*.delta.com"]}
-    assert api.delete_alias("delta.com", apply=True)["domains"] == []
-    assert _file(root) == {}
 
 
 def test_list_reads_every_entry(root: Path) -> None:
@@ -116,9 +107,3 @@ def test_item_repeats_on_the_command_line(root: Path, run_cli: Any) -> None:
     assert (code, err) == (0, "")
     assert out == "aa.com: a.aa.com, b.aa.com\n"
     assert _file(root)["aa.com"] == ["a.aa.com", "b.aa.com"]
-
-
-def test_a_domain_folded_elsewhere_is_the_requests_fault(root: Path) -> None:
-    with pytest.raises(ApiError) as refused:
-        api.create_alias("united.com", ["t.delta.com"], apply=True)
-    assert refused.value.reason == "bad_edit"

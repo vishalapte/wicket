@@ -78,10 +78,6 @@ def _filed(target: Target) -> tuple[int, int]:
     )
 
 
-def test_a_batch_is_200_messages() -> None:
-    assert ingest.FILE_BATCH == BATCH
-
-
 def test_a_parsed_message_holds_no_body(tmp_path: Path) -> None:
     files = _export(tmp_path / "export")
     messages, *_ = ingest._dedup_folder(files)

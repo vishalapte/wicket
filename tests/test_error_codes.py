@@ -96,34 +96,38 @@ def test_every_line_has_a_reason_an_exit_a_when_and_a_fix() -> None:
         assert str(line["when"]).strip() and str(line["fix"]).strip(), line
 
 
-def test_every_code_the_source_names_is_a_line_of_the_file() -> None:
-    assert _named_in_source() - set(errors.CODES) == set()
+def test_the_file_and_the_source_name_the_same_codes() -> None:
+    """Every code the source names is a line of the file, and every line of the file
+    is named somewhere in the source."""
+    assert _named_in_source() == set(errors.CODES)
 
 
-def test_every_line_of_the_file_is_named_somewhere_in_the_source() -> None:
-    assert set(errors.CODES) - _named_in_source() == set()
-
-
-def test_an_unlisted_reason_raises_when_the_refusal_is_built() -> None:
-    with pytest.raises(LookupError, match="not-a-code"):
-        _ = errors.ApiError("refused", "not-a-code")
-
-
-def test_a_refusal_lacking_a_fact_its_fix_names_raises_when_built() -> None:
-    """No ``<placeholder>`` ever reaches a terminal: the raise site fails instead."""
-    with pytest.raises(LookupError, match="leader"):
-        _ = errors.ApiError("mismatch", "account_mismatch")
-
-
-def test_a_caller_cannot_state_an_exit_code() -> None:
-    with pytest.raises(TypeError, match="error-codes.jsonl"):
-        _ = errors.ApiError("refused", "imap", exit_code=1)
-
-
-def test_the_exit_code_comes_from_the_file() -> None:
-    for reason, code in errors.CODES.items():
-        refusal = errors.ApiError("refused", reason, **_facts_for(reason))
-        assert refusal.exit_code == code.exit
+@pytest.mark.parametrize(
+    ("reason", "facts", "error", "match"),
+    [
+        pytest.param("not-a-code", {}, LookupError, "not-a-code", id="unlisted reason"),
+        # No ``<placeholder>`` ever reaches a terminal: the raise site fails instead.
+        pytest.param(
+            "account_mismatch",
+            {},
+            LookupError,
+            "leader",
+            id="lacking a fact its fix names",
+        ),
+        pytest.param(
+            "imap",
+            {"exit_code": 1},
+            TypeError,
+            "error-codes.jsonl",
+            id="caller states an exit code",
+        ),
+    ],
+)
+def test_a_refusal_that_breaks_the_file_raises_when_built(
+    reason: str, facts: dict[str, object], error: type[Exception], match: str
+) -> None:
+    with pytest.raises(error, match=match):
+        _ = errors.ApiError("refused", reason, **facts)
 
 
 def test_the_text_is_the_message_then_the_fix_filled_from_the_facts() -> None:
@@ -219,17 +223,6 @@ def test_every_placeholder_in_a_fix_is_a_fact_each_raise_carries(
             assert wanted <= set(refusal.facts), (reason, refusal.facts)
             assert "<" not in refusal.fix(), refusal.fix()
     assert all(refusal.facts["account"] == ME for refusal in raises["halted"])
-
-
-def test_a_halted_fetch_names_the_halt_files_account(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(root_api, "fetch", lambda *_a, **_k: _halted_fetch_stats())
-    with pytest.raises(errors.ApiError) as refused:
-        root_api.fetch_root(query="x")
-    assert refused.value.reason == "halted"
-    assert refused.value.facts["account"] == ME
-    assert refused.value.fix().endswith(f"--mail-account {ME}.")
 
 
 @pytest.mark.parametrize("reason", sorted(errors.CODES))

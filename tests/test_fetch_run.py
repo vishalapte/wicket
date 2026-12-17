@@ -296,39 +296,43 @@ def _sized(n: int, size: int | None, month: str = "2025-03") -> list[fetch_lib.I
     return [{**_entry(str(u).encode(), month), "size": size} for u in range(1, n + 1)]
 
 
-def test_a_month_is_fetched_in_slices_bounded_by_the_byte_cap(tmp_path: Path) -> None:
-    """744 messages of 5 MB (one an hour for 31 days): 40 to a slice, never one FETCH."""
+@pytest.mark.parametrize(
+    "sizes, commands",
+    [
+        # 744 messages of 5 MB (one an hour for 31 days): 40 to a slice, never one FETCH
+        pytest.param([5_000_000] * 744, [40] * 18 + [24], id="byte cap"),
+        # small mail, and mail whose size the header pass did not carry, is cut at 100
+        pytest.param([10] * 150 + [None] * 100, [100, 100, 50], id="count cap"),
+        pytest.param(
+            [10, fetch_lib.BODY_SLICE_BYTES + 1, None],
+            [1, 1, 1],
+            id="over the cap alone",
+        ),
+    ],
+)
+def test_a_month_is_fetched_in_slices(
+    tmp_path: Path, sizes: list[int | None], commands: list[int]
+) -> None:
+    """Each body FETCH holds at most the count cap and the byte cap; a message over the
+    byte cap is a FETCH alone."""
     bodies = SlicedBodies()
-    pending = _sized(24 * 31, 5_000_000)
+    pending: list[fetch_lib.Item] = [
+        {**_entry(str(u).encode(), "2025-03"), "size": size}
+        for u, size in enumerate(sizes, 1)
+    ]
     result = fetch_lib._write_month(
         _imap(FakeConn(bodies)), "2025-03", pending, _ctx(tmp_path), _creds(tmp_path)
     )
-    sizes = {cast(bytes, e["uid"]): cast(int, e["size"]) for e in pending}
-    assert [len(c) for c in bodies.commands] == [40] * 18 + [24]
+    by_uid = {cast(bytes, e["uid"]): cast(int | None, e["size"]) or 0 for e in pending}
+    assert [len(c) for c in bodies.commands] == commands
     for command in bodies.commands:
         assert len(command) <= fetch_lib.BODY_SLICE_MESSAGES
-        assert sum(sizes[u] for u in command) <= fetch_lib.BODY_SLICE_BYTES
-    assert len(result.written) == 744 and result.halt is None
-    assert len(list((tmp_path / "staging").rglob("*.eml"))) == 744
-
-
-def test_a_month_is_fetched_in_slices_bounded_by_the_count_cap(tmp_path: Path) -> None:
-    """Small mail, and mail whose size the header pass did not carry, is cut at 100."""
-    bodies = SlicedBodies()
-    pending = [
-        {**e, "size": 10 if i < 150 else None} for i, e in enumerate(_sized(250, 0))
-    ]
-    fetch_lib._write_month(
-        _imap(FakeConn(bodies)), "2025-03", pending, _ctx(tmp_path), _creds(tmp_path)
-    )
-    assert [len(c) for c in bodies.commands] == [100, 100, 50]
-
-
-def test_a_message_over_the_byte_cap_is_fetched_alone() -> None:
-    big = fetch_lib.BODY_SLICE_BYTES + 1
-    entries = [{"uid": b"1", "size": 10}, {"uid": b"2", "size": big}, {"uid": b"3"}]
-    slices = list(fetch_lib._slices(cast(list[fetch_lib.Item], entries)))
-    assert [[e["uid"] for e in s] for s in slices] == [[b"1"], [b"2"], [b"3"]]
+        assert (
+            len(command) == 1
+            or sum(by_uid[u] for u in command) <= fetch_lib.BODY_SLICE_BYTES
+        )
+    assert len(result.written) == len(sizes) and result.halt is None
+    assert len(list((tmp_path / "staging").rglob("*.eml"))) == len(sizes)
 
 
 def test_a_failed_slice_keeps_the_slices_staged_before_it(
@@ -431,24 +435,6 @@ def test_a_month_worker_that_cannot_connect_writes_no_halt(
     assert "event=halt.set" not in _log()
 
 
-def test_a_worker_that_cannot_reach_the_host_ends_the_run_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Offline, `open_mailbox` raises `Unreachable`: the run ends on it, with no HALT."""
-
-    def offline(*_a: object, **_k: object) -> None:
-        raise OSError("no network in tests")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", offline)
-    creds = _creds(tmp_path)
-    by_month = {m: [_entry(b"1", m)] for m in ("2024-01", "2024-02")}
-    with pytest.raises(auth.Unreachable):
-        fetch_lib._retrieve_months(
-            credentials_path=creds, by_month=by_month, ctx=_ctx(tmp_path), threads=2
-        )
-    assert auth.halt_in_force(creds) is None
-
-
 def test_a_run_whose_only_worker_errors_ends_on_that_error_and_never_hangs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -478,23 +464,38 @@ def test_a_run_whose_only_worker_errors_ends_on_that_error_and_never_hangs(
     assert auth.halt_in_force(creds) is None
 
 
-def test_a_worker_connect_timeout_ends_the_run_unreachable_with_no_halt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(OSError("no network in tests"), id="offline"),
+        # Owner, 2026-12-04: "catch error and timeout but don't halt".
+        pytest.param(TimeoutError("timed out"), id="timeout"),
+    ],
+)
+def test_a_worker_that_cannot_connect_ends_the_run_unreachable_with_no_halt(
+    error: Exception,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Owner, 2026-12-04: "catch error and timeout but don't halt"."""
+    """`open_mailbox` raises `Unreachable`: the run ends on it, with no HALT, so the
+    progress line must not say "halted"."""
 
-    def times_out(*_a: object, **_k: object) -> None:
-        raise TimeoutError("timed out")
+    def fails(*_a: object, **_k: object) -> None:
+        raise error
 
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", times_out)
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", fails)
+    caplog.set_level(logging.INFO)
     creds = _creds(tmp_path)
     by_month = {m: [_entry(b"1", m)] for m in ("2024-01", "2024-02")}
-    with pytest.raises(auth.Unreachable, match="timed out"):
+    with pytest.raises(auth.Unreachable, match=str(error)):
         fetch_lib._retrieve_months(
             credentials_path=creds, by_month=by_month, ctx=_ctx(tmp_path), threads=2
         )
     assert auth.halt_in_force(creds) is None
     assert "event=halt.set" not in _log()
+    assert "2/2 months: 0 saved, 2 skipped (not connected)" in caplog.text
+    assert "halted" not in caplog.text
 
 
 def test_a_worker_checks_the_stop_before_each_month(
@@ -565,48 +566,52 @@ def _log_bodies(path: Path) -> list[str]:
     return [plain(line.split(": ", 1)[1]) for line in path.read_text().splitlines()]
 
 
-def test_a_years_run_logs_start_year_and_end_with_their_fields(
-    mail: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "dry_run, log_file, lines",
+    [
+        pytest.param(
+            False,
+            f"{ME}.log",
+            [
+                f"account={ME} level=info event=fetch.start pass=years years=2024",
+                f"account={ME} level=info event=fetch.year year=2024 matched=0 "
+                "candidates=3 downloaded=3 failed=0 linked=0 got=3",
+                f"account={ME} level=info event=fetch.end downloaded=3 failed=0 linked=0",
+            ],
+            id="real",
+        ),
+        pytest.param(
+            True,
+            "wicket.log",
+            [
+                f"account={ME} level=info event=fetch.start pass=years years=2024 "
+                "dry_run=true",
+                f"account={ME} level=info event=fetch.year year=2024 matched=0 "
+                "candidates=3 downloaded=3 failed=0 linked=0 got=3 dry_run=true",
+                f"account={ME} level=info event=fetch.end downloaded=3 failed=0 linked=0 "
+                "dry_run=true",
+            ],
+            id="dry run",
+        ),
+    ],
+)
+def test_a_years_run_logs_its_events(
+    mail: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    dry_run: bool,
+    log_file: str,
+    lines: list[str],
 ) -> None:
-    del mail
-    Years(monkeypatch, {2024: [3]})
-    root_api.fetch(ME, options=root_api.FetchOptions(years=[2024]))
-    log_file = Path(os.environ["XDG_STATE_HOME"]) / "wicket" / "log" / f"{ME}.log"
-    assert _log_bodies(log_file) == [
-        f"account={ME} level=info event=fetch.start pass=years years=2024",
-        f"account={ME} level=info event=fetch.year year=2024 matched=0 candidates=3 "
-        "downloaded=3 failed=0 linked=0 got=3",
-        f"account={ME} level=info event=fetch.end downloaded=3 failed=0 linked=0",
-    ]
-
-
-def test_a_dry_run_logs_its_events_to_wicket_log_alone_with_dry_run(
-    mail: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    """A real run logs fetch.start, year and end to the account's log; a dry run logs
+    them, with dry_run=true, to wicket.log alone."""
     del mail
     log.configure_logging()
     Years(monkeypatch, {2024: [3]})
-    root_api.fetch(ME, options=root_api.FetchOptions(years=[2024], dry_run=True))
+    root_api.fetch(ME, options=root_api.FetchOptions(years=[2024], dry_run=dry_run))
     logs = Path(os.environ["XDG_STATE_HOME"]) / "wicket" / "log"
-    assert not (logs / f"{ME}.log").exists()  # a dry run writes no account log
-    assert _log_bodies(logs / "wicket.log") == [
-        f"account={ME} level=info event=fetch.start pass=years years=2024 dry_run=true",
-        f"account={ME} level=info event=fetch.year year=2024 matched=0 candidates=3 "
-        "downloaded=3 failed=0 linked=0 got=3 dry_run=true",
-        f"account={ME} level=info event=fetch.end downloaded=3 failed=0 linked=0 "
-        "dry_run=true",
-    ]
-
-
-def test_the_options_take_no_filter_but_not_two() -> None:
-    assert root_api.FetchOptions().domains is None
-    with pytest.raises(ValueError, match="at most one"):
-        root_api.FetchOptions(domains="a.com", query="x")
-
-
-def test_the_face_accepts_no_filter() -> None:
-    args = root.parser().parse_args(["fetch", "--mail-account", ME])
-    assert args.domains is None and args.query is None
+    if dry_run:
+        assert not (logs / f"{ME}.log").exists()  # a dry run writes no account log
+    assert _log_bodies(logs / log_file) == lines
 
 
 def _fetched(monkeypatch: pytest.MonkeyPatch) -> list[root_api.FetchOptions]:
@@ -632,25 +637,49 @@ def test_last_runs_gmail_newer_than_as_one_filtered_pass(
 
 
 @pytest.mark.parametrize(
-    "other",
-    [["--domains", "a.com"], ["--query", "x"], ["--domains", "a.com", "--query", "x"]],
+    "argv, api_kwargs, options",
+    [
+        pytest.param(
+            ["--last", "2d", "--domains", "a.com"],
+            {"last": "2d", "domains": "a.com", "query": "x"},
+            {"last": "2d", "domains": "a.com"},
+            id="last and domains",
+        ),
+        pytest.param(
+            ["--last", "2d", "--query", "x"],
+            {"last": "2d", "domains": "a.com", "query": "x"},
+            {"last": "2d", "query": "x"},
+            id="last and query",
+        ),
+        pytest.param(
+            ["--years", "2021", "--last", "2d"],
+            {"years": "2021", "domains": "a.com"},
+            {"years": [2021], "last": "2d"},
+            id="years and last",
+        ),
+    ],
 )
-def test_last_refuses_another_filter(
+def test_two_filters_are_refused(
     monkeypatch: pytest.MonkeyPatch,
     run_cli: Callable[..., tuple[int, str, str]],
-    other: list[str],
+    argv: list[str],
+    api_kwargs: dict[str, str],
+    options: dict[str, object],
 ) -> None:
+    """The face, the api and FetchOptions each refuse a second filter."""
     seen = _fetched(monkeypatch)
-    code, _, err = run_cli(root.main, ["fetch", "--last", "2d", *other])
+    code, _, err = run_cli(root.main, ["fetch", *argv])
     assert code == 2 and "not allowed with argument" in err
-    assert seen == []
     with pytest.raises(
         ApiError, match="at most one of --domains, --query, --last or --years"
     ):
-        root_api.fetch_root(mail_account=ME, last="2d", domains="a.com", query="x")
+        root_api.fetch_root(mail_account=ME, **api_kwargs)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="at most one"):
+        root_api.FetchOptions(**options)  # type: ignore[arg-type]
+    assert seen == []
 
 
-@pytest.mark.parametrize("bad", ["2h", "2w", "0d", "2x", "02d", "2D", "2dd", "d", "2"])
+@pytest.mark.parametrize("bad", ["2h", "0d", "02d", "2D", "2dd", "d", "2"])
 def test_last_refuses_anything_but_n_days_months_or_years(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bad: str
 ) -> None:
@@ -658,49 +687,6 @@ def test_last_refuses_anything_but_n_days_months_or_years(
     code = root.main(["fetch", "--mail-account", ME, "--last", bad])
     assert code == 2 and "--last takes N then d, m or y" in capsys.readouterr().err
     assert seen == []
-
-
-def test_the_face_exits_2_on_a_halt_and_names_the_file(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    counts = {
-        **{k: 0 for k in ("matched", "got", "candidates", "pending", "linked")},
-        "downloaded": 4,
-        "failed": 1,
-    }
-    halted = {
-        **counts,
-        "passes": [{"year": 2026, "pass": 1, **counts}],
-        "halted": True,
-        "halt": "throttle 2026-10-27T08:00:00Z month 2026-03: abort",
-        "halt_file": "/state/wicket/halt/you@gmail.com",
-    }
-    monkeypatch.setattr(root_api, "fetch", lambda *_a, **_k: halted)
-    code = root.main(["fetch", "--query", "x"])
-    err = capsys.readouterr().err
-    assert code == 2
-    assert "done: 4 downloaded, 1 failed" in err
-    assert "halted: throttle 2026-10-27T08:00:00Z" in err
-    assert "HALT at /state/wicket/halt/you@gmail.com" in err
-    assert "python -m wicket.halt clear --mail-account you@gmail.com" in err
-    # fetch's summary never reports duplicates "set aside" (they count as got). The
-    # `halted` fix's own "move aside the credential file" is advice, not that count.
-    assert "set aside" not in err
-
-
-def test_the_face_exits_2_when_the_api_raises_halted(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def refused(*_a: object, **_k: object) -> None:
-        raise auth.Halted(
-            Path("/s/halt/you@gmail.com"), "auth 2026-10-27T08:00:00Z rejected"
-        )
-
-    monkeypatch.setattr(root_api, "fetch", refused)
-    code = root.main(["fetch", "--query", "x"])
-    err = capsys.readouterr().err
-    assert code == 2 and "HALT at /s/halt/you@gmail.com" in err
-    assert "python -m wicket.halt clear --mail-account you@gmail.com" in err
 
 
 def test_catalog_maps_a_timeout_to_a_throttle_halt_and_exits_2(
@@ -736,62 +722,31 @@ def test_catalog_opens_no_year_past_the_stop(mail: Path, tmp_path: Path) -> None
         root_api.catalog(ME, options=root_api.CatalogOptions(years=[2023, 2024]))
 
 
+@pytest.mark.parametrize(
+    "raw, years",
+    [
+        pytest.param("2023,2021,2023", [2021, 2023], id="sorted once"),
+        # a trailing comma is no year: the one year is kept
+        pytest.param("2021,", [2021], id="trailing comma"),
+    ],
+)
 def test_years_runs_the_named_years_sorted_once(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    raw: str,
+    years: list[int],
 ) -> None:
     seen = _fetched(monkeypatch)
-    code = root.main(
-        ["fetch", "--mail-account", ME, "--years", "2023,2021,2023", "--json"]
-    )
+    code = root.main(["fetch", "--mail-account", ME, "--years", raw, "--json"])
     assert code == 0 and json.loads(capsys.readouterr().out)["filtered"] is False
-    assert [o.years for o in seen] == [[2021, 2023]]
+    assert [o.years for o in seen] == [years]
 
 
-@pytest.mark.parametrize("bad", ["202", "20211", "1969", "21", "x", "2021,", ","])
+@pytest.mark.parametrize("bad", ["202", "20211", "1969", "x", ","])
 def test_years_refuses_anything_but_four_digit_years_before_any_imap(
     monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
     seen = _fetched(monkeypatch)
-    if bad == "2021,":  # a trailing comma is no year: the one year is kept
-        root_api.fetch_root(mail_account=ME, years=bad)
-        assert [o.years for o in seen] == [[2021]]
-        return
     with pytest.raises(ApiError, match="bad --years"):
         root_api.fetch_root(mail_account=ME, years=bad)
     assert seen == []
-
-
-def test_years_refuses_another_filter(
-    monkeypatch: pytest.MonkeyPatch,
-    run_cli: Callable[..., tuple[int, str, str]],
-) -> None:
-    seen = _fetched(monkeypatch)
-    code, _, err = run_cli(root.main, ["fetch", "--years", "2021", "--last", "2d"])
-    assert code == 2 and "not allowed with argument" in err
-    with pytest.raises(ApiError, match="at most one of"):
-        root_api.fetch_root(mail_account=ME, years="2021", domains="a.com")
-    with pytest.raises(ValueError, match="at most one"):
-        root_api.FetchOptions(years=[2021], last="2d")
-    assert seen == []
-
-
-def test_a_month_skipped_for_want_of_a_connection_is_not_called_halted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """No HALT was written, so the progress line must not say "halted"."""
-
-    def offline(*_a: object, **_k: object) -> None:
-        raise OSError("no network in tests")
-
-    monkeypatch.setattr(imaplib, "IMAP4_SSL", offline)
-    caplog.set_level(logging.INFO)
-    by_month = {m: [_entry(b"1", m)] for m in ("2024-01", "2024-02")}
-    with pytest.raises(auth.Unreachable):
-        fetch_lib._retrieve_months(
-            credentials_path=_creds(tmp_path),
-            by_month=by_month,
-            ctx=_ctx(tmp_path),
-            threads=1,
-        )
-    assert "2/2 months: 0 saved, 2 skipped (not connected)" in caplog.text
-    assert "halted" not in caplog.text

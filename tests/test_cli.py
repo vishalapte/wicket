@@ -164,3 +164,11 @@ def test_every_command_runs_and_prints_json(
     code, out, err = run_cli(node.main, argv)
     assert (code, err) == (0, ""), err
     assert isinstance(json.loads(out), dict)
+
+
+@pytest.mark.parametrize(
+    "noun", [pytest.param("halt", id="halt"), pytest.param("account", id="account")]
+)
+def test_the_root_lists_each_noun(noun: str) -> None:
+    """A bare `python -m wicket` prints every noun in `commands()`, so the tables above reach it."""
+    assert noun in dict(root.commands())

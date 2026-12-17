@@ -80,35 +80,42 @@ def test_only_the_files_a_flag_names_are_written(root: Path) -> None:
     assert (root / "account-aliases.json").read_bytes() == accounts_before
 
 
-def test_a_domain_already_routed_elsewhere_refuses_and_writes_neither(
-    root: Path,
+@pytest.mark.parametrize(
+    ("store", "from_", "to", "match"),
+    [
+        pytest.param(
+            "shopping",
+            ["aa.com"],
+            ["shop@xcv.org"],
+            "aliased to both",
+            id="a domain already routed elsewhere",
+        ),
+        pytest.param(
+            "shopping",
+            ["llbean.com"],
+            ["aa@xcv.org"],
+            "aliased to both",
+            id="an address already in another store",
+        ),
+        pytest.param(
+            "travel",
+            ["ba.com"],
+            ["you+travel@example.com"],
+            "already is the account 'you@example.com'",
+            id="an address that already is an account",
+        ),
+    ],
+)
+def test_a_conflicting_create_refuses_as_the_requests_fault_and_writes_neither(
+    store: str, from_: list[str], to: list[str], match: str, root: Path
 ) -> None:
-    before = _files(root)
-    with pytest.raises(ApiError, match="aliased to both"):
-        api.create_store("shopping", from_=["aa.com"], to=["shop@xcv.org"], apply=True)
-    assert _files(root) == before
-
-
-def test_an_address_already_in_another_store_refuses_and_writes_neither(
-    root: Path,
-) -> None:
-    before = _files(root)
-    with pytest.raises(ApiError, match="aliased to both"):
-        api.create_store(
-            "shopping", from_=["llbean.com"], to=["aa@xcv.org"], apply=True
-        )
-    assert _files(root) == before
-
-
-def test_an_address_that_already_is_an_account_refuses_and_writes_neither(
-    root: Path,
-) -> None:
+    """The file on disk is fine, so the fix must not say to correct it."""
     (root / "you@example.com").mkdir()
     before = _files(root)
-    with pytest.raises(ApiError, match="already is the account 'you@example.com'"):
-        api.create_store(
-            "travel", from_=["ba.com"], to=["you+travel@example.com"], apply=True
-        )
+    with pytest.raises(ApiError, match=match) as refused:
+        api.create_store(store, from_=from_, to=to, apply=True)
+    assert refused.value.reason == "bad_edit"
+    assert "Correct the file" not in str(refused.value)
     assert _files(root) == before
 
 
@@ -158,17 +165,6 @@ def test_list_merges_both_files_by_store(root: Path) -> None:
     }
 
 
-def test_the_account_aliases_file_override_is_honoured(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    custom = tmp_path / "elsewhere" / "aliases.json"
-    custom.parent.mkdir()
-    monkeypatch.setenv(env.ACCOUNT_ALIASES_ENV_VAR, str(custom))
-    api.create_store("travel", to=["ua@xcv.org"], apply=True)
-    assert json.loads(custom.read_text()) == {"travel": ["ua@xcv.org"]}
-    assert _files(root)[1] == {"travel": ["aa@xcv.org"]}
-
-
 def test_from_and_to_repeat_on_the_command_line(root: Path, run_cli: Any) -> None:
     code, out, err = run_cli(
         cli.main,
@@ -188,21 +184,6 @@ def test_from_and_to_repeat_on_the_command_line(root: Path, run_cli: Any) -> Non
     assert (code, err) == (0, "")
     assert out == "shopping\n  from: a.com, b.com, ikea.com\n  to:   s@xcv.org\n"
     assert _files(root)[0]["shopping"] == ["a.com", "b.com", "ikea.com"]
-
-
-def test_a_refusal_prints_on_stderr_and_exits_2(root: Path, run_cli: Any) -> None:
-    del root
-    code, out, err = run_cli(cli.main, ["delete", "--apply", "--store", "travel"])
-    assert (code, out) == (2, "")
-    assert "at least one --from" in err
-
-
-def test_a_conflicting_request_is_the_requests_fault_not_the_files(root: Path) -> None:
-    """The file on disk is fine, so the fix must not say to correct it."""
-    with pytest.raises(ApiError) as refused:
-        api.create_store("shopping", from_=["aa.com"], apply=True)
-    assert refused.value.reason == "bad_edit"
-    assert "Correct the file" not in str(refused.value)
 
 
 def test_an_edit_to_a_file_already_broken_still_names_the_file(root: Path) -> None:

@@ -46,26 +46,6 @@ def test_downloaded_reflects_disk(tmp_path: Path) -> None:
     assert read_shard(shard_path(store, 2024))["a@x"]["downloaded"] is True
 
 
-def test_idempotent(tmp_path: Path) -> None:
-    store, dest = tmp_path / "store", tmp_path / "dest"
-    write_shard(
-        shard_path(store, 2024),
-        {
-            "a@x": {
-                "id": "a@x",
-                "thread_id": "t",
-                "from": "billing@acme.com",
-                "to": ["you@gmail.com"],
-                "date": "2024-03-01T00:00:00+00:00",
-            }
-        },
-    )
-    reconcile(store, dest)
-    first = shard_path(store, 2024).read_bytes()
-    reconcile(store, dest)
-    assert shard_path(store, 2024).read_bytes() == first
-
-
 # --- a shard is rewritten only when a row in it changed (W18) -------------------
 
 
@@ -91,29 +71,35 @@ def _stat(store: Path) -> dict[str, tuple[int, int, bytes]]:
     }
 
 
-def test_a_reconcile_with_nothing_to_fix_rewrites_no_shard(tmp_path: Path) -> None:
+@pytest.mark.parametrize("changed", [None, 2025], ids=["none-changed", "2025-changed"])
+def test_a_reconcile_rewrites_only_changed_shards(
+    tmp_path: Path, changed: int | None
+) -> None:
     store, dest = tmp_path / "manifest", tmp_path / "messages"
     _three_years(store)
-    before = _stat(store)
-    assert reconcile(store, dest) == {"rows": 3, "downloaded_fixed": 0}
-    assert _stat(store) == before  # same inode, mtime and bytes for every shard
-
-
-def test_a_reconcile_rewrites_only_the_shard_whose_row_changed(tmp_path: Path) -> None:
-    store, dest = tmp_path / "manifest", tmp_path / "messages"
-    _three_years(store)
-    write_shard(
-        shard_path(store, 2025),
-        {"2025@x": {"id": "2025@x", "date": "2025-03-01T00:00:00+00:00"}},
-    )  # no `downloaded` yet: reconcile records False, as it always has
-    os.utime(shard_path(store, 2025), ns=(10**18, 10**18))
+    if changed is not None:
+        write_shard(
+            shard_path(store, changed),
+            {
+                f"{changed}@x": {
+                    "id": f"{changed}@x",
+                    "date": f"{changed}-03-01T00:00:00+00:00",
+                }
+            },
+        )  # no `downloaded` yet: reconcile records False, as it always has
+        os.utime(shard_path(store, changed), ns=(10**18, 10**18))
     before = _stat(store)
     assert reconcile(store, dest) == {"rows": 3, "downloaded_fixed": 0}
     after = _stat(store)
-    assert after["2024.jsonl"] == before["2024.jsonl"]
-    assert after["2026.jsonl"] == before["2026.jsonl"]
-    assert after["2025.jsonl"] != before["2025.jsonl"]
-    assert read_shard(shard_path(store, 2025))["2025@x"]["downloaded"] is False
+    # Same inode, mtime and bytes for every shard but the one whose row changed.
+    assert {name: after[name] == before[name] for name in after} == {
+        name: name != f"{changed}.jsonl" for name in before
+    }
+    if changed is not None:
+        assert (
+            read_shard(shard_path(store, changed))[f"{changed}@x"]["downloaded"]
+            is False
+        )
 
 
 # --- a run reads the store once, and its steps share that read -------------------

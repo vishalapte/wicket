@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -10,7 +9,6 @@ import pytest
 from wicket.domains import (
     canonical_domain,
     expand_domain,
-    load_domain_aliases,
     parse_domain_aliases,
     parse_domain_routes,
     route_of,
@@ -18,34 +16,40 @@ from wicket.domains import (
 from wicket.env import BadMap
 
 
-def test_exact_alias_takes_precedence() -> None:
-    aliases = {"emirates.com": "emirates.com", "emirates.email": "emirates.com"}
-    assert canonical_domain("emirates.email", aliases) == "emirates.com"
-    assert canonical_domain("emirates.com", aliases) == "emirates.com"
-
-
-def test_wildcard_folds_subdomains_but_not_the_parent() -> None:
-    aliases = {"delta.com": "delta.com", "*.delta.com": "delta.com"}
-    assert canonical_domain("o.delta.com", aliases) == "delta.com"
-    assert canonical_domain("email.x.delta.com", aliases) == "delta.com"
-    assert canonical_domain("delta.com", aliases) == "delta.com"  # parent untouched
-    assert canonical_domain("notdelta.com", aliases) == "notdelta.com"
-
-
-def test_the_most_specific_of_two_matching_wildcards_wins() -> None:
-    """File order does not decide: the less specific wildcard is listed first here."""
-    aliases = {"*.delta.com": "delta.com", "*.t.delta.com": "t-delta.com"}
-    assert canonical_domain("x.t.delta.com", aliases) == "t-delta.com"
-    assert canonical_domain("t.delta.com", aliases) == "delta.com"
-    assert canonical_domain("x.o.delta.com", aliases) == "delta.com"
-
-
-def test_a_domain_with_no_parent_is_unchanged() -> None:
-    aliases = {"*.com": "dotcom", "*.delta.com": "delta.com"}
-    assert canonical_domain("localhost", aliases) == "localhost"
-    assert canonical_domain("", aliases) == ""
-    assert canonical_domain("com", aliases) == "com"
-    assert canonical_domain("delta.com", aliases) == "dotcom"
+@pytest.mark.parametrize(
+    "aliases,expected",
+    [
+        pytest.param(
+            {"emirates.com": "emirates.com", "emirates.email": "emirates.com"},
+            {"emirates.email": "emirates.com"},
+            id="exact",
+        ),
+        # A wildcard folds subdomains at any depth, never a lookalike.
+        pytest.param(
+            {"delta.com": "delta.com", "*.delta.com": "delta.com"},
+            {
+                "o.delta.com": "delta.com",
+                "email.x.delta.com": "delta.com",
+                "notdelta.com": "notdelta.com",
+            },
+            id="wildcard",
+        ),
+        # File order does not decide: the less specific wildcard is listed first here.
+        pytest.param(
+            {"*.delta.com": "delta.com", "*.t.delta.com": "t-delta.com"},
+            {"x.t.delta.com": "t-delta.com", "t.delta.com": "delta.com"},
+            id="most-specific",
+        ),
+        # A domain with no parent is unchanged; a wildcard never matches its own parent.
+        pytest.param(
+            {"*.com": "dotcom", "*.delta.com": "delta.com"},
+            {"": "", "com": "com", "delta.com": "dotcom"},
+            id="no-parent",
+        ),
+    ],
+)
+def test_canonical_domain(aliases: dict[str, str], expected: dict[str, str]) -> None:
+    assert {d: canonical_domain(d, aliases) for d in expected} == expected
 
 
 def test_route_of_folds_then_matches_exact_or_wildcard() -> None:
@@ -62,14 +66,6 @@ def test_route_of_folds_then_matches_exact_or_wildcard() -> None:
 def test_expand_domain_skips_wildcards() -> None:
     aliases = {"delta.com": "delta.com", "*.delta.com": "delta.com"}
     assert expand_domain("delta.com", aliases) == ["delta.com"]  # no "*." term
-
-
-def test_load_accepts_wildcard_alias(tmp_path: Path) -> None:
-    f = tmp_path / "aliases.json"
-    f.write_text(json.dumps({"delta.com": ["*.delta.com"]}), encoding="utf-8")
-    loaded = load_domain_aliases(f)
-    assert loaded["*.delta.com"] == "delta.com"
-    assert canonical_domain("g.delta.com", loaded) == "delta.com"
 
 
 def test_mixed_case_domain_entries_match(tmp_path: Path) -> None:

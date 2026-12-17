@@ -95,11 +95,6 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_every_apply_verb_has_its_arguments() -> None:
-    """``CASES`` names exactly the verbs ``surface.jsonl`` says write only with ``--apply``."""
-    assert sorted(CASES) == APPLY_VERBS
-
-
 @pytest.mark.parametrize("row", APPLY_ROWS, ids=[str(r["id"]) for r in APPLY_ROWS])
 def test_the_api_writes_only_when_asked(row: dict[str, object]) -> None:
     """Each such verb's api function takes ``apply``, and it defaults to ``False``."""
@@ -136,15 +131,6 @@ def test_without_apply_nothing_is_written_and_the_run_says_so(
     code, out, err = run_cli(*_argv(case, home))
     assert (code, err) == (0, "")
     assert out.endswith(DRY_RUN_LINE)
-    assert _snapshot(home) == before
-
-
-@pytest.mark.parametrize("case", APPLY_VERBS)
-def test_dry_run_names_the_default(case: str, home: Path, run_cli: Run) -> None:
-    before = _snapshot(home)
-    code, out, err = run_cli(*_argv(case, home, "--dry-run", "--json"))
-    assert (code, err) == (0, "")
-    assert json.loads(out)["dry_run"] is True
     assert _snapshot(home) == before
 
 

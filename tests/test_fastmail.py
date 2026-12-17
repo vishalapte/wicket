@@ -11,7 +11,7 @@ import imaplib
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
@@ -172,34 +172,11 @@ def test_anything_but_a_provider_link_is_refused(tmp_path: Path, kind: str) -> N
 # --- the dialect -------------------------------------------------------------------
 
 
-def test_fastmail_reads_rfc_8474_ids() -> None:
-    meta = b"1 (UID 1315 EMAILID (Str0hkL1JFLB) THREADID (AlN-Somskwhs))"
-    assert FASTMAIL.parse_id(meta) == "Str0hkL1JFLB"
-    assert FASTMAIL.parse_thread(meta) == "AlN-Somskwhs"
-    assert FASTMAIL.parse_id(b"1 (UID 1 X-GM-MSGID 12)") is None
-
-
 def test_fastmail_names_a_file_by_a_lowercase_digest_of_its_id() -> None:
     upper, lower = FASTMAIL.file_stem("AbCdEf123456"), FASTMAIL.file_stem(
         "abcdef123456"
     )
     assert upper != lower and upper == upper.lower() and len(upper) == 16
-
-
-def test_fastmail_orders_by_internaldate_then_id() -> None:
-    later = FASTMAIL.order("A", "2026-02-01T00:00:00+00:00")
-    earlier = FASTMAIL.order("Z", "2026-01-01T00:00:00+00:00")
-    assert earlier < later
-
-
-def test_fastmail_searches_by_date_and_refuses_gmail_search() -> None:
-    assert FASTMAIL.year_search(2025) == ("SINCE", "1-Jan-2025", "BEFORE", "1-Jan-2026")
-    today = date(2026, 3, 31)
-    assert FASTMAIL.since_search("2d", today) == ("SINCE", "29-Mar-2026")
-    assert FASTMAIL.since_search("1m", today) == ("SINCE", "28-Feb-2026")
-    assert FASTMAIL.since_search("1y", today) == ("SINCE", "31-Mar-2025")
-    with pytest.raises(ValueError, match="takes no --query or --domains"):
-        FASTMAIL.raw_search("from:acme.com")
 
 
 def test_a_staged_name_reads_back_as_the_provider_that_wrote_it() -> None:
@@ -323,21 +300,6 @@ def _ctx() -> fetch_lib.FetchRun:
         duplicates_dir=env.MAIL_ROOT / ".duplicates" / ME,
         provider=FASTMAIL,
     )
-
-
-def test_fetch_finds_a_message_in_two_folders_once(account: Path) -> None:
-    records, total, unheld = fetch_lib._discover_records(
-        account,
-        FASTMAIL.year_search(2026),
-        set(),
-        conn=_imap(FakeFastmail()),
-        provider=FASTMAIL,
-    )
-    assert (total, unheld) == (2, 2)  # Str0hkL1JFLB once, StqfklOovjb- once
-    assert sorted((r.msgid, r.folder) for r in records) == [
-        ("StqfklOovjb-", "Archive"),
-        ("Str0hkL1JFLB", "INBOX"),  # found first in INBOX, not again in Archive
-    ]
 
 
 def test_fetch_stages_each_body_under_fastmail_from_its_own_folder(

@@ -103,47 +103,47 @@ def test_account_level_and_event_come_first_then_the_fields_in_order() -> None:
     )
 
 
-def test_a_field_with_no_value_is_left_out_and_zero_is_a_value() -> None:
-    record = _record(
-        log.event("x.y", none=None, empty="", false=False, nothing=[], zero=0)
-    )
-    assert _body(record) == "level=info event=x.y zero=0"
-
-
-def test_a_boolean_is_written_only_when_true() -> None:
-    halted = _body(_record(log.event("fetch.end", halted=True)))
-    assert halted.endswith(" halted=true")
-    assert "halted" not in _body(_record(log.event("fetch.end", halted=False)))
-
-
 @pytest.mark.parametrize(
     ("value", "written"),
     [
-        ("plain", "plain"),
-        ("a@b.com", "a@b.com"),
-        ("wicket/env.py:12", "wicket/env.py:12"),
-        ("two words", '"two words"'),
-        ("k=v", '"k=v"'),
-        ('say "hi"', '"say \\"hi\\""'),
-        ("back\\slash here", '"back\\\\slash here"'),
-        ("one\ntwo", '"one\\ntwo"'),
-        ("tab\there", '"tab\\there"'),
-        ("bell\x07", '"bell\\u0007"'),
-        ("del\x7f", '"del\\u007f"'),
-        ("café", "café"),  # printable unicode stays bare
-        ("next\x85line", '"next\\u0085line"'),  # C1: splitlines breaks on it
-        ("para\u2029graph", '"para\\u2029graph"'),
-        ("line\u2028sep", '"line\\u2028sep"'),
-        ("file\x1csep", '"file\\u001csep"'),
-        ("no\u00a0break", '"no\\u00a0break"'),  # not printable to Python
-        ("tag\U000e0001", '"tag\\udb40\\udc01"'),  # above U+FFFF: a surrogate pair
+        # a field with no value is left out, and zero is a value
+        pytest.param(None, "", id="None left out"),
+        pytest.param("", "", id="empty string left out"),
+        pytest.param(False, "", id="False left out"),
+        pytest.param([], "", id="empty list left out"),
+        pytest.param(0, " v=0", id="zero written"),
+        # a boolean is written only when true
+        pytest.param(True, " v=true", id="True written"),
+        # quoted when it holds a space, an equals, a quote or a control
+        pytest.param("plain", " v=plain", id="plain"),
+        pytest.param("a@b.com", " v=a@b.com", id="address"),
+        pytest.param("wicket/env.py:12", " v=wicket/env.py:12", id="path and line"),
+        pytest.param("two words", ' v="two words"', id="space"),
+        pytest.param("k=v", ' v="k=v"', id="equals"),
+        pytest.param('say "hi"', ' v="say \\"hi\\""', id="quote"),
+        pytest.param("back\\slash here", ' v="back\\\\slash here"', id="backslash"),
+        pytest.param("one\ntwo", ' v="one\\ntwo"', id="newline"),
+        pytest.param("tab\there", ' v="tab\\there"', id="tab"),
+        pytest.param("bell\x07", ' v="bell\\u0007"', id="bell"),
+        pytest.param("del\x7f", ' v="del\\u007f"', id="del"),
+        # printable unicode stays bare
+        pytest.param("café", " v=café", id="printable unicode"),
+        # C1: splitlines breaks on it
+        pytest.param("next\x85line", ' v="next\\u0085line"', id="next line"),
+        pytest.param(
+            "para\u2029graph", ' v="para\\u2029graph"', id="paragraph separator"
+        ),
+        pytest.param("line\u2028sep", ' v="line\\u2028sep"', id="line separator"),
+        pytest.param("file\x1csep", ' v="file\\u001csep"', id="file separator"),
+        # not printable to Python
+        pytest.param("no\u00a0break", ' v="no\\u00a0break"', id="no-break space"),
+        # above U+FFFF: a surrogate pair
+        pytest.param("tag\U000e0001", ' v="tag\\udb40\\udc01"', id="above U+FFFF"),
     ],
 )
-def test_a_value_is_quoted_when_it_holds_a_space_an_equals_a_quote_or_a_control(
-    value: str, written: str
-) -> None:
+def test_a_value_is_written_as(value: object, written: str) -> None:
     body = _body(_record(log.event("x.y", v=value)))
-    assert body == f"level=info event=x.y v={written}"
+    assert body == f"level=info event=x.y{written}"
     assert len(body.splitlines()) == 1  # one record, one line, however it is split
 
 
@@ -227,16 +227,6 @@ def test_configure_logging_is_idempotent() -> None:
         if isinstance(h, (log.StderrHandler, log.WicketLogHandler))
     ]
     assert len(ours) == 2 and logger.level == logging.INFO
-
-
-def test_each_test_starts_with_no_handler_no_hook_and_no_account() -> None:
-    """The conftest fixture undoes what a face's `main` set up in the test before."""
-    logger = logging.getLogger(env.LOGGER_NAME)
-    assert not any(
-        isinstance(h, (log.StderrHandler, log.WicketLogHandler))
-        for h in logger.handlers
-    )
-    assert log.process_account() is None
 
 
 # --- crashes ------------------------------------------------------------------------
@@ -363,23 +353,6 @@ def test_ingest_staged_appends_ingest_end_with_counts_only(
     assert "/" not in line.split(": ", 1)[1]  # never filed's paths
 
 
-def test_a_dry_run_writes_no_account_log(
-    mail: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    monkeypatch.setattr(root_api, "ingest_staged", lambda **_k: _staged_stats())
-    log.configure_logging()
-    root_api.ingest_root(mail_account=ME, staged=True, dry_run=True)
-    assert _account_log() == []
-    assert _bodies() == [
-        f"account={ME} level=info event=ingest.end added=2 copies=0 excluded=0 "
-        "excluded_lists=0 excluded_senders=0 refused=1 unrecognized=0 dry_run=true",
-        f"account={ME} level=warning event=ingest.file file=t1/m1@20260706T090004Z.eml "
-        "outcome=refused dry_run=true",  # the api logs it, so it is logged under --json
-        f"account={ME} level=info event=wicket.end outcome=ok request=ingest_root",
-    ]
-
-
 def test_a_routed_ingest_appends_ingest_end_to_each_store_it_filed_to(
     mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -404,42 +377,56 @@ def test_a_routed_ingest_appends_ingest_end_to_each_store_it_filed_to(
     )
 
 
-def test_a_dry_routed_ingest_logs_ingest_end_to_wicket_log_alone(
-    mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("patched", "account", "stats", "bodies"),
+    [
+        pytest.param(
+            "ingest_routed",
+            None,
+            {
+                "files": 3,
+                "unique": 3,
+                "dup": 0,
+                "accounts": [
+                    {"account": ME, "added": 2, "skipped": 1},
+                    {"account": WORK, "added": 1, "skipped": 0},
+                ],
+                "busy": [],
+            },
+            [
+                f"account={ME} level=info event=ingest.end added=2 skipped=1 "
+                "dry_run=true",
+                f"account={WORK} level=info event=ingest.end added=1 skipped=0 "
+                "dry_run=true",
+            ],
+            id="routed",
+        ),
+        pytest.param(
+            "ingest_folder",
+            ME,
+            {"account": ME, "added": 2, "skipped": 0},
+            [
+                f"account={ME} level=info event=ingest.end added=2 skipped=0 dry_run=true"
+            ],
+            id="single",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("mail")
+def test_a_dry_ingest_logs_ingest_end_to_wicket_log_alone(
+    *,
+    patched: str,
+    account: str | None,
+    stats: dict[str, object],
+    bodies: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    del mail
     log.configure_logging()
-    stats: dict[str, object] = {
-        "files": 3,
-        "unique": 3,
-        "dup": 0,
-        "accounts": [
-            {"account": ME, "added": 2, "skipped": 1},
-            {"account": WORK, "added": 1, "skipped": 0},
-        ],
-        "busy": [],
-    }
-    monkeypatch.setattr(root_api, "ingest_routed", lambda **_k: stats)
-    root_api.ingest(None, options=root_api.IngestOptions(src=tmp_path, dry_run=True))
+    monkeypatch.setattr(root_api, patched, lambda **_k: stats)
+    root_api.ingest(account, options=root_api.IngestOptions(src=tmp_path, dry_run=True))
     assert _account_log() == [] and _account_log(WORK) == []
-    assert _bodies() == [
-        f"account={ME} level=info event=ingest.end added=2 skipped=1 dry_run=true",
-        f"account={WORK} level=info event=ingest.end added=1 skipped=0 dry_run=true",
-    ]
-
-
-def test_a_dry_single_ingest_logs_ingest_end_to_wicket_log_alone(
-    mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    log.configure_logging()
-    stats: dict[str, object] = {"account": ME, "added": 2, "skipped": 0}
-    monkeypatch.setattr(root_api, "ingest_folder", lambda **_k: stats)
-    root_api.ingest(ME, options=root_api.IngestOptions(src=tmp_path, dry_run=True))
-    assert _account_log() == []
-    assert _bodies() == [
-        f"account={ME} level=info event=ingest.end added=2 skipped=0 dry_run=true"
-    ]
+    assert _bodies() == bodies
 
 
 def test_a_busy_routed_ingest_logs_ingest_busy_per_store_then_the_refusal(

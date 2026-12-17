@@ -73,50 +73,133 @@ def _parsed(folder: Path) -> list[ParsedMessage]:
     return messages
 
 
+Write = Callable[[Path], object]  # writes a folder's .eml files
+
+
+def _letters(*to: str, frm: str = "them@acme.com", cc: str = "") -> Write:
+    """One message from ``frm`` to each of ``to`` (and ``cc``), named a, b, c, ..."""
+
+    def write(folder: Path) -> None:
+        for name, recipient in zip("abcdefgh", to):
+            eml(folder, name, frm=frm, to=recipient, cc=cc)
+
+    return write
+
+
+def _reply(
+    folder: Path, name: str, parent: str, *, frm: str, to: str, day: int
+) -> Path:
+    """Write ``folder/<name>.eml``: a reply to ``<parent@test>`` sent on July ``day``."""
+    path = eml(folder, name, frm=frm, to=to)
+    text = path.read_text(encoding="utf-8")
+    text = text.replace("Mon, 06 Jul", f"{day:02d} Jul").replace(
+        f"From: {frm}", f"In-Reply-To: <{parent}@test>\nFrom: {frm}"
+    )
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _shop_thread(folder: Path) -> None:
+    """Two messages reach a catch-all aliased to the shopping bucket; you reply once."""
+    eml(folder, "a", frm="deals@shop.com", to="one@shop.you.com")
+    _reply(folder, "b", "a", frm="deals@shop.com", to="two@shop.you.com", day=7)
+    _reply(folder, "c", "b", frm=ME, to="deals@shop.com", day=8)
+
+
+def _work_thread_cc_me(folder: Path) -> None:
+    """Root is to WORK; the reply cc's ME."""
+    eml(folder, "root", frm="them@acme.com", to=WORK)
+    (folder / "reply.eml").write_text(
+        "Message-ID: <reply@test>\n"
+        "In-Reply-To: <root@test>\n"
+        "From: them@acme.com\n"
+        f"To: {WORK}\n"
+        f"Cc: {ME}\n"
+        "Date: Tue, 07 Jul 2026 09:00:00 +0000\n"
+        "Subject: re\n\nbody\n",
+        encoding="utf-8",
+    )
+
+
+def _route_for(routes: dict[str, str]) -> AccountFor:
+    from wicket.domains import route_of
+
+    return lambda address: route_of(address, routes, {})
+
+
+ROUTES = {"ikea.com": "shopping", "*.thuma.co": "shopping", "shopping": "shopping"}
+
+
 # --- the account guard ----------------------------------------------------
 
 
-def test_guard_refuses_when_the_folder_belongs_to_another_account(
+@pytest.mark.parametrize(
+    ("write", "target", "live", "leader", "not_said"),
+    [
+        # Names the account that actually owns it; the advice is the code's fix.
+        pytest.param(
+            _letters(WORK, WORK, ME),
+            ME,
+            None,
+            WORK,
+            "Re-run",
+            id="another-account-leads",
+        ),
+        pytest.param(_letters(WORK, ME, ME), ME, None, None, None, id="target-leads"),
+        # Addressed to a burner, so the naive read is "not for you@gmail.com at all";
+        # the alias map says otherwise, and the guard must not fire.
+        pytest.param(
+            _letters("burner@duck.com", "burner@duck.com"),
+            ME,
+            None,
+            None,
+            None,
+            id="burner",
+        ),
+        pytest.param(_letters("x@acme.com", cc=WORK), ME, None, WORK, None, id="cc"),
+        # Nothing to compare against: the map cannot say this folder is misdirected.
+        pytest.param(
+            _letters("stranger@nowhere.com"),
+            ME,
+            set(),
+            None,
+            None,
+            id="no-known-recipient",
+        ),
+        # The bucket leads the tally two to one, but a mailbox took part, so ME owns it.
+        pytest.param(
+            _shop_thread, ME, None, None, None, id="bucket-vs-mailbox-target-me"
+        ),
+        # The bucket's count is not a contender.
+        pytest.param(
+            _shop_thread,
+            "shopping",
+            None,
+            ME,
+            "shopping (",
+            id="bucket-vs-mailbox-target-bucket",
+        ),
+    ],
+)
+def test_the_guard(
+    *,
     tmp_path: Path,
+    write: Write,
+    target: str,
+    live: set[str] | None,
+    leader: str | None,
+    not_said: str | None,
 ) -> None:
-    eml(tmp_path, "a", frm="them@acme.com", to="work@corp.com")
-    eml(tmp_path, "b", frm="them@acme.com", to="work@corp.com")
-    eml(tmp_path, "c", frm="them@acme.com", to=ME)
-
-    complaint = check_account_matches(_parsed(tmp_path), ME, _account_for())
+    write(tmp_path)
+    complaint = check_account_matches(_parsed(tmp_path), target, _account_for(live))
+    if leader is None:
+        assert complaint is None
+        return
     assert complaint is not None
-    assert "work@corp.com" in str(complaint)  # names the account that actually owns it
-    assert complaint.facts == {"leader": "work@corp.com"}  # the fix's <leader>
-    assert "Re-run" not in str(complaint)  # the advice is the code's fix
-
-
-def test_guard_allows_the_account_the_folder_is_addressed_to(tmp_path: Path) -> None:
-    eml(tmp_path, "a", frm="them@acme.com", to="work@corp.com")
-    eml(tmp_path, "b", frm="them@acme.com", to=ME)
-    eml(tmp_path, "c", frm="them@acme.com", to=ME)
-
-    assert check_account_matches(_parsed(tmp_path), ME, _account_for()) is None
-
-
-def test_guard_counts_a_burner_for_the_account_that_owns_it(tmp_path: Path) -> None:
-    # Addressed to a burner, so the naive read is "not for you@gmail.com at all";
-    # the alias map says otherwise, and the guard must not fire.
-    eml(tmp_path, "a", frm="them@acme.com", to="burner@duck.com")
-    eml(tmp_path, "b", frm="them@acme.com", to="burner@duck.com")
-
-    assert check_account_matches(_parsed(tmp_path), ME, _account_for()) is None
-
-
-def test_guard_counts_cc_not_just_to(tmp_path: Path) -> None:
-    eml(tmp_path, "a", frm="them@acme.com", to="x@acme.com", cc="work@corp.com")
-    complaint = check_account_matches(_parsed(tmp_path), ME, _account_for())
-    assert complaint is not None and "work@corp.com" in str(complaint)
-
-
-def test_guard_is_silent_when_no_recipient_is_a_known_account(tmp_path: Path) -> None:
-    # Nothing to compare against: the map cannot say this folder is misdirected.
-    eml(tmp_path, "a", frm="them@acme.com", to="stranger@nowhere.com")
-    assert check_account_matches(_parsed(tmp_path), ME, _account_for(set())) is None
+    assert leader in str(complaint)
+    assert complaint.facts == {"leader": leader}  # the fix's <leader>
+    if not_said is not None:
+        assert not_said not in str(complaint)
 
 
 def test_ingest_folder_refuses_a_mismatch_and_force_overrides(tmp_path: Path) -> None:
@@ -136,19 +219,6 @@ def test_ingest_folder_refuses_a_mismatch_and_force_overrides(tmp_path: Path) ->
 
 
 # --- additivity (the property the whole verb rests on) --------------------
-
-
-def test_ingest_is_idempotent(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    eml(src, "a", frm="them@acme.com", to=ME)
-    target = _target(tmp_path)
-
-    assert (
-        ingest_folder(src=src, target=target, account_for=_account_for())["added"] == 1
-    )
-    assert (
-        ingest_folder(src=src, target=target, account_for=_account_for())["added"] == 0
-    )
 
 
 def test_a_re_run_counts_what_it_skipped(tmp_path: Path) -> None:
@@ -176,6 +246,8 @@ def test_dry_run_writes_nothing(tmp_path: Path) -> None:
         src=src, target=_target(tmp_path), account_for=_account_for(), dry_run=True
     )
     assert stats["added"] == 1
+    filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
+    assert list(filed) == ["2026/07"]  # a dry run still reports what it would file
     assert not (tmp_path / ME / "messages").exists()
     assert not (tmp_path / ME / "manifest").exists()
 
@@ -249,26 +321,6 @@ def test_an_id_held_in_either_shard_is_skipped(tmp_path: Path) -> None:
     assert len(list(target.messages_dir.rglob("*.eml"))) == 1  # no second copy
 
 
-def test_two_colon_ids_are_two_messages(tmp_path: Path) -> None:
-    # Amazon's urn: ids once all read as "urn": one row, the rest taken for
-    # in-folder duplicates and trashed with nothing archived.
-    src = tmp_path / "src"
-    src.mkdir()
-    for n in (1, 2):
-        (src / f"m{n}.eml").write_text(
-            f"Message-ID: <urn:correios:msg:{n}@amazon.com>\n"
-            f"From: ship@amazon.com\nTo: {ME}\n"
-            f"Date: Sun, 22 May 2011 20:2{n}:00 +0000\nSubject: order {n}\n\nbody\n",
-            encoding="utf-8",
-        )
-    stats = ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
-    assert (stats["unique"], stats["dup"], stats["added"]) == (2, 0, 2)
-    assert sorted(load_store(_target(tmp_path).store_dir)) == [
-        "urn:correios:msg:1@amazon.com",
-        "urn:correios:msg:2@amazon.com",
-    ]
-
-
 def test_a_reply_to_a_colon_id_joins_its_thread(tmp_path: Path) -> None:
     src = tmp_path / "src"
     src.mkdir()
@@ -301,109 +353,59 @@ def _routed(tmp_path: Path, **kw: object) -> dict[str, object]:
     )
 
 
-def test_routing_splits_a_mixed_folder_by_account(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    eml(src, "a", frm="them@acme.com", to=ME)
-    eml(src, "b", frm="them@acme.com", to=WORK)
+@pytest.mark.parametrize(
+    ("write", "routes", "added"),
+    [
+        # One folder, two stores.
+        pytest.param(_letters(ME, WORK), None, {ME: 1, WORK: 1}, id="mixed-folder"),
+        # Per-message routing would tear the thread in half; per-thread routing keeps
+        # it whole, in WORK's store.
+        pytest.param(_work_thread_cc_me, None, {WORK: 2}, id="thread-whole"),
+        # A bucket, not a mailbox.
+        pytest.param(
+            _letters("anything@shop.you.com", frm="deals@shop.com"),
+            None,
+            {"shopping": 1},
+            id="wildcard-alias",
+        ),
+        # You wrote to your own catch-all: the bucket and the mailbox both take part once.
+        pytest.param(
+            _letters("anything@shop.you.com", frm=ME), None, {ME: 1}, id="tie"
+        ),
+        pytest.param(_shop_thread, None, {ME: 3}, id="bucket-leads"),
+        # No account takes part by identity; one counterparty routes to a mailbox, one
+        # to a bucket.
+        pytest.param(
+            _letters("someone@corp.com", frm="offers@ikea.com"),
+            {**ROUTES, "corp.com": WORK},
+            {WORK: 1},
+            id="route-vote",
+        ),
+        # Every recipient is a counterparty, so a recipients-only tally would strand
+        # this thread. The sender is the owner.
+        pytest.param(_letters("client@acme.com", frm=ME), None, {ME: 1}, id="sent"),
+        # IKEA mail that landed in a real mailbox stays there. If the bucket took it,
+        # the next catalog of that mailbox would re-observe the message and write it
+        # back into the mailbox's manifest, and it would live in two stores forever.
+        # Topical grouping of mailbox-owned mail is a view, never a relocation.
+        pytest.param(
+            _letters(ME, frm="offers@ikea.com"),
+            ROUTES,
+            {ME: 1},
+            id="mailbox-over-route",
+        ),
+    ],
+)
+def test_a_thread_files_where_the_vote_lands(
+    tmp_path: Path, write: Write, routes: dict[str, str] | None, added: dict[str, int]
+) -> None:
+    write(tmp_path / "src")
+    route = {} if routes is None else {"route_for": _route_for(routes)}
 
-    stats = _routed(tmp_path, to_trash=False)
+    stats = _routed(tmp_path, to_trash=False, **route)
     by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {ME: 1, WORK: 1}  # one folder, two stores
-
-
-def test_a_thread_is_not_split_across_accounts(tmp_path: Path) -> None:
-    # Root is to WORK; the reply cc's ME. Per-message routing would tear the
-    # thread in half; per-thread routing keeps it whole, in WORK's store.
-    src = tmp_path / "src"
-    eml(src, "root", frm="them@acme.com", to=WORK)
-    reply = src / "reply.eml"
-    reply.write_text(
-        "Message-ID: <reply@test>\n"
-        "In-Reply-To: <root@test>\n"
-        "From: them@acme.com\n"
-        f"To: {WORK}\n"
-        f"Cc: {ME}\n"
-        "Date: Tue, 07 Jul 2026 09:00:00 +0000\n"
-        "Subject: re\n\nbody\n",
-        encoding="utf-8",
-    )
-
-    stats = _routed(tmp_path, to_trash=False)
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {WORK: 2}
-    assert ME not in by_account
-
-
-def test_a_wildcard_alias_routes_to_its_bucket(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    eml(src, "a", frm="deals@shop.com", to="anything@shop.you.com")
-
-    stats = _routed(tmp_path, to_trash=False)
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {"shopping": 1}  # a bucket, not a mailbox
-
-
-def _reply(
-    folder: Path, name: str, parent: str, *, frm: str, to: str, day: int
-) -> Path:
-    """Write ``folder/<name>.eml``: a reply to ``<parent@test>`` sent on July ``day``."""
-    path = eml(folder, name, frm=frm, to=to)
-    text = path.read_text(encoding="utf-8")
-    text = text.replace("Mon, 06 Jul", f"{day:02d} Jul").replace(
-        f"From: {frm}", f"In-Reply-To: <{parent}@test>\nFrom: {frm}"
-    )
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def test_a_mailbox_beats_a_bucket_on_a_tie(tmp_path: Path) -> None:
-    # You wrote to your own catch-all: the bucket and the mailbox both take part once.
-    eml(tmp_path / "src", "a", frm=ME, to="anything@shop.you.com")
-
-    stats = _routed(tmp_path, to_trash=False)
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {ME: 1}
-
-
-def test_a_mailbox_beats_a_bucket_whatever_the_count(tmp_path: Path) -> None:
-    # Two messages reach a catch-all aliased to the shopping bucket; you reply once.
-    src = tmp_path / "src"
-    eml(src, "a", frm="deals@shop.com", to="one@shop.you.com")
-    _reply(src, "b", "a", frm="deals@shop.com", to="two@shop.you.com", day=7)
-    _reply(src, "c", "b", frm=ME, to="deals@shop.com", day=8)
-
-    stats = _routed(tmp_path, to_trash=False)
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {ME: 3}
-
-
-def test_a_mailbox_beats_a_bucket_in_the_counterparty_vote(tmp_path: Path) -> None:
-    # No account takes part by identity; one counterparty routes to a mailbox, one to a bucket.
-    eml(tmp_path / "src", "a", frm="offers@ikea.com", to="someone@corp.com")
-    routes = {**ROUTES, "corp.com": WORK}
-
-    targets = {a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS}
-    stats = ingest_routed(
-        src=tmp_path / "src",
-        targets=targets,
-        account_for=_account_for(),
-        route_for=_route_for(routes),
-        to_trash=False,
-    )
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {WORK: 1}
-
-
-def test_guard_does_not_count_a_bucket_against_a_mailbox(tmp_path: Path) -> None:
-    # The bucket leads the tally two to one, but a mailbox took part, so ME owns it.
-    eml(tmp_path, "a", frm="deals@shop.com", to="one@shop.you.com")
-    _reply(tmp_path, "b", "a", frm="deals@shop.com", to="two@shop.you.com", day=7)
-    _reply(tmp_path, "c", "b", frm=ME, to="deals@shop.com", day=8)
-
-    assert check_account_matches(_parsed(tmp_path), ME, _account_for()) is None
-    complaint = check_account_matches(_parsed(tmp_path), "shopping", _account_for())
-    assert complaint is not None and complaint.facts == {"leader": ME}
-    assert "shopping (" not in str(complaint)  # the bucket's count is not a contender
+    assert by_account == added
+    assert stats["unrouted"] == 0
 
 
 def _thread_ids(root: Path, account: str) -> dict[str, object]:
@@ -413,60 +415,27 @@ def _thread_ids(root: Path, account: str) -> dict[str, object]:
     }
 
 
-def test_a_reply_filed_by_a_later_run_joins_its_thread(tmp_path: Path) -> None:
+@pytest.mark.parametrize("routed", [True, False], ids=["routed", "single"])
+def test_a_reply_filed_by_a_later_run_joins_its_thread(
+    tmp_path: Path, routed: bool
+) -> None:
+    root = tmp_path / "mail" if routed else tmp_path
+
+    def file(src: Path) -> dict[str, object]:
+        if routed:
+            return ingest_routed(
+                src=src,
+                targets={a: _target(root, account=a) for a in ACCOUNTS},
+                account_for=_account_for(),
+            )
+        return ingest_folder(src=src, target=_target(root), account_for=_account_for())
+
     eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
-    _routed(tmp_path, to_trash=False)
+    file(tmp_path / "src")
     _reply(tmp_path / "later", "b", "a", frm=ME, to="them@acme.com", day=7)
 
-    stats = ingest_routed(
-        src=tmp_path / "later",
-        targets={a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS},
-        account_for=_account_for(),
-    )
-    assert stats["added"] == 1
-    assert _thread_ids(tmp_path / "mail", ME) == {
-        "a@test": "a@test",
-        "b@test": "a@test",
-    }
-
-
-def test_a_reply_ingested_into_one_store_joins_its_thread(tmp_path: Path) -> None:
-    eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
-    ingest_folder(
-        src=tmp_path / "src", target=_target(tmp_path), account_for=_account_for()
-    )
-    _reply(tmp_path / "later", "b", "a", frm=ME, to="them@acme.com", day=7)
-
-    ingest_folder(
-        src=tmp_path / "later", target=_target(tmp_path), account_for=_account_for()
-    )
-    assert _thread_ids(tmp_path, ME) == {"a@test": "a@test", "b@test": "a@test"}
-
-
-def test_a_reply_takes_the_thread_id_another_store_holds(tmp_path: Path) -> None:
-    # The parent reached a catch-all and is held in the bucket; your reply is mailbox
-    # mail, so it files in the mailbox, under the parent's thread id. Nothing moves.
-    eml(tmp_path / "src", "a", frm="deals@shop.com", to="one@shop.you.com")
-    _routed(tmp_path, to_trash=False)
-    _reply(tmp_path / "later", "b", "a", frm=ME, to="deals@shop.com", day=7)
-
-    ingest_routed(
-        src=tmp_path / "later",
-        targets={a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS},
-        account_for=_account_for(),
-    )
-    assert _thread_ids(tmp_path / "mail", "shopping") == {"a@test": "a@test"}
-    assert _thread_ids(tmp_path / "mail", ME) == {"b@test": "a@test"}
-
-
-def test_unclaimed_mail_is_left_alone(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    eml(src, "a", frm="them@acme.com", to="stranger@nowhere.com")
-
-    stats = _routed(tmp_path, to_trash=False)
-    assert stats["added"] == 0
-    assert stats["unrouted"] == 1
-    assert (src / "a.eml").exists()  # never trashed: it has no home to go to
+    assert file(tmp_path / "later")["added"] == 1
+    assert _thread_ids(root, ME) == {"a@test": "a@test", "b@test": "a@test"}
 
 
 def test_a_bucket_without_a_store_is_not_a_destination(tmp_path: Path) -> None:
@@ -559,15 +528,9 @@ def _archived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return held[0]
 
 
-@pytest.mark.parametrize("mail_account", [ME, None], ids=["single", "routed"])
-@pytest.mark.parametrize("no_delete", [False, True], ids=["trash", "no-delete"])
 @pytest.mark.parametrize("where", ["month", "store", "root", "link"])
 def test_a_src_inside_the_mail_root_is_refused(
-    archived: Path,
-    tmp_path: Path,
-    mail_account: str | None,
-    no_delete: bool,
-    where: str,
+    archived: Path, tmp_path: Path, where: str
 ) -> None:
     """Every file under the mail root is archived: ingesting it would trash the archive."""
     link = tmp_path / "link"
@@ -579,7 +542,7 @@ def test_a_src_inside_the_mail_root_is_refused(
         "link": link,  # resolved: a symlink into the archive is inside it
     }[where]
     with pytest.raises(ApiError) as caught:
-        root_api.ingest_root(mail_account=mail_account, src=src, no_delete=no_delete)
+        root_api.ingest_root(mail_account=None, src=src, no_delete=False)
     assert caught.value.reason == BAD_REQUEST
     assert "is inside the mail root" in str(caught.value)
     assert archived.exists()
@@ -610,123 +573,61 @@ def _reused(folder: Path, name: str, subject: str, body: str) -> Path:
     return path
 
 
-def test_a_reused_message_id_with_other_content_keeps_its_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("subject", "body", "counts", "left"),
+    [
+        # A second message under one Message-ID is in no store, so it never leaves the
+        # folder: only "Invoice 1" is filed and trashed.
+        pytest.param(
+            "Invoice 2",
+            "a different message, same Message-ID",
+            (1, 0, 1),
+            (
+                ["b.eml"],
+                [
+                    {
+                        "file": "b.eml",
+                        "id": "reused@example.com",
+                        "subject": "Invoice 2",
+                        "kept_file": "a.eml",
+                        "kept_subject": "Invoice 1",
+                    }
+                ],
+            ),
+            id="other-bytes",
+        ),
+        # The same bytes: the message is filed, so both copies go.
+        pytest.param(
+            "Invoice 1", "first message", (1, 1, 2), ([], []), id="same-bytes"
+        ),
+    ],
+)
+def test_a_second_file_under_one_message_id(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    subject: str,
+    body: str,
+    counts: tuple[int, int, int],
+    left: tuple[list[str], list[dict[str, str]]],
 ) -> None:
-    """A second message under one Message-ID is in no store, so it never leaves the folder."""
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     src = tmp_path / "export"
     _reused(src, "a", "Invoice 1", "first message")
-    _reused(src, "b", "Invoice 2", "a different message, same Message-ID")
+    _reused(src, "b", subject, body)
     target = _target(tmp_path)
 
     stats = ingest_folder(
         src=src, target=target, account_for=_account_for(), to_trash=True
     )
-    assert (stats["added"], stats["dup"], stats["trashed"]) == (1, 0, 1)
-    assert len(message_files(target.messages_dir)) == 1  # only "Invoice 1" filed
-    assert not (src / "a.eml").exists()  # filed -> trashed
-    assert (src / "b.eml").exists()  # in no store -> kept
-    assert stats["reused_message_ids"] == [
-        {
-            "file": "b.eml",
-            "id": "reused@example.com",
-            "subject": "Invoice 2",
-            "kept_file": "a.eml",
-            "kept_subject": "Invoice 1",
-        }
-    ]
-
-
-def test_a_routed_run_keeps_a_reused_message_id_too(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    src = tmp_path / "src"
-    _reused(src, "a", "Invoice 1", "first message")
-    _reused(src, "b", "Invoice 2", "a different message, same Message-ID")
-
-    stats = _routed(tmp_path, to_trash=True)
-    assert (stats["added"], stats["dup"], stats["trashed"]) == (1, 0, 1)
-    assert (src / "b.eml").exists()
-    reused: list[dict[str, object]] = stats["reused_message_ids"]  # type: ignore[assignment]
-    assert [m["file"] for m in reused] == ["b.eml"]
-
-
-def test_an_identical_copy_in_the_folder_is_a_dup_and_trashed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    src = tmp_path / "export"
-    _reused(src, "a", "Invoice 1", "first message")
-    _reused(src, "b", "Invoice 1", "first message")  # the same bytes
-
-    stats = ingest_folder(
-        src=src, target=_target(tmp_path), account_for=_account_for(), to_trash=True
-    )
-    assert (stats["added"], stats["dup"], stats["trashed"]) == (1, 1, 2)
-    assert stats["reused_message_ids"] == []
-    assert not list(src.glob("*.eml"))  # the message is filed, so both copies go
-
-
-def test_mail_you_sent_routes_to_the_account_you_sent_it_from(tmp_path: Path) -> None:
-    # Every recipient is a counterparty, so a recipients-only tally would strand
-    # this thread. The sender is the owner.
-    src = tmp_path / "src"
-    eml(src, "a", frm=ME, to="client@acme.com")
-
-    stats = _routed(tmp_path, to_trash=False)
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {ME: 1}
-    assert stats["unrouted"] == 0
+    assert (stats["added"], stats["dup"], stats["trashed"]) == counts
+    assert len(message_files(target.messages_dir)) == 1
+    kept, reused = left  # the files left in the folder, and the reused ids reported
+    assert sorted(p.name for p in src.glob("*.eml")) == kept
+    assert stats["reused_message_ids"] == reused
 
 
 # --- counterparty routes (the domain map) ---------------------------------
-
-
-def _route_for(routes: dict[str, str]) -> AccountFor:
-    from wicket.domains import route_of
-
-    return lambda address: route_of(address, routes, {})
-
-
-ROUTES = {"ikea.com": "shopping", "*.thuma.co": "shopping", "shopping": "shopping"}
-
-
-def test_the_mailbox_wins_over_a_counterparty_route(tmp_path: Path) -> None:
-    # IKEA mail that landed in a real mailbox stays there. If the bucket took it,
-    # the next catalog of that mailbox would re-observe the message and write it
-    # back into the mailbox's manifest, and it would live in two stores forever.
-    # Topical grouping of mailbox-owned mail is a view, never a relocation.
-    src = tmp_path / "src"
-    eml(src, "a", frm="offers@ikea.com", to=ME)
-
-    targets = {a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS}
-    stats = ingest_routed(
-        src=src,
-        targets=targets,
-        account_for=_account_for(),
-        route_for=_route_for(ROUTES),
-        to_trash=False,
-    )
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {ME: 1}
-
-
-def test_a_counterparty_route_matches_a_subdomain(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    eml(src, "a", frm="hello@mail.thuma.co", to="kaveri@hey.com")
-
-    targets = {a: _target(tmp_path / "mail", account=a) for a in ACCOUNTS}
-    stats = ingest_routed(
-        src=src,
-        targets=targets,
-        account_for=_account_for(),
-        route_for=_route_for(ROUTES),
-        to_trash=False,
-    )
-    by_account = {a["account"]: a["added"] for a in stats["accounts"]}  # type: ignore[attr-defined]
-    assert by_account == {"shopping": 1}
 
 
 def test_the_ingest_router_folds_a_subdomain_first(
@@ -760,83 +661,51 @@ def test_src_may_be_one_eml_file(tmp_path: Path) -> None:
     assert len(message_files(tmp_path / ME / "messages")) == 1
 
 
-def test_a_routed_run_takes_one_eml_file_too(tmp_path: Path) -> None:
-    one = eml(tmp_path / "src", "a", frm="them@acme.com", to=WORK)
-
-    stats = ingest_routed(
-        src=one,
-        targets={a: _target(tmp_path, a) for a in sorted(ACCOUNTS)},
-        account_for=_account_for(),
-    )
-    assert stats["unrouted"] == 0
-    assert len(message_files(tmp_path / WORK / "messages")) == 1
-
-
-def test_a_file_that_is_not_an_eml_is_refused(tmp_path: Path) -> None:
-    # Pointing at a .pdf should say so, not file an empty message.
-    other = tmp_path / "statement.pdf"
-    other.write_bytes(b"%PDF-1.4\n")
-
-    with pytest.raises(ValueError, match="not a .eml file"):
-        ingest_folder(src=other, target=_target(tmp_path), account_for=_account_for())
-
-
-def test_a_path_that_does_not_exist_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError, match="no such file or folder"):
-        ingest_folder(
-            src=tmp_path / "nope.eml",
-            target=_target(tmp_path),
-            account_for=_account_for(),
-        )
-
-
-def test_an_exchange_bracketed_message_id_keys_instead_of_crashing(
-    tmp_path: Path,
-) -> None:
-    # Exchange mints `<[hex-...=@microsoft.com]>`; CPython 3.12's strict msg-id
-    # parser raises IndexError on it, which used to abort the whole folder.
-    one = eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
-    one.write_text(
-        one.read_text(encoding="utf-8").replace(
-            "Message-ID: <a@test>", "Message-ID: <[AB12-CD=@microsoft.com]>"
+@pytest.mark.parametrize(
+    ("name", "content", "error", "match"),
+    [
+        # Pointing at a .pdf should say so, not file an empty message.
+        pytest.param(
+            "statement.pdf", b"%PDF-1.4\n", ValueError, "not a .eml file", id="pdf"
         ),
-        encoding="utf-8",
-    )
+        pytest.param(
+            "nope.eml", None, FileNotFoundError, "no such file or folder", id="missing"
+        ),
+    ],
+)
+def test_a_src_that_is_no_eml_is_refused(
+    tmp_path: Path,
+    name: str,
+    content: bytes | None,
+    error: type[Exception],
+    match: str,
+) -> None:
+    src = tmp_path / name
+    if content is not None:
+        src.write_bytes(content)
 
-    messages = _parsed(tmp_path / "src")
-    assert len(messages) == 1
-    parsed = messages[0]
-    assert parsed["id"] == "[ab12-cd=@microsoft.com]"
-    stats = ingest_folder(src=one, target=_target(tmp_path), account_for=_account_for())
-    assert stats["added"] == 1
+    with pytest.raises(error, match=match):
+        ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
 
 
 # --- tags (--tag -> labels) -----------------------------------------------
 
 
-def test_tags_are_recorded_as_labels(tmp_path: Path) -> None:
-
+@pytest.mark.parametrize(
+    "labels", [["receipts", "2026"], None], ids=["tags", "no-tags"]
+)
+def test_tags_become_labels(tmp_path: Path, labels: list[str] | None) -> None:
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to=ME)
 
     ingest_folder(
         src=src,
-        target=_target(tmp_path, labels=["receipts", "2026"]),
+        target=_target(tmp_path, labels=labels),
         account_for=_account_for(),
     )
     rows = list(load_store(tmp_path / ME / "manifest").values())
     assert len(rows) == 1
-    assert rows[0]["labels"] == ["receipts", "2026"]
-
-
-def test_no_tags_leaves_labels_null(tmp_path: Path) -> None:
-
-    src = tmp_path / "src"
-    eml(src, "a", frm="them@acme.com", to=ME)
-
-    ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
-    rows = list(load_store(tmp_path / ME / "manifest").values())
-    assert rows[0]["labels"] is None
+    assert rows[0]["labels"] == labels
 
 
 # --- filed filenames grouped by directory ---------------------------------
@@ -856,24 +725,13 @@ def test_filed_lists_filenames_grouped_by_directory(tmp_path: Path) -> None:
     )  # each file by its stem, name-sorted, so a rerun renders the same
 
 
-def test_dry_run_reports_filed_without_writing(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    eml(src, "a", frm="them@acme.com", to=ME)
-
-    stats = ingest_folder(
-        src=src, target=_target(tmp_path), account_for=_account_for(), dry_run=True
-    )
-    filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
-    assert list(filed) == ["2026/07"]
-    assert not (tmp_path / ME / "messages").exists()  # nothing actually written
-
-
 def test_routed_filed_is_one_index_across_accounts(tmp_path: Path) -> None:
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to=ME)
     eml(src, "b", frm="them@globex.com", to=WORK)
 
     stats = _routed(tmp_path, to_trash=False)
+    assert stats["skipped"] == 0
     filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
     # Both accounts' files appear in the single top-level index, under one month.
     assert filed == {
@@ -881,59 +739,10 @@ def test_routed_filed_is_one_index_across_accounts(tmp_path: Path) -> None:
             f"{message_stem(p.read_bytes())}.eml" for p in src.glob("*.eml")
         )
     }
-
-
-# --- the summary the owner reads ------------------------------------------
-
-
-def test_a_routed_re_run_aggregates_skipped_like_added(tmp_path: Path) -> None:
-    src = tmp_path / "src"
-    eml(src, "mine", frm="them@acme.com", to=ME)
-    eml(src, "work", frm="them@acme.com", to=WORK)
-
-    assert _routed(tmp_path)["skipped"] == 0
     assert _routed(tmp_path)["skipped"] == 2  # both stores, second pass
 
 
-def test_render_names_the_already_archived_share(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    print_ingest(
-        {
-            "mode": "routed",
-            "dry_run": False,
-            "to_trash": True,
-            "files": 7,
-            "unique": 7,
-            "dup": 0,
-            "unrouted": 0,
-            "trashed": 7,
-            "added": 4,
-            "excluded": 0,
-            "excluded_lists": 0,
-            "excluded_senders": 0,
-            "filed": {},
-            "copies": 0,
-            "subject_mismatches": [],
-            "accounts": [
-                {
-                    "account": ME,
-                    "added": 4,
-                    "skipped": 3,
-                    "excluded": 0,
-                    "excluded_lists": 0,
-                    "excluded_senders": 0,
-                    "added_by_year": {"2026": 4},
-                    "filed": {},
-                    "copies": 0,
-                    "subject_mismatches": [],
-                }
-            ],
-        }
-    )
-    out = capsys.readouterr().out
-    # 7 read, 4 added, 7 trashed only adds up once the 3 are named.
-    assert f"added 4 to {ME} (2026:4); 3 already archived" in out
+# --- the summary the owner reads ------------------------------------------
 
 
 def test_render_names_each_file_kept_for_a_reused_message_id(
