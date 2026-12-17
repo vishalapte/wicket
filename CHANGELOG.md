@@ -10,7 +10,93 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## 0.24.0 - 2026-12-17
+
+### Added
+
+- feat!: write the owner's maps and config only with --apply (1d6d77a)
+- feat: exclude mail by sender with excluded_senders.json (fa9e2ea)
+- feat(log)!: log every request's end, version and caught failure (e050e61)
+- feat(search)!: search the manifest by a query string (962b097)
+- feat(ingest)!: drop the --source flag (186b66c)
+
+### Changed
+
+- build: sync racecar 153e25a (v0.209.1) (7fd0649)
+- refactor(fetch): rename ThreadContext to FetchRun (3add5bc)
+- refactor(fetch): rename _held to _store_rows (ece2896)
+- test(conftest): refuse every IMAP connection in one autouse fixture (871243c)
+- test(fetch): prove a dry run downloads and links nothing (69b0d10)
+- test(fetch): cover the senders map reaching fetch and its env override (a32ad44)
+- test: stop asserting values the tests' own stubs wrote (5d9efe2)
+- test(ingest): drop the root_api.MAIL_ROOT patch that W31 retired (2396595)
+- test(apply): read the --apply verbs from surface.jsonl (87e5567)
+- test: share the scratch mail root, eml and the schema test (6d2a2e4)
+- refactor(types): type the manifest row, parsed message and thread member (853788c)
+- refactor: split the oversized modules and fix what the disables hid (c4c673e)
+- test(auth): keep the app password out of every log and the terminal (3c8d3c2)
+- test(archive): fail on any unreviewed call that removes a file (f671f33)
+- chore(cron): keep the cron job in the repo, at scripts/cron/cronjob.sh (4396eb8)
+- test(imap): close the read-only scan's select, raw and fetch holes (0b4f269)
+- chore: drop WICKET_LIST_FOLDERS from defaults.json (de9c9fc)
+- test(env): check the secret file's mode, not a chmod spy (bb7bb77)
+- test: fold and cut the suite to what it guards (ded8900)
+
+### Fixed
+
+- fix(domains): lowercase domain-map entries when they are read (2a79c2c)
+- fix(catalog): start incremental catalog no later than the current year (8f39ad6)
+- fix(fetch): drop sender-excluded mail before --max counts it (614c5e5)
+- fix(catalog): merge a year with parse skips as an incomplete sweep (6dff86c)
+- fix(env): create the app-password file owner-only from its first byte (dc2d4cf)
+- fix(ingest): keep a source file whose Message-ID repeats with new bytes (7ee8840)
+- fix(fetch): write no HALT when a month worker cannot connect (80ed47f)
+- fix(report): refuse --by-year when the mail root is absent (045434a)
+- fix(api): read the mail root at call time in root/api.py (ba59e1f)
+- fix(env): name the file in the refusal for a map that is not JSON (b328a62)
+- fix(ingest): refuse an ingest --src inside the mail root (133ca03)
+- fix(account): link a relative --config to the folder create checked (eca4e98)
+- fix(surface): declare the kind of report and the exclude verbs (1f43839)
+- fix(manifest): write each .eml through a unique temp file and fsync it (6cd6667)
+- fix(report): name excluded senders in the summary's excluded line (e104e7d)
+- fix(account): refuse a name that is not one canonical folder name (8c49553)
+- fix(auth): quote open_mailbox's folder name with imap_quote (30eb57b)
+- fix!: make every caller name the mail provider (845ae3d)
+- fix!: remove open_mailbox's readonly parameter (9eb76bd)
+- fix(catalog)!: refuse --mailbox without --store-dir (b9c9333)
+- fix(api): leave excluded-map mail out of held_messages (bc97f94)
+- fix(env): refuse an account with no store under an empty mail root (ac6fcae)
+- fix(env): normalize account aliases before the conflict check (abb7878)
+- fix(exclusions): refuse exclusion keys that differ only by case (a89d53d)
+- fix(fetch): fetch a month's bodies in slices of 100 or 200 MB (600277d)
+- fix(ingest): file in batches of 200, holding paths instead of bodies (a42de77)
+- fix(reconcile): rewrite a shard only when one of its rows changed (342b433)
+- fix(manifest): write each shard through a unique temp file and fsync it (b586a35)
+- fix(catalog): refuse --years after the current UTC year (b46b6da)
+- fix(maps): refuse a conflicting edit as bad_edit, not bad_map (a849418)
+- fix(fetch): say why a month was skipped and what sender rules dropped (b60d576)
+- fix(catalog): sweep nothing for an empty years list (96f1184)
+- fix(exclude): show --list as LIST_ID in usage (9775afe)
+- fix(fetch): never hang or halt when a month worker cannot connect (b1b99d0)
+- fix(exclusions): refuse two keys that name one account (204aa00)
+- fix(ingest): skip a source file that cannot be read, file the rest (a381c3b)
+- fix(message): file malformed mail instead of stopping on it (685e48f)
+- fix(filing): a mailbox beats a bucket in every vote (7e94f52)
+- fix(ingest): a reply filed by a later run joins its thread (d1c4a05)
+- fix(domains): the ingest router folds a subdomain before routing (8683c79)
+- fix(ingest): never file a copy of a message another store holds (83f3cfa)
+- fix(manifest): never overwrite a file filed during write_eml (9af9ec4)
+
+### Documentation
+
+- docs(adr): correct ADR 0002 stale status notes and reconcile claim (ac97ecf)
+- docs: count five owner-authored maps, not four (ec271b1)
+- docs: correct the provider, map-count and filing claims that went stale (2c710ec)
+- docs(lexicon): declare the command lines report and exclude run (677069e)
+- docs(summary): drop FilingDomain and the per-domain folder layout (c6db1e6)
+- docs: point to the import-linter contract and fix stale lines (5e6e2d4)
+- docs(summary): describe the store as it is filed today (ce5824c)
+- docs: replace the owner's addresses with placeholders (6c6f4e7)
 
 ## 0.23.1 - 2026-11-27
 
