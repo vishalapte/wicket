@@ -48,7 +48,7 @@ mailbox owns, and topical grouping of mailbox-owned mail is a *view*
 - **Layering is the contract.** `[tool.importlinter]` in `pyproject.toml` is the
   source of truth: one `layers` contract, `wicket.__main__` (root face) →
   `wicket.root.api` (the four verbs' api) → each verb's worker under
-  `wicket.root.lib` → `reconcile` → `filing` → shared
+  `wicket.root.lib` → `reconcile` → `filing` | `search` → shared
   (`auth`/`domains`/`message`/`manifest`) → `errors` → `log` → `env`, downward only (acyclic). The
   workers are independent siblings (no cross-imports), but for `staged` (the
   `--staged` filing), which builds on `ingest` one layer below. The

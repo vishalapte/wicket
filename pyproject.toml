@@ -164,7 +164,7 @@ layers = [
   "wicket.root.lib.ingest | wicket.root.lib.fetch_imap",
   "wicket.root.lib.results | wicket.root.options",
   "wicket.reconcile",
-  "wicket.filing",
+  "wicket.filing | wicket.search",
   "wicket.auth | wicket.domains | wicket.message | wicket.manifest | wicket.maps | wicket.exclusions",
   "wicket.errors",
   "wicket.log",

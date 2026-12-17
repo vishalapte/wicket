@@ -67,7 +67,6 @@ from typing import Iterator, cast
 import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.auth import AuthError, Halted, load_credentials
 from wicket.domains import (
-    canonical_domain,
     domain_aliases_path,
     domain_routes_path,
     load_domain_aliases,
@@ -110,10 +109,12 @@ from wicket.log import event, set_process_account
 from wicket.manifest import (
     latest_shard_year,
     load_store,
-    message_files,
+    scan_store,
+    year_files,
 )
 from wicket.provider import Provider, Search, parse_last, provider_of
 from wicket.records import Row
+from wicket.search import parse_query, row_test, shard_lines
 
 from .lib import report as report_lib
 from .lib.catalog import sweep
@@ -451,42 +452,42 @@ def fetch(
     return stats
 
 
-def _touches(row: Row, domains: set[str], aliases: dict[str, str]) -> bool:
-    """Whether any address in the row's ``from``/``to``/``cc``/``bcc``, folded by the
-    alias map (`domains.canonical_domain`), is in ``domains``."""
-    return any(
-        canonical_domain(address.rpartition("@")[2], aliases) in domains
-        for key in ("from", "to", "cc", "bcc")
-        for address in report_lib.addresses(row.get(key))
-    )
-
-
 def held_messages(
-    account: str | None = None, domains: set[str] | None = None
+    account: str | None = None, query: str | None = None
 ) -> Iterator[tuple[Row, Path]]:
-    """Yield ``(row, eml_path)`` for every downloaded message the store keeps.
+    """Yield ``(row, eml_path)`` for every downloaded message the store keeps that
+    matches ``query`` (docs/SEARCH.md; every message when None).
 
-    Read-only (no IMAP, no credentials). Optionally restrict to the rows that touch
-    one of ``domains`` (e.g. the airline domains a travel parser cares about): any
-    address in ``from``/``to``/``cc``/``bcc``, folded by ``domain-aliases.json``. The
-    caller reads and parses the ``.eml``. A row is left out by the rule `report`
+    Read-only (no IMAP, no credentials). The query's domains are folded through
+    ``domain-aliases.json`` (`search.parse_query`, which raises `search.BadQuery`, a
+    ``ValueError``, for a query the grammar refuses). Each shard is scanned as text and
+    only the lines that could match are decoded (`search.shard_lines`), then each row is
+    matched field by field (`search.row_test`). A row is left out by the rule `report`
     uses (`exclusions.is_excluded`): marked ``excluded``, on a list in
-    ``excluded-lists.json``, or from a sender in ``excluded_senders.json``, as the
-    maps say now (`_excluded`); a malformed map raises ``ValueError``, as it does
-    for `report`. The file is found by the row's ``stem`` under ``messages/``.
+    ``excluded-lists.json``, or from a sender in ``excluded_senders.json``, as the maps
+    say now (`_excluded`); a malformed map raises ``ValueError``, as it does for
+    `report`. The file is found by the row's ``stem`` under ``messages/<its shard's
+    year>/`` (`manifest.year_files`); a row with no file there is left out. The caller
+    reads and parses the ``.eml``.
     """
     resolved = resolve_account(account)
     store = resolve_store_dir(resolved)
-    rows = load_store(store)
-    files = message_files(resolve_messages_dir(resolved))
-    aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT)) if domains else {}
+    find = year_files(resolve_messages_dir(resolved))
     excluded = _excluded(resolved)
-    for row in rows.values():
+    lines: Callable[[bytes], set[int] | None] = lambda _data: None
+    keep_row: Callable[[Row], bool] = lambda _row: True
+    if query is not None:
+        tree = parse_query(
+            query, load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
+        )
+        lines, keep_row = shard_lines(tree), row_test(tree)
+    for year, row in scan_store(store, lines):
         if not row.get("downloaded") or is_excluded(row, excluded):
             continue
-        if domains is not None and not _touches(row, domains, aliases):
+        if not keep_row(row):
             continue
-        path = files.get(str(row.get("stem") or ""))
+        month = str(row.get("date") or "")[5:7]  # UTC ISO-8601: YYYY-MM-...
+        path = find(year, str(row.get("stem") or ""), month)
         if path is not None:
             yield row, path
 

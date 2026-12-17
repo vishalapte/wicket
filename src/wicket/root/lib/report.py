@@ -5,8 +5,8 @@ row (`exclusions.is_excluded`: the owner marked it ``excluded``, a duplicate cop
 kept locally, its ``list_id`` is on the account's excluded lists, or its sender on
 the excluded senders) is not a message
 of its own: ``summary`` counts it separately and no view lists it. ``from`` /
-``to`` are parsed defensively with ``getaddresses`` so a row in either format
-(a bare address, a list, or a raw header) yields the same addresses.
+``to`` are parsed by `message.addresses`, so a row in either format (a bare address,
+a list, or a raw header) yields the same addresses.
 """
 
 from __future__ import annotations
@@ -15,21 +15,13 @@ import os
 from collections import Counter
 from collections.abc import Iterable
 from datetime import datetime
-from email.utils import getaddresses
 from pathlib import Path
 
 from wicket.domains import canonical_domain, route_of
 from wicket.exclusions import NOTHING, Excluded, is_excluded
 from wicket.manifest import load_store, read_shard, store_shards
+from wicket.message import addresses
 from wicket.records import Row
-
-
-def addresses(value: object) -> list[str]:
-    """Lowercased addresses parsed from a ``from``/``to`` value (any format)."""
-    if value is None:
-        return []
-    items = value if isinstance(value, list) else [str(value)]
-    return [a.strip().lower() for _, a in getaddresses(items) if a.strip() and "@" in a]
 
 
 def _messages(store_dir: Path, excluded: Excluded) -> list[Row]:

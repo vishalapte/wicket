@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -165,6 +165,65 @@ def store_shards(store_dir: Path) -> list[Path]:
     if not store_dir.exists():
         return []
     return sorted(store_dir.glob("[0-9][0-9][0-9][0-9].jsonl"))
+
+
+def scan_store(
+    store_dir: Path, lines: Callable[[bytes], set[int] | None]
+) -> Iterator[tuple[int, Row]]:
+    """Each row on a line ``lines`` picks, with its shard's UTC year, oldest shard first.
+
+    ``lines`` is given the whole shard, lower-cased as bytes, and returns the offset
+    where each line it picks starts, or None for every line; no other line is decoded
+    (`wicket.search.shard_lines`).
+    """
+    for path in store_shards(store_dir):
+        year = int(path.stem)
+        data = path.read_bytes()
+        picked = lines(data.lower())
+        if picked is None:
+            every = data.splitlines()
+        else:
+            ends = [data.find(b"\n", start) for start in sorted(picked)]
+            every = [
+                data[start : len(data) if end == -1 else end]
+                for start, end in zip(sorted(picked), ends)
+            ]
+        for line in every:
+            if line.strip():
+                yield year, json.loads(line)
+
+
+def year_files(messages_dir: Path) -> Callable[[int, str, str], Path | None]:
+    """A finder of a stem's file under ``<messages_dir>/<year>/MM/``, looked for in that
+    one year, ``month`` first and then the others in order; None when absent.
+
+    ``month`` is the row's own month (``MM``), where nearly every file is: it decides only which
+    month dir is read first, never which year is searched. Each month dir is listed
+    once, when it is first looked in.
+    """
+    months: dict[int, list[str]] = {}
+    files: dict[tuple[int, str], set[str]] = {}
+
+    def listed(year: int, month: str) -> set[str]:
+        if (year, month) not in files:
+            month_dir = messages_dir / f"{year:04d}" / month
+            files[(year, month)] = set(os.listdir(month_dir))
+        return files[(year, month)]
+
+    def find(year: int, stem: str, month: str) -> Path | None:
+        if not stem:
+            return None
+        if year not in months:
+            year_dir = messages_dir / f"{year:04d}"
+            names = os.listdir(year_dir) if year_dir.is_dir() else []
+            months[year] = sorted(n for n in names if len(n) == 2 and n.isdigit())
+        name = f"{stem}.eml"
+        for mm in sorted(months[year], key=lambda n: n != month):
+            if name in listed(year, mm):
+                return messages_dir / f"{year:04d}" / mm / name
+        return None
+
+    return find
 
 
 def latest_shard_year(store_dir: Path) -> int | None:

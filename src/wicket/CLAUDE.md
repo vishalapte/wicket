@@ -98,6 +98,11 @@ duplicate it here. Bound by the racecar standards (resolver:
     `message.message_stem`, month `message.message_date`), found by the row's `stem`
     (`manifest.message_files`). Never restate a filing rule in a verb.
     `reconcile.py` keeps only the reconcile.
+  - `search.py` (beside `filing`): the archive search `held_messages` runs
+    (`docs/SEARCH.md`): `parse_query` folds a query's domains through their alias
+    group, `shard_lines` finds the lines of a shard's raw text that could match
+    (`manifest.scan_store` decodes only those), and
+    `row_test` matches a decoded row; `manifest.year_files` finds its file.
   - `auth.py`, `env.py`, `domains.py`, `message.py`, `manifest.py` (package
     root): shared. `env.DEFAULT_THREADS` is the one home for the worker-pool
     size; `domains.canonical_domain` for subdomain folding; `message.message_key`
@@ -165,7 +170,7 @@ duplicate it here. Bound by the racecar standards (resolver:
   one `layers` contract, `wicket.__main__` (root face) → each noun's
   `__main__` → `wicket.root.api` and each noun's `api` → each root verb's
   worker (`wicket.root.lib.<verb>`), the root renderer and each noun's `lib` →
-  `wicket.root.lib.results` → `reconcile` → `filing` → shared
+  `wicket.root.lib.results` → `reconcile` → `filing` and `search` → shared
   (`auth`/`domains`/`message`/`manifest`) → `errors` → `log` → `env`, `provider` and
   `records` (the manifest row's one declaration, `Row`), downward only (acyclic).
   The workers and nouns are independent siblings (no cross-imports), but for

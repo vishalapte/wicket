@@ -257,6 +257,22 @@ def message_date(raw: bytes, fallback: datetime) -> datetime:
     return when.astimezone(timezone.utc)
 
 
+def addresses(value: object) -> list[str]:
+    """Lowercased addresses parsed from a stored ``from``/``to``/``cc``/``bcc`` value.
+
+    Any format a row holds: a bare address, a list of them, or a raw header with a
+    display name, so a row in either yields the same addresses.
+    """
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else [str(value)]
+    return [
+        a.strip().lower()
+        for _, a in email.utils.getaddresses(items)
+        if a.strip() and "@" in a
+    ]
+
+
 def address_list(values: Iterable[object]) -> list[str]:
     """The sorted, de-duplicated, lower-case addr-specs in header ``values``."""
     found = or_else([], email.utils.getaddresses, [str(v) for v in values if v])

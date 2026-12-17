@@ -197,7 +197,7 @@ external_surface:
       behavior: Get matching .eml into the store's staging dir. FetchOptions enforces at-most-one-of domains/query, and refuses dest, at construction.
     - name: held_messages
       module: wicket.root.api
-      signature: "held_messages(account=None, *, domains: set[str] | None = None) -> Iterator[tuple[Row, Path]]"
+      signature: "held_messages(account: str | None = None, query: str | None = None) -> Iterator[tuple[Row, Path]]"
       behavior: The consumer-facing read — every downloaded message and the path to its .eml. No IMAP, no credentials. This is what factotum and meridian actually want.
     - name: ingest
       module: wicket.root.api

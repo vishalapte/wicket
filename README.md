@@ -168,9 +168,10 @@ its topmost `Received:`, else the provider's date. There are no folders: a folde
 is a query over the row's `from`, `to`, `cc`, `bcc` and `attachments`.
 
 A message is linked to every domain it touches through its row's `from`, `to`, `cc`
-and `bcc`; there is no filing rank and no single `domain`. A filter by domain
-(`held_messages(domains=...)`) matches a row when any of those addresses, folded by
-`domain-aliases.json`, is in the set. `held_messages` leaves out what `report` leaves
+and `bcc`; there is no filing rank and no single `domain`. A search
+(`held_messages(query=...)`, grammar in [`docs/SEARCH.md`](docs/SEARCH.md)) matches those
+fields, the subject and attachment names, folded by `domain-aliases.json`; it scans the
+manifest as text and decodes only the lines that could match. `held_messages` leaves out what `report` leaves
 out: a row marked `excluded`, on an excluded list, or from an excluded sender, as the
 maps say now. A message whose row is `excluded` is skipped and counted, never filed.
 
@@ -622,7 +623,7 @@ for account, rows in bucket_rows("travel").items():
     print(account, len(rows))
 
 # read the held mail and manifest (no IMAP, no credentials)
-for row, eml in held_messages(domains={"delta.com", "united.com"}):
+for row, eml in held_messages(query="from:delta.com OR from:united.com"):
     itinerary = parse_flight(eml.read_bytes())      # the consumer's own parser
 
 rows = manifest()                  # the whole year-sharded store, {id: row}

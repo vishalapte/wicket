@@ -76,16 +76,21 @@ def _seed(base: Path) -> Path:
     return base
 
 
-def test_held_messages_filters_downloaded_and_domains(
+def test_held_messages_filters_downloaded_and_the_query(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path))
-    got = list(held_messages(account="you@gmail.com", domains={"delta.com"}))
+    got = list(held_messages(account="you@gmail.com", query="from:delta.com"))
     assert len(got) == 1  # b@x is acme.com, c@x is not downloaded
     row, eml = got[0]
     assert row["id"] == "a@x"
     assert row["stem"] == message_stem(eml.read_bytes())
     assert eml.parent == tmp_path / "you@gmail.com" / "messages" / "2024" / "03"
+    # A file outside its shard's year is not found: the row is left out.
+    other_year = tmp_path / "you@gmail.com" / "messages" / "2023" / "03"
+    other_year.mkdir(parents=True)
+    eml.rename(other_year / eml.name)
+    assert not list(held_messages(account="you@gmail.com", query="from:delta.com"))
 
 
 def test_held_messages_matches_an_address_written_with_a_display_name(
@@ -98,7 +103,7 @@ def test_held_messages_matches_an_address_written_with_a_display_name(
         "from"
     ] = "Sales <sales@acme.com>"  # a raw header, as an older row holds
     write_shard(shard, rows)
-    got = list(held_messages(account="you@gmail.com", domains={"acme.com"}))
+    got = list(held_messages(account="you@gmail.com", query="from:acme.com"))
     assert [row["id"] for row, _ in got] == ["b@x"]
 
 
@@ -106,7 +111,7 @@ def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One rule, as `report` leaves rows out: a message on an excluded list or from an
-    excluded sender is not handed to a consumer, with or without ``domains``."""
+    excluded sender is not handed to a consumer, with or without a query."""
     acct = "you@gmail.com"
     (tmp_path / acct).mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
@@ -139,7 +144,7 @@ def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
 
     assert report(acct)["messages"] == 1
     assert [r["id"] for r, _ in held_messages(account=acct)] == ["m1@example.org"]
-    touching = held_messages(account=acct, domains={"example.net", "example.org"})
+    touching = held_messages(account=acct, query="example.net OR example.org")
     assert [r["id"] for r, _ in touching] == ["m1@example.org"]
 
 

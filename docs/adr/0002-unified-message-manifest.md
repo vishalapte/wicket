@@ -44,8 +44,8 @@ bearing: doctrine
 > (anchor, `--domain`, list folder, self, sent, counterparty, fallback, unfiled), the
 > row fields `domain` and `filed`, `ingest --domain` and the list-folder map
 > (`list-folders.json`) are deleted, and reconcile drops `domain` and `filed` from every
-> row. A filter by domain (`held_messages(domains=...)`) matches a row when any of its
-> addresses, folded by `domain-aliases.json`, is in the set. Read §3's `domain` and
+> row. A search (`held_messages(query=...)`, [`../SEARCH.md`](../SEARCH.md)) matches a
+> row's addresses, folded by `domain-aliases.json`. Read §3's `domain` and
 > `filed` rows, §4's rank, and §6's "`domain` is `null`" as history.
 >
 > **Implementation status (2026-06-21):** the key, the year-sharded store, both

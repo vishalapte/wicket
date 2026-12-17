@@ -8,9 +8,9 @@ from pathlib import Path
 
 from wicket.exclusions import Excluded
 from wicket.manifest import shard_path, write_shard
+from wicket.message import addresses
 from wicket.root.lib.report import (
     account_counts,
-    addresses,
     all_addresses,
     bucket_rows,
     by_year,
