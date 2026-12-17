@@ -101,15 +101,13 @@ def test_src_killed_between_batches_keeps_the_finished_batch_and_a_rerun_files_t
     real_write_rows = ingest._write_rows
     calls = _kill_second_batch(monkeypatch)
     with pytest.raises(KeyboardInterrupt):
-        ingest_folder(src=src, target=target, account_for=lambda _: ME, to_trash=True)
+        ingest_folder(src=src, target=target, to_trash=True)
     assert calls == [BATCH, BATCH]  # one batch's rows a call
     assert _filed(target) == (BATCH, BATCH)
     assert not trashed and all(p.exists() for p in files)  # nothing trashed yet
 
     monkeypatch.setattr(ingest, "_write_rows", real_write_rows)
-    stats = ingest_folder(
-        src=src, target=target, account_for=lambda _: ME, to_trash=True
-    )
+    stats = ingest_folder(src=src, target=target, to_trash=True)
     assert (stats["added"], stats["skipped"]) == (
         N - BATCH,
         BATCH,
@@ -117,7 +115,7 @@ def test_src_killed_between_batches_keeps_the_finished_batch_and_a_rerun_files_t
     assert _filed(target) == (N, N)
     assert sorted(trashed) == files  # every source, once all of it is durable
     trashed.clear()
-    again = ingest_folder(src=src, target=target, account_for=lambda _: ME)
+    again = ingest_folder(src=src, target=target)
     assert (again["added"], again["skipped"]) == (0, N)
 
 

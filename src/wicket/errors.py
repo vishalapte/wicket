@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from importlib import resources
 from typing import NamedTuple, ParamSpec, TypeVar
 
-from wicket.log import begin_request, event, request_end
+from wicket.log import EVENTS, begin_request, event, request_end
 
 CODES_FILENAME = "error-codes.jsonl"
 
@@ -143,15 +143,16 @@ def refusing(*kinds: type[Exception]) -> Iterator[None]:
 def refusals(func: Callable[P, R]) -> Callable[P, R]:
     """Wrap an api request function: its end is logged, once, as ``wicket.end``.
 
-    A return logs ``outcome=ok``; an ``ApiError`` logs ``outcome=refused`` with the exit,
-    the code and the facts a log tool needs, then is re-raised. Each line names the
-    request (the function's own name) and its wall time in ``ms``. The records are
-    event-only, so they reach ``wicket.log`` and never the terminal, where the face prints
-    the result or the refusal's own text. Every surface calls the api, so every surface's
-    requests are logged here. Each request starts with the process account cleared
-    (`log.begin_request`), so a long-lived process never carries one request's account
-    into the next. It is not cleared at the end: the excepthook's ``wicket.end
-    outcome=crashed`` line after a crash still names it, and the request.
+    A return logs ``outcome=ok``; an ``ApiError`` logs ``outcome=refused`` with the
+    exit, the code and each fact ``log.EVENTS`` declares for ``wicket.end``, then is
+    re-raised. Each line names the request (the function's own name) and its wall time
+    in ``ms``. The records are event-only, so they reach ``wicket.log`` and never the
+    terminal, where the face prints the result or the refusal's own text. Every surface
+    calls the api, so every surface's requests are logged here. Each request starts with
+    the process account cleared (`log.begin_request`), so a long-lived process never
+    carries one request's account into the next. It is not cleared at the end: the
+    excepthook's ``wicket.end outcome=crashed`` line after a crash still names it, and
+    the request.
     """
 
     @functools.wraps(func)
@@ -163,19 +164,22 @@ def refusals(func: Callable[P, R]) -> Callable[P, R]:
             facts = exc.facts
             account = facts.get("account")
             end = request_end()
+            line = {
+                "outcome": "refused",
+                "request": end["request"],
+                "exit": exc.exit_code,
+                "reason": exc.reason,
+                "ms": end["ms"],
+            }
             logger.error(
                 "",
                 extra=event(
                     "wicket.end",
                     account=None if account is None else str(account),
-                    outcome="refused",
-                    request=end["request"],
-                    exit=exc.exit_code,
-                    reason=exc.reason,
-                    cause=facts.get("cause"),
-                    since=facts.get("since"),
-                    lock_pid=facts.get("lock_pid"),
-                    ms=end["ms"],
+                    **{  # every declared field: the line's own, else the refusal's fact
+                        name: line[name] if name in line else facts.get(name)
+                        for name in EVENTS["wicket.end"]
+                    },
                 ),
             )
             raise

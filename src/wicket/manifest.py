@@ -244,12 +244,6 @@ def year_files(messages_dir: Path) -> Callable[[int, str, str], Path | None]:
     return find
 
 
-def latest_shard_year(store_dir: Path) -> int | None:
-    """The most recent UTC year present in the store, or None when empty."""
-    years = [int(p.stem) for p in store_shards(store_dir)]
-    return max(years) if years else None
-
-
 def read_shards(store_dir: Path) -> dict[int, Shard]:
     """Every year shard of a store by its UTC year, oldest first; empty if none."""
     return {int(path.stem): read_shard(path) for path in store_shards(store_dir)}
@@ -341,16 +335,18 @@ def merge_settlement(prior: Shard, settlements: Shard) -> Shard:
     return merged
 
 
-def merge_catalog(prior: Shard, observed: Shard, *, complete: bool) -> Shard:
+def merge_catalog(
+    prior: Shard, observed: Shard, *, proven: Callable[[Row], bool] | None
+) -> Shard:
     """Merge a fresh catalog of `observed` rows into a shard's `prior` rows.
 
     An observed row keeps its fresh observation fields and inherits the prior
     row's settlement fields and ``excluded``; its ``deleted`` is False (it is in
     the mailbox).
 
-    A prior row that was NOT re-observed is handled only when the catalog is
-    ``complete`` (a full sweep of the shard's year, the sole basis on which
-    absence proves deletion):
+    A prior row that was NOT re-observed is handled only when ``proven(row)`` says its
+    absence proves it gone (catalog's ``--delete``: the row is dated inside a part of
+    the sweep that finished with every reply read):
 
     * if it was ``downloaded`` -> kept with ``deleted = True`` (the local
       ``.eml`` is now the only copy);
@@ -359,9 +355,8 @@ def merge_catalog(prior: Shard, observed: Shard, *, complete: bool) -> Shard:
       must not erase it;
     * otherwise it is dropped (gone and never kept is no row, not a tombstone).
 
-    On an incomplete catalog (incremental, a ``--years`` subset, or a year with a
-    parse skip) an unobserved
-    prior row is preserved untouched, because absence cannot prove deletion.
+    Any other unobserved prior row, and every one when ``proven`` is None, is preserved
+    untouched, because absence cannot prove deletion.
     """
     merged: Shard = {}
     for id_, row in observed.items():
@@ -375,7 +370,7 @@ def merge_catalog(prior: Shard, observed: Shard, *, complete: bool) -> Shard:
     for id_, row in prior.items():
         if id_ in observed:
             continue
-        if not complete:
+        if proven is None or not proven(row):
             merged[id_] = row
         elif row.get("downloaded") or row.get("excluded"):
             gone: Row = {**row, "deleted": True}

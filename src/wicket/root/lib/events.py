@@ -85,22 +85,11 @@ def ingest_end(account: str, dry_run: bool, fields: dict[str, object]) -> None:
 
 
 def log_ingest(result: IngestRoot) -> None:
-    """An ingest run's warnings as events (the renderer prints their text): the account
-    mismatch ``--force`` overrode (``ingest.route``), and each file left where it is
-    (``ingest.file``). ``file=`` is a staged name only: a ``--src`` file's name is often
-    its message's subject, and an unrecognized file's name is no staged name."""
+    """An ingest run's warnings as events (the renderer prints their text): each file
+    left where it is (``ingest.file``). ``file=`` is a staged name only: a ``--src``
+    file's name is often its message's subject, and an unrecognized file's name is no
+    staged name."""
     account, dry_run = result.get("account"), result["dry_run"]
-    if result.get("warning"):
-        logger.warning(
-            "",
-            extra=event(
-                "ingest.route",
-                account=account,
-                forced=True,
-                reason="account_mismatch",
-                dry_run=dry_run,
-            ),
-        )
     staged = result["mode"] == "staged"
     left: list[tuple[str | None, str, object]] = [
         (str(skipped["file"]) if staged else None, "unreadable", skipped["error"])

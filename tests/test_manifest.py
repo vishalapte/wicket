@@ -13,7 +13,6 @@ import pytest
 
 from wicket.manifest import (
     EML_MODE,
-    latest_shard_year,
     load_store,
     merge_catalog,
     merge_settlement,
@@ -99,7 +98,7 @@ def test_read_absent_shard_is_empty(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "prior,observed,complete,expected",
+    "prior,observed,proves,expected",
     [
         # An observed row: observation refreshed, settlement preserved, not deleted.
         pytest.param(
@@ -144,13 +143,21 @@ def test_read_absent_shard_is_empty(tmp_path: Path) -> None:
         pytest.param(
             {"a@x": {"id": "a@x", "downloaded": False}}, {}, True, {}, id="gone-unheld"
         ),
-        # An incomplete catalog: absence cannot prove deletion.
+        # No proof (catalog without --delete): absence cannot prove deletion.
         pytest.param(
             {"a@x": {"id": "a@x", "downloaded": False, "from": "x@y.com"}},
             {},
-            False,
+            None,
             {"a@x": {"id": "a@x", "downloaded": False, "from": "x@y.com"}},
-            id="incomplete",
+            id="unproven",
+        ),
+        # Proof that does not cover this row (dated outside every proven span): kept.
+        pytest.param(
+            {"a@x": {"id": "a@x", "downloaded": True, "stem": "p"}},
+            {},
+            False,
+            {"a@x": {"id": "a@x", "downloaded": True, "stem": "p"}},
+            id="outside-proof",
         ),
         # A returning message clears deleted.
         pytest.param(
@@ -216,23 +223,11 @@ def test_read_absent_shard_is_empty(tmp_path: Path) -> None:
 def test_merge_catalog(
     prior: dict[str, Row],
     observed: dict[str, Row],
-    complete: bool,
+    proves: bool | None,
     expected: dict[str, Row],
 ) -> None:
-    assert merge_catalog(prior, observed, complete=complete) == expected
-
-
-def test_latest_shard_year(tmp_path: Path) -> None:
-    assert latest_shard_year(tmp_path) is None  # empty store
-    write_shard(
-        shard_path(tmp_path, 2023),
-        {"a@x": {"id": "a@x", "date": "2023-01-01T00:00:00+00:00"}},
-    )
-    write_shard(
-        shard_path(tmp_path, 2025),
-        {"b@x": {"id": "b@x", "date": "2025-01-01T00:00:00+00:00"}},
-    )
-    assert latest_shard_year(tmp_path) == 2025
+    proven = None if proves is None else (lambda _row: proves)
+    assert merge_catalog(prior, observed, proven=proven) == expected
 
 
 def test_write_eml_archives_read_only_and_never_overwrites(tmp_path: Path) -> None:

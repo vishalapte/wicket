@@ -13,15 +13,19 @@ from pathlib import Path
 from wicket.env import DEFAULT_THREADS
 from wicket.provider import parse_last
 
+DEFAULT_LAST = "30d"  # what a catalog sweeps when no --last, --years or --full is given
+
 
 @dataclass(frozen=True)
 class CatalogOptions:
     """How to run a catalog sweep, independent of which account.
 
     A value object the face builds from its input (argv, JSON, a form) and hands
-    to `catalog`. With neither ``years`` nor ``full``, the sweep is incremental
-    (from the latest year already in the manifest through now); ``full`` forces a
-    complete re-sweep from the oldest message. ``interactive`` is deliberately not
+    to `catalog`. At most one of ``last`` (``30d``, ``3m``, ``1y``: a window back from
+    today), ``years`` (those years) and ``full`` (every year from the oldest message)
+    may be set; the invariant is enforced here. With none, the sweep is the last
+    ``DEFAULT_LAST``. ``delete`` lets the sweep mark or drop a row it proves gone; without
+    it the sweep only adds and updates rows. ``interactive`` is deliberately not
     a field: it is an ambient capability of the calling face (is a tty present),
     not part of the request. ``mailbox`` None is the provider's all-mail folder.
     """
@@ -33,6 +37,15 @@ class CatalogOptions:
     dry_run: bool = False
     threads: int = DEFAULT_THREADS
     full: bool = False
+    last: str | None = None
+    delete: bool = False
+
+    def __post_init__(self) -> None:
+        chosen = [self.last is not None, self.years is not None, self.full]
+        if sum(chosen) > 1:
+            raise ValueError("pass at most one of --last, --years or --full")
+        if self.last is not None:
+            parse_last(self.last)
 
 
 @dataclass(frozen=True)
@@ -53,7 +66,6 @@ class FetchOptions:
     last: str | None = None
     years: list[int] | None = None
     state_dir: Path | None = None
-    alias_file: Path | None = None
     limit: int | None = None
     threads: int = DEFAULT_THREADS
     dry_run: bool = False
@@ -77,8 +89,7 @@ class IngestOptions:
     flat folder of ``.eml``, or a single ``.eml`` (one message is a folder of one;
     the worker treats them alike), such as an Outlook / Apple Mail drag-export. With
     ``dry_run`` the worker parses and reports what it would do but writes nothing
-    and trashes nothing. ``force`` overrides the account-mismatch refusal (single-
-    target only). ``to_trash`` moves the source files of messages that are durably
+    and trashes nothing. ``to_trash`` moves the source files of messages that are durably
     archived to the Trash; an unrouted message keeps its file unless a store
     already holds it.
 
@@ -89,7 +100,6 @@ class IngestOptions:
     src: Path | None = None
     staged: bool = False
     dry_run: bool = False
-    force: bool = False
     to_trash: bool = False
     tags: tuple[str, ...] = ()
 

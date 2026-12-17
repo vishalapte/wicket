@@ -100,9 +100,7 @@ def test_single_target_ingest_refuses_a_locked_store(
     eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
     with env.store_lock(mail / ME / "manifest"):
         with pytest.raises(env.StoreBusy):
-            ingest_folder(
-                src=tmp_path / "src", target=_target(mail, ME), account_for=_owner
-            )
+            ingest_folder(src=tmp_path / "src", target=_target(mail, ME))
     assert not (mail / ME / "messages").exists()  # nothing was filed
 
 

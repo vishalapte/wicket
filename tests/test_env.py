@@ -203,6 +203,35 @@ def test_each_map_override_names_its_file(
     assert path_of(tmp_path) == tmp_path / "new.json"
 
 
+DEFAULTS = json.loads((Path(__file__).parents[1] / "defaults.json").read_text())
+
+
+@pytest.mark.parametrize(
+    ("path_of", "name", "file"),
+    [
+        (account_aliases_path, "WICKET_ACCOUNT_ALIASES", "account-aliases.json"),
+        (domains.domain_routes_path, "WICKET_DOMAIN_ROUTES", "domain-routes.json"),
+        (domains.domain_aliases_path, "WICKET_DOMAIN_ALIASES", "domain-aliases.json"),
+        (
+            exclusions.excluded_lists_path,
+            "WICKET_EXCLUDED_LISTS",
+            "excluded-lists.json",
+        ),
+        (
+            exclusions.excluded_senders_path,
+            "WICKET_EXCLUDED_SENDERS",
+            "excluded-senders.json",
+        ),
+    ],
+)
+def test_each_map_default_is_named_alike_in_code_and_defaults_json(
+    path_of: Callable[[Path], Path], name: str, file: str, tmp_path: Path
+) -> None:
+    # The default name has two homes, the code and defaults.json; this holds them equal.
+    assert path_of(tmp_path) == tmp_path / file
+    assert DEFAULTS[name] == f"<WICKET_DATA_DIR>/{file}"
+
+
 # --- the app-password file -------------------------------------
 
 

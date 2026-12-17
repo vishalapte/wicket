@@ -22,11 +22,6 @@ from wicket.root.lib.ingest import Target, ingest_routed
 from wicket.root.lib.renderer.plaintext import print_ingest
 
 ME = "you@gmail.com"
-WORK = "work@corp.com"
-
-
-def _account_for(address: str) -> str | None:
-    return address if address in (ME, WORK) else None
 
 
 def _target(root: Path, account: str = ME) -> Target:
@@ -56,9 +51,7 @@ def test_an_excluded_row_is_skipped_counted_and_kept_at_the_source(
         return 0
 
     monkeypatch.setattr(ingest_lib, "trash", trash)
-    stats = ingest_lib.ingest_folder(
-        src=tmp_path / "src", target=target, account_for=_account_for, to_trash=True
-    )
+    stats = ingest_lib.ingest_folder(src=tmp_path / "src", target=target, to_trash=True)
     assert (stats["added"], stats["excluded"]) == (0, 1)
     assert not target.messages_dir.exists()  # not archived
     assert trashed == [[]]  # its source is not trashed

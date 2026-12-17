@@ -74,7 +74,7 @@ EXCLUDED_LISTS_ENV_VAR = "WICKET_EXCLUDED_LISTS"
 
 # The fifth owner-authored map: senders whose mail is never fetched or filed,
 # ``{"*": [{"domain": D, "subject": S}], "<account>": [...]}``. Read by `wicket.exclusions`.
-EXCLUDED_SENDERS_FILENAME = "excluded_senders.json"
+EXCLUDED_SENDERS_FILENAME = "excluded-senders.json"
 EXCLUDED_SENDERS_ENV_VAR = "WICKET_EXCLUDED_SENDERS"
 
 # An email address. Deliberately permissive in the local part (burner services

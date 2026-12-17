@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import pytest
 import wicket.root.lib.catalog as catalog_lib
 from wicket.manifest import message_file, read_shard, shard_path, write_shard
 from wicket.message import local_msgid
-from wicket.provider import GMAIL
+from wicket.provider import GMAIL, Span, year_span
 from wicket.records import Row
 from wicket.root.lib.catalog import _fetch_rows_batch, _finalize_record, _merge_observed
 
@@ -100,11 +101,15 @@ def _merge(
     swept: set[int],
     messages: Path | None = None,
 ) -> None:
+    """Merge as a ``--delete`` sweep of ``swept``'s years, each read whole, would."""
+    spans = [year_span(year) for year in sorted(swept)]
     _merge_observed(
         store_dir=store,
         messages_dir=messages,
         observed=observed,
-        swept=swept,
+        searched=spans,
+        proven=spans,
+        delete=True,
         dry_run=False,
         provider=GMAIL,
     )
@@ -187,74 +192,155 @@ def test_an_ingest_row_in_an_unswept_year_is_linked_and_nothing_dropped(
     assert not read_shard(shard_path(store, 2020))  # no second row for the message
 
 
-@pytest.mark.parametrize("skips", [0, 2])
-def test_a_year_with_a_parse_skip_merges_as_incomplete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skips: int
-) -> None:
-    """A reply catalog could not parse is a message it did not see, not one deleted.
+_ROW: Row = {
+    "thread_id": "t",
+    "from": "sender@example.com",
+    "to": [],
+    "subject": "s",
+    "size": 1,
+    "labels": [],
+    "deleted": False,
+}
 
-    The rows the year did see still merge; only absence stops proving deletion.
+
+def _prior(store: Path, year: int, **dates: str) -> None:
+    """Write ``year``'s shard: one row per ``id=date``, held when its id starts "held"."""
+    rows: dict[str, Row] = {}
+    for n, (name, when) in enumerate(dates.items()):
+        id_ = f"{name}@example.com"
+        held = (
+            {"downloaded": True, "stem": "0123456789abcdef"}
+            if name.startswith("held")
+            else {"downloaded": False}
+        )
+        row = {**_ROW, "id": id_, "msgid": str(n), "date": when, **held}
+        rows[id_] = row  # type: ignore[assignment]
+    write_shard(shard_path(store, year), rows)
+
+
+Sweep = Callable[..., dict[str, object]]
+
+
+@pytest.fixture(name="sweep")
+def _sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Sweep:
+    """`catalog_lib.sweep` into ``tmp_path/manifest`` over a stub mailbox."""
+
+    def run(
+        spans: list[Span],
+        *,
+        seen: list[dict[str, object]],
+        skips: int = 0,
+        delete: bool,
+        dry_run: bool = False,
+    ) -> dict[str, object]:
+        """Every span's worker sees ``seen`` (rows outside a span are its boundary
+        drops) with ``skips`` unparsed replies."""
+        monkeypatch.setattr(catalog_lib, "_sweep_span", _worker(seen, skips))
+        return catalog_lib.sweep(
+            store_dir=tmp_path / "manifest",
+            credentials_path=tmp_path / "imap.json",
+            mailbox=None,
+            spans=spans,
+            dry_run=dry_run,
+            delete=delete,
+            provider=GMAIL,
+        )
+
+    return run
+
+
+def _worker(seen: list[dict[str, object]], skips: int) -> Callable[..., object]:
+    def worker(
+        *, span: Span, **_kw: object
+    ) -> tuple[list[dict[str, object]], dict[str, int]]:
+        first, end = span
+        stats = dict.fromkeys(catalog_lib.STAT_KEYS, 0)
+        stats["parse_skips"] = skips
+        mine = [
+            dict(row)
+            for row in seen
+            if first <= datetime.fromisoformat(str(row["date"])).date() < end
+        ]
+        return mine, stats
+
+    return worker
+
+
+@pytest.mark.parametrize(
+    ("skips", "delete"),
+    [(0, True), (2, True), (0, False)],
+    ids=["clean", "skip", "no-delete"],
+)
+def test_only_a_clean_span_under_delete_proves_a_row_gone(
+    tmp_path: Path, sweep: Sweep, skips: int, delete: bool
+) -> None:
+    """A reply catalog could not parse is a message it did not see, not one deleted;
+    and without --delete catalog only adds and updates, on --full and --years alike.
+
+    The rows the span did see still merge; only absence stops proving deletion.
     """
     store = tmp_path / "manifest"
-    row: Row = {
-        "thread_id": "t",
-        "from": "sender@example.com",
-        "to": [],
-        "subject": "s",
-        "size": 1,
-        "labels": [],
-        "deleted": False,
-    }
-    write_shard(
-        shard_path(store, 2024),
-        {
-            "kept@example.com": {
-                **row,
-                "id": "kept@example.com",
-                "msgid": "1",
-                "date": "2024-03-01T00:00:00+00:00",
-                "downloaded": True,
-                "stem": "0123456789abcdef",
-            },
-            "seen@example.com": {
-                **row,
-                "id": "seen@example.com",
-                "msgid": "2",
-                "date": "2024-03-02T00:00:00+00:00",
-                "downloaded": False,
-            },
-        },
+    _prior(
+        store,
+        2024,
+        held="2024-03-01T00:00:00+00:00",
+        unheld="2024-03-02T00:00:00+00:00",
     )
-    stats = dict.fromkeys(catalog_lib.STAT_KEYS, 0)
-    stats["parse_skips"] = skips
     new = _obs("18a", "2024-03-03T00:00:00+00:00", key="new@x")
-    monkeypatch.setattr(catalog_lib, "_sweep_year", lambda **_kw: ([new], dict(stats)))
-    got = catalog_lib.sweep(
-        store_dir=store,
-        credentials_path=tmp_path / "imap.json",
-        mailbox=None,
-        years=[2024],
-        dry_run=False,
-        provider=GMAIL,
-    )
+    got = sweep([year_span(2024)], seen=[new], skips=skips, delete=delete)
     assert got["parse_skips"] == skips
+    assert got["gone"] == (
+        2 if skips == 0 else 0
+    )  # gone is counted with --delete or not
     shard = read_shard(shard_path(store, 2024))
-    assert "new@x" in shard  # what the year saw merges either way
-    # a clean year proves absence: the archived row is tombstoned, the other dropped
-    assert shard["kept@example.com"]["deleted"] is (skips == 0)
-    assert ("seen@example.com" in shard) is (skips > 0)
+    assert "new@x" in shard  # what the span saw merges either way
+    proves = skips == 0 and delete  # the held row is tombstoned, the other dropped
+    assert shard["held@example.com"]["deleted"] is proves
+    assert ("unheld@example.com" in shard) is not proves
 
 
-def test_a_dry_run_writes_nothing(tmp_path: Path) -> None:
-    _merge_observed(
-        store_dir=tmp_path,
-        messages_dir=None,
-        observed=[_obs("18a", "2024-03-01T00:00:00+00:00")],
-        swept={2024},
-        dry_run=True,
-        provider=GMAIL,
+def test_a_window_proves_gone_only_inside_it(tmp_path: Path, sweep: Sweep) -> None:
+    """A --last window that crosses New Year merges into both years' shards, and marks
+    only rows dated inside it: a row a day before its first day is kept untouched."""
+    store = tmp_path / "manifest"
+    _prior(
+        store,
+        2025,
+        heldin="2025-12-25T00:00:00+00:00",
+        heldout="2025-12-19T23:59:59+00:00",
     )
-    assert not list(tmp_path.iterdir())
+    seen = _obs("18a", "2026-01-02T00:00:00+00:00", key="new@x")
+    window = (datetime(2025, 12, 20).date(), datetime(2026, 1, 10).date())
+    got = sweep([window], seen=[seen], delete=True)
+    old = read_shard(shard_path(store, 2025))
+    assert old["heldin@example.com"]["deleted"] is True
+    assert old["heldout@example.com"]["deleted"] is False  # outside the window: kept
+    assert "new@x" in read_shard(shard_path(store, 2026))
+    assert (got["shards"], got["new"], got["gone"]) == (2, 1, 1)
+
+
+def test_a_dry_run_lists_the_ids_and_writes_nothing(
+    tmp_path: Path, sweep: Sweep
+) -> None:
+    store = tmp_path / "manifest"
+    _prior(
+        store, 2024, same="2024-03-01T00:00:00+00:00", gone="2024-03-02T00:00:00+00:00"
+    )
+    before = shard_path(store, 2024).read_bytes()
+    seen = [
+        _obs(
+            "0", "2024-03-01T00:00:00+00:00", key="same@example.com"
+        ),  # its subject differs
+        _obs("18b", "2024-03-03T00:00:00+00:00", key="new@x"),
+    ]
+    seen[0]["subject"] = "a new subject"
+    got = sweep([year_span(2024)], seen=seen, delete=True, dry_run=True)
+    assert got["ids"] == {
+        "new": ["new@x"],
+        "changed": ["same@example.com"],
+        "gone": ["gone@example.com"],
+    }
+    assert shard_path(store, 2024).read_bytes() == before
 
 
 class _Conn:
@@ -307,30 +393,19 @@ def test_a_message_with_no_list_id_gets_no_list_id_key() -> None:
     assert "list_id" not in rows[0]  # absent, never null
 
 
-def test_a_sweep_returns_exactly_its_stat_keys(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_sweep_returns_exactly_its_stat_keys(sweep: Sweep) -> None:
     """The keys `sweep` returns are `STAT_KEYS`, in order: every stub of it is built from them."""
-    year = dict.fromkeys(catalog_lib.STAT_KEYS, 0)
-    monkeypatch.setattr(catalog_lib, "_sweep_year", lambda **_k: ([], dict(year)))
-    stats = catalog_lib.sweep(
-        store_dir=tmp_path / "manifest",
-        credentials_path=tmp_path / "c",
-        mailbox=None,
-        years=[2024],
-        dry_run=True,
-        provider=GMAIL,
-    )
+    stats = sweep([year_span(2024)], seen=[], delete=False)
     assert tuple(stats) == catalog_lib.STAT_KEYS
 
 
-def test_an_empty_years_list_sweeps_nothing(tmp_path: Path) -> None:
+def test_an_empty_spans_list_sweeps_nothing(tmp_path: Path) -> None:
     """Not the whole mailbox: conftest refuses IMAP, so a sweep would raise here."""
     stats = catalog_lib.sweep(
         store_dir=tmp_path / "manifest",
         credentials_path=tmp_path / "imap.json",
         mailbox=None,
-        years=[],
+        spans=[],
         dry_run=False,
         provider=GMAIL,
     )

@@ -110,8 +110,21 @@ class AccountsView(TypedDict):
     last_download: str | None
 
 
+class CatalogIds(TypedDict):
+    """A dry run's diff: the ids of the rows the sweep would add, change, and prove gone
+    (``gone`` is what ``--delete`` would mark deleted or drop)."""
+
+    new: list[str]
+    changed: list[str]
+    gone: list[str]
+
+
 class CatalogRoot(TypedDict):
     """What ``wicket catalog`` returns: the sweep's counts, and where it wrote.
+
+    ``new``, ``changed`` and ``gone`` count the rows the sweep added, changed and proved
+    gone; a gone row is marked deleted or dropped only under ``--delete``. A dry run
+    also carries their ids (``ids``).
 
     ``account_linked`` is false when the account has no folder in
     ~/.config/wicket/accounts: nothing ran, and the result carries no other key but
@@ -120,6 +133,7 @@ class CatalogRoot(TypedDict):
 
     account_linked: bool
     dry_run: bool
+    delete: NotRequired[bool]
     store_dir: NotRequired[str]
     messages: NotRequired[int]
     shards: NotRequired[int]
@@ -127,6 +141,10 @@ class CatalogRoot(TypedDict):
     boundary_drops: NotRequired[int]
     parse_skips: NotRequired[int]
     label_misses: NotRequired[int]
+    new: NotRequired[int]
+    changed: NotRequired[int]
+    gone: NotRequired[int]
+    ids: NotRequired[CatalogIds]
 
 
 # One pass of a fetch run. Spelled as a call, not a class: ``pass`` is a keyword.
@@ -262,7 +280,6 @@ class IngestRoot(TypedDict):
     account: NotRequired[str]
     added_by_year: NotRequired[dict[str, int]]
     skipped: NotRequired[int]
-    warning: NotRequired[str | None]
     files: NotRequired[int]
     unique: NotRequired[int]
     dup: NotRequired[int]

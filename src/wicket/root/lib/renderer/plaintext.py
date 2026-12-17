@@ -38,6 +38,23 @@ def halt_text(line: str, path: str) -> str:
     return f"halted: {line}\nHALT at {path}"
 
 
+def _catalog_diff_line(result: CatalogRoot) -> str:
+    """How many rows the sweep found new, changed and gone, and what became of the gone."""
+    gone = result.get("gone", 0)
+    if not gone:
+        fate = ""
+    elif result["dry_run"]:
+        fate = " (--delete would mark them)"
+    elif result.get("delete"):
+        fate = " (marked deleted or dropped)"
+    else:
+        fate = " (kept: --delete marks them)"
+    return (
+        f"{result.get('new', 0)} new, {result.get('changed', 0)} changed, "
+        f"{gone} gone{fate}"
+    )
+
+
 def print_catalog(result: CatalogRoot) -> None:
     """``wicket catalog`` as text: the summary on stdout, the warnings on stderr.
 
@@ -56,6 +73,12 @@ def print_catalog(result: CatalogRoot) -> None:
             else ""
         )
     )
+    print(_catalog_diff_line(result))
+    ids = result.get("ids")
+    if ids:
+        for kind in ("new", "changed", "gone"):
+            for id_ in ids[kind]:
+                print(f"{kind}\t{id_}")
     warnings = []
     if result["parse_skips"]:
         warnings.append(
@@ -285,22 +308,11 @@ def _print_staged(result: IngestRoot) -> None:
         print(filed)
 
 
-def warn_ingest(result: IngestRoot) -> None:
-    """A ``--src`` run's warning on stderr: the account mismatch ``--force`` overrode.
-
-    The api calls this for a run it refuses, `print_ingest` for one it prints; the api
-    logs it (``ingest.route``).
-    """
-    if result.get("warning"):
-        logger.warning("warning: %s", result["warning"])
-
-
 def print_ingest(result: IngestRoot) -> None:
-    """``wicket ingest`` as text: the run summary on stdout, a warning on stderr."""
+    """``wicket ingest`` as text: the run summary on stdout."""
     if result["mode"] == "staged":
         _print_staged(result)
         return
-    warn_ingest(result)
     for line in ingest_lines(result):
         print(line)
 

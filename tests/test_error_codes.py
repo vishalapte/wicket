@@ -22,7 +22,6 @@ from tests.conftest import plain
 from wicket import auth, env, errors, log
 from wicket.provider import NoProvider
 from wicket.root import api as root_api
-from wicket.root.lib.ingest import AccountMismatch
 
 SRC = Path(wicket.__file__).parent
 CODES_FILE = SRC / errors.CODES_FILENAME
@@ -108,10 +107,10 @@ def test_the_file_and_the_source_name_the_same_codes() -> None:
         pytest.param("not-a-code", {}, LookupError, "not-a-code", id="unlisted reason"),
         # No ``<placeholder>`` ever reaches a terminal: the raise site fails instead.
         pytest.param(
-            "account_mismatch",
+            "halted",
             {},
             LookupError,
-            "leader",
+            "account",
             id="lacking a fact its fix names",
         ),
         pytest.param(
@@ -131,13 +130,10 @@ def test_a_refusal_that_breaks_the_file_raises_when_built(
 
 
 def test_the_text_is_the_message_then_the_fix_filled_from_the_facts() -> None:
-    refusal = errors.ApiError("thread mismatch", "account_mismatch", leader="w@x.com")
-    assert str(refusal) == (
-        "thread mismatch\n"
-        "fix: Run again with --mail-account w@x.com, or pass --force to file it "
-        "under the named account anyway."
-    )
-    assert refusal.message == "thread mismatch"
+    refusal = errors.ApiError("halted", "halted", account="w@x.com")
+    fix = errors.CODES["halted"].fix.replace("<account>", "w@x.com")
+    assert str(refusal) == f"halted\nfix: {fix}"
+    assert refusal.message == "halted"
 
 
 def test_a_class_without_a_code_is_a_bad_request() -> None:
@@ -158,7 +154,6 @@ def test_a_class_without_a_code_is_a_bad_request() -> None:
         (auth.NoCredentials("x"), "no_credentials"),
         (auth.Unsupported("x"), "unsupported"),
         (auth.Unreachable("x"), "unreachable"),
-        (AccountMismatch("x", "w@x.com"), "account_mismatch"),
         (NoProvider("x"), "no_provider"),
     ],
 )
@@ -205,9 +200,6 @@ def test_every_placeholder_in_a_fix_is_a_fact_each_raise_carries(
 ) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     raises = {
-        "account_mismatch": [
-            errors.refused(AccountMismatch("mismatch", "w@x.com")),
-        ],
         "halted": _halted_refusals(tmp_path, monkeypatch),
     }
     with_placeholders = {
@@ -232,7 +224,11 @@ def test_each_reason_reaches_wicket_end_with_the_files_exit_code(
     @errors.refusals
     def request() -> None:
         raise errors.ApiError(
-            "refused", reason, **_facts_for(reason, account=ME, lock_pid="42")
+            "refused",
+            reason,
+            **_facts_for(
+                reason, account=ME, lock_pid="42", error="OSError", at="api.py:1"
+            ),
         )
 
     caplog.set_level(logging.INFO, logger=env.LOGGER_NAME)
@@ -243,8 +239,8 @@ def test_each_reason_reaches_wicket_end_with_the_files_exit_code(
     exit_code = errors.CODES[reason].exit
     assert line.endswith(
         f": account={ME} level=error event=wicket.end outcome=refused request=request "
-        f"exit={exit_code} reason={reason} lock_pid=42"
-    )
+        f"exit={exit_code} reason={reason} lock_pid=42 error=OSError at=api.py:1"
+    )  # every fact `log.EVENTS` declares for wicket.end, none picked by hand
     assert record.getMessage() == ""  # event only: the face prints the text
 
 

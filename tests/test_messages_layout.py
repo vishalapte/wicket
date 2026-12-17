@@ -188,9 +188,7 @@ def _target(mail: Path) -> Target:
 
 
 def _ingest(mail: Path, src: Path, **kw: object) -> dict[str, object]:
-    return ingest_folder(
-        src=src, target=_target(mail), account_for=lambda a: ME, **kw  # type: ignore[arg-type]
-    )
+    return ingest_folder(src=src, target=_target(mail), **kw)  # type: ignore[arg-type]
 
 
 def test_a_message_files_once_at_its_stem_and_its_row_names_the_stem(

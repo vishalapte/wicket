@@ -48,6 +48,14 @@ bearing: doctrine
 > row's addresses, folded by `domain-aliases.json`. Read §3's `domain` and
 > `filed` rows, §4's rank, and §6's "`domain` is `null`" as history.
 >
+>
+> **Amended 2026-12-18 (`catalog --last` and `--delete`).** A bare `catalog` sweeps
+> the last 30 days (`--last AGE` picks another window); `--years` and `--full` sweep
+> whole UTC years. At most one of the three is given. No sweep marks or drops a row
+> as gone unless `--delete` is given, and then only a row dated inside a part of the
+> sweep that finished with every reply read. `--dry-run` lists the ids of new,
+> changed and gone rows and writes nothing. §4 and §6 are amended in place.
+>
 > **Implementation status (2026-06-21):** the key, the year-sharded store, both
 > mutating verbs (`catalog`, `fetch`), the reconcile, and the two-boolean state
 > are implemented. `report` (read-only over the manifest) is a third verb added
@@ -173,7 +181,8 @@ A shard rewrite refreshes observation and preserves settlement already on the ro
 ### 4. Two verbs, over a shared reconcile
 
 - **`catalog`**: observe the mailbox into the manifest's observation fields.
-  Default incremental (new messages since the last run).
+  It sweeps the last 30 days by default, `--last AGE`, `--years` or `--full`
+  otherwise, and proves a row gone only under `--delete` (amended 2026-12-18).
 - **`fetch`**: retrieve the `.eml` for matching messages into the store's
   `staging/`. The only verb that pulls bodies; it files nothing (amended
   2026-10-27). `ingest --staged` then writes each body once to
@@ -226,10 +235,10 @@ or stored, the booleans are the state.
 
 - **`downloaded`**: the `.eml` is on disk. Always knowable (check the dest
   tree); never ambiguous.
-- **`deleted`**: a *complete* catalog confirmed the message is gone from the
-  mailbox. Only a complete catalog sets it; an incremental or `--years` pass
-  cannot, so the absence of `deleted` means present-or-unconfirmed, never
-  asserted-gone.
+- **`deleted`**: a catalog run with `--delete` confirmed the message is gone from
+  the mailbox: the row is dated inside a part of the sweep that finished with every
+  reply read, and that part did not see it. No other run sets it, so the absence of
+  `deleted` means present-or-unconfirmed, never asserted-gone (amended 2026-12-18).
 
 > **Amended 2026-11-14.** A third field, `excluded`, is **decided**, not observed:
 > the owner decided the message is not kept in the local store, and its value is
@@ -252,7 +261,7 @@ The four readings:
 - **downloaded-and-deleted**: held locally, gone from the mailbox: the local
   `.eml` is the only copy.
 - **deleted-not-downloaded**: gone from the mailbox, never kept. This is not
-  stored: a complete catalog drops such a row rather than keeping a tombstone,
+  stored: a catalog run with `--delete` drops such a row rather than keeping a tombstone,
   so the state is the *absence* of a row, not a row that says so.
 
 ## Examples
@@ -273,7 +282,7 @@ not yet observed. All valid.
 - One inspectable, year-sharded file family, queryable by downstream consumers
   (meridian) and by a human.
 - Regenerable via `--force`, so the single store is safe.
-- Cheap incremental writes; authoritative refresh (`--force`) and enrichment
+- Cheap 30-day sweeps by default; authoritative refresh (`--force`) and enrichment
   (`--attachments`) on demand, independently, on either verb.
 - `catalog` shard rewrites merge-preserve settlement, so observation is a
   function of mailbox + prior settlement, not the mailbox alone.

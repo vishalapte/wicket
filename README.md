@@ -52,7 +52,8 @@ mkdir -p ~/.data/mail/you@gmail.com
 #    First run prompts for your Gmail address + app password (generate one at
 #    myaccount.google.com/apppasswords) and saves it 0600 to
 #    ~/.config/wicket/accounts/you@gmail.com/imap.json, through the link.
-wicket catalog --mail-account you@gmail.com
+#    --full sweeps every year; later runs with no flag sweep the last 30 days.
+wicket catalog --mail-account you@gmail.com --full
 
 # 2. Get full .eml for one or more sender domains into staging/; ingest --staged files them.
 #    Omit --domains to get every message, year by year, until Gmail throttles.
@@ -99,7 +100,7 @@ one CLI, not separate dotted modules: the `wicket` console script and `python
 list. Of the five owner-authored maps below, four are edited through three **nouns**,
 each its own module: `python -m wicket.alias <list|create|update|delete>`,
 `python -m wicket.store <list|create|delete>` and `python -m wicket.exclude
-<list|create|delete>`; `excluded_senders.json` is edited by hand. A fourth noun,
+<list|create|delete>`; `excluded-senders.json` is edited by hand. A fourth noun,
 `python -m wicket.halt <list|set|clear>`, operates the HALT (below), and a fifth,
 `python -m wicket.account <list|create|delete>`, an account's folder in
 `~/.config/wicket/accounts`.
@@ -184,7 +185,8 @@ authoritative, live source. Read-only verbs never prompt when `--non-interactive
 is set (for cron/launchd), and fail loudly instead.
 
 **`wicket catalog`** sweeps mailbox headers into `<mail-root>/<account>/manifest/YYYY.jsonl`.
-Idempotent, incremental by default.
+Idempotent. With no `--last`, `--years` or `--full` it sweeps the last 30 days. It adds and
+updates rows; it marks a row deleted only under `--delete`.
 
 | Flag | Meaning |
 |---|---|
@@ -192,12 +194,16 @@ Idempotent, incremental by default.
 | `--store-dir DIR` | Override the manifest store dir. Default `<mail-root>/<account>/manifest/`. |
 | `--state-dir DIR` | The base holding `accounts/<account>/imap.json`. Default `~/.config/wicket/`. |
 | `--mailbox NAME` | IMAP mailbox to sweep. Default `"[Gmail]/All Mail"`. Needs `--store-dir`, else exit 2. |
-| `--years Y,Y` | Comma-separated years to replace, e.g. `2025, 2026`; four digits, 1970 or later. Omit for incremental. |
-| `--full` | Re-sweep every year from the oldest message through now (rebuild). |
+| `--last AGE` | Sweep the last AGE: N then `d`, `m` or `y` (`7d`, `3m`, `1y`), counted back from today in UTC. Default `30d`. |
+| `--years Y,Y` | Comma-separated years to sweep, e.g. `2025, 2026`; four digits, 1970 or later. |
+| `--full` | Sweep every year from the oldest message through now: a new store's history. |
+| `--delete` | Also mark deleted (or drop, if never downloaded) each row the sweep proves gone: dated inside a span swept with every reply read. Never removes an `.eml`. |
 | `--threads N` | Concurrent year workers, one IMAP connection each. Default 4. |
-| `--dry-run` | Sweep and report per-year counts; write nothing. |
+| `--dry-run` | Sweep and list the id of each row that would be new, changed or gone (gone: what `--delete` would mark); write nothing. |
 | `--non-interactive` | Never prompt; fail loudly if `imap.json` is missing or rejected. |
-| `--json` | Print the result as JSON instead of text: `account_linked`, `dry_run`, `store_dir`, and the sweep's counts. |
+| `--json` | Print the result as JSON instead of text: `account_linked`, `dry_run`, `delete`, `store_dir`, the sweep's counts (`new`, `changed`, `gone` among them), and under `--dry-run` their ids. |
+
+At most one of `--last`, `--years` and `--full`; two exit 2.
 
 **`wicket fetch`** gets `.eml` for matching messages into
 `<mail-root>/<account>/staging/<thread-id>/<msgid>@<INTERNALDATE>.eml` and **files nothing**:
@@ -267,7 +273,6 @@ their summary on stderr with the refusal.
 | `--query EXPR` | Raw Gmail search expression (escape hatch). |
 | `--last AGE` | Messages newer than AGE: N then `d`, `m` or `y` (`2d`, `3m`, `1y`), run as the Gmail search `newer_than:AGE`. Anything else exits 2. |
 | `--years Y,Y` | Walk only these years, oldest first, each as the no-filter run walks a year (`2021,2022`), for a backfill that does not re-list recent years. Four digits, 1970 or later; anything else exits 2. |
-| `--alias-file PATH` | Subdomain-fold JSON `{"primary.com": ["alias.com", "*.primary.com"]}`. Default `<mail-root>/domain-aliases.json` (skipped if absent) — one home, shared with `ingest`. |
 | `--max N` | Stop after N new messages this run (after store dedup and sender exclusions), across every year of an unfiltered run. |
 | `--mail-account ACCOUNT` | Scopes the staging dir and the manifest store. Default `$WICKET_ACCOUNT`, else the only account folder. |
 | `--state-dir DIR` | The base holding `accounts/<account>/imap.json`. Default `~/.config/wicket/`. |
@@ -291,8 +296,8 @@ account's one-screen summary.
 |---|---|
 | `--senders` | Every From address with its message count, descending (`count<TAB>address`). |
 | `--addresses` | Every distinct address seen in From or To, sorted. |
-| `--bucket NAME` | Every message **any** store holds that this bucket claims (`travel`, `shopping`), grouped by store. A view, not a location; ignores `--mail-account`. |
-| `--by-year` | One row per account (a folder in `~/.config/wicket/accounts`, with or without an `imap.json`), one column per year, each cell `local/not local`, with totals. Local is downloaded; not local is not downloaded and not deleted. An excluded row (yours, or on an excluded list) is in neither count. Ignores `--mail-account`. |
+| `--bucket NAME` | Every message **any** store holds that this bucket claims (`travel`, `shopping`), grouped by store. A view, not a location; with `--mail-account`, exits 2. |
+| `--by-year` | One row per account (a folder in `~/.config/wicket/accounts`, with or without an `imap.json`), one column per year, each cell `local/not local`, with totals. Local is downloaded; not local is not downloaded and not deleted. An excluded row (yours, or on an excluded list) is in neither count. With `--mail-account`, exits 2. |
 | `--mail-account ACCOUNT` | Scopes the manifest store. Default `$WICKET_ACCOUNT`, else the only account folder. |
 | `--json` | Print the result as JSON instead of text: `view` (`summary`, `senders`, `addresses`, `bucket`, `by_year`) and that view's data. |
 
@@ -319,10 +324,14 @@ dir is a no-op. Cron runs `fetch` and then `ingest --staged`.
 can't reach over IMAP. Threads are reconstructed from headers, and each thread is routed
 to the store it belongs to.
 
-**The source folder is not read-only.** Once a message is durably archived (filed
-now, or already in the store), its `.eml` is **moved to `~/.Trash`** — the archive
-is the record, the source folder is a volatile inbox. Nothing is ever unlinked:
-the Trash is the undo. A message whose thread could not be routed always keeps its
+**What ingest does with the files it reads.** This is the one home of the rule.
+- `--src`: once a message is durably archived (filed now, or already in the store),
+  its `.eml` is **moved to `~/.Trash`** (`--no-delete` keeps it) — the archive is the
+  record, the source folder is a volatile inbox. A `--src` file is never deleted: the
+  Trash is the undo.
+- `--staged`: a staged copy is **deleted** once its message is filed or already
+  archived with the same bytes. Staging is wicket's own copy of what the mailbox
+  still holds, so `fetch` can get it again. A message whose thread could not be routed always keeps its
 file. A file whose `Message-ID` an earlier file in the folder has, with other content,
 is a different message: it is not filed, keeps its file, and is listed in the summary
 (`reused_message_ids` under `--json`). `--dry-run` moves nothing.
@@ -339,9 +348,8 @@ the message is filed; each header they could not parse is logged (`wicket.caught
 |---|---|
 | `--src PATH` | What to ingest: a folder of `.eml` (a flat drag-export; not recursive), or a single `.eml` file. Exactly one of `--src` / `--staged`. Refused (exit 2) when it is the mail root or lies under it, since everything there is already archived. A routed run skips, and names, a destination store another process holds (exit 2); its source files stay. |
 | `--staged` | File what `wicket fetch` got into `<mail-root>/<account>/staging/` for one account (`--mail-account`, `$WICKET_ACCOUNT`, or the only account folder). No routing, no account check, nothing trashed. |
-| `--mail-account ACCOUNT` | Send **every** thread to this one store instead of routing each. A *destination, not a filter*: it does not select which messages are ingested, so naming the wrong one files the whole folder into the wrong store. Refused when the folder is plainly addressed elsewhere (see `--force`). Omit it to route. |
+| `--mail-account ACCOUNT` | Send **every** thread to this one store instead of routing each. A *destination, not a filter*: it does not select which messages are ingested, so naming the wrong one files the whole folder into the wrong store. Omit it to route. |
 | `--tag TAG` | A tag recorded in the manifest `labels` for every newly-added message (a flat export carries no provider labels); repeatable (`--tag a --tag b`). Applied only to mail filed this run; archived rows are untouched. |
-| `--force` | Ingest anyway when `--mail-account` disagrees with the folder's recipients. |
 | `--no-delete` | Leave the source folder untouched (do not move archived `.eml` to `~/.Trash`). |
 | `--dry-run` | Parse and report what would be added; write nothing, trash nothing. |
 | `--json` | Print the result as JSON instead of text: `mode` (`staged`, `routed`, `single`), `dry_run`, `to_trash`, and that mode's stats. |
@@ -391,7 +399,7 @@ The variables wicket owns; renaming one is a breaking change to wicket:
 | `WICKET_DOMAIN_ROUTES` | Where `domain-routes.json` is. | `<mail-root>/domain-routes.json` | `wicket.domains.domain_routes_path` |
 | `WICKET_DOMAIN_ALIASES` | Where `domain-aliases.json` is. | `<mail-root>/domain-aliases.json` | `wicket.domains.domain_aliases_path` |
 | `WICKET_EXCLUDED_LISTS` | Where `excluded-lists.json` is. | `<mail-root>/excluded-lists.json` | `wicket.exclusions.excluded_lists_path` |
-| `WICKET_EXCLUDED_SENDERS` | Where `excluded_senders.json` is. | `<mail-root>/excluded_senders.json` | `wicket.exclusions.excluded_senders_path` |
+| `WICKET_EXCLUDED_SENDERS` | Where `excluded-senders.json` is. | `<mail-root>/excluded-senders.json` | `wicket.exclusions.excluded_senders_path` |
 
 ### Dependencies
 
@@ -459,9 +467,9 @@ different questions, and keeping them apart is load bearing:
 |---|---|---|
 | `<mail-root>/account-aliases.json` | *Which addresses are **me**?* Maps an address you receive at to the store that owns it. **Exceptions only:** an address that already names a store (`you@work.com`) resolves to itself and must not be listed: listing it, in any case or with a `+tag` (`you+x@work.com`), refuses the run. Every entry is lowercased and loses its `+tag` before the file is checked, as every lookup does, so one address under two stores in two cases refuses too. A primary may be an account address or a **bucket** name; an alias may be a literal address or a `*@domain` catch-all. | `{"travel": ["hyatt@xcv.org"], "shopping": ["*@shop.you.com"]}` |
 | `<mail-root>/domain-routes.json` | *Which counterparties are **not me**, and where does their mail go?* Used only when no mailbox claims the thread. | `{"shopping": ["ikea.com", "llbean.com"]}` |
-| `<mail-root>/domain-aliases.json` | *What is this domain **called**?* Folds a marketing subdomain onto its primary before routing and in a domain search, so a route or `--domains` names one domain, not one per campaign host. Shared by `fetch` and `ingest`; override with `--alias-file`. | `{"delta.com": ["*.delta.com"]}` |
+| `<mail-root>/domain-aliases.json` | *What is this domain **called**?* Folds a marketing subdomain onto its primary before routing and in a domain search, so a route or `--domains` names one domain, not one per campaign host. Shared by `fetch` and `ingest`; override with `WICKET_DOMAIN_ALIASES`. | `{"delta.com": ["*.delta.com"]}` |
 | `<mail-root>/excluded-lists.json` | *Which **mailing lists** do I never keep?* A list-id (the text in a message's `List-Id` header) under `"*"` is excluded for every account, under an account for that account alone. `fetch` leaves it out of every search; `ingest --staged` and `--src` skip its mail and leave the file where it is; `catalog` still records the whole mailbox, and writes each message's list-id on its row as `list_id` (no key when it has no `List-Id`); `report` leaves out a row whose `list_id` is on the map as it is now, and counts it as excluded. A key that is neither `"*"` nor an account folder holding `imap.json` refuses the run, and so do two keys that name one account (`you@gmail.com`, `You@gmail.com`, `you+news@gmail.com`). | `{"*": ["made-of-meat.googlegroups.com"]}` |
-| `<mail-root>/excluded_senders.json` | *Which **senders** do I never keep?* Keyed as `excluded-lists.json` is. Each rule names a `domain`, which matches the sender's domain and every subdomain of it (`anthropic.com` matches `mail.anthropic.com`, not `notanthropic.com`), and an optional `subject`, text the Subject must hold, in any case. `fetch` reads each message's `From:` and `Subject:` before downloading and leaves a match out; `ingest --staged` and `--src` skip it and leave the file where it is; `catalog` records it; `report` counts its row as excluded. No noun writes this map; edit it by hand. | `{"*": [{"domain": "anthropic.com", "subject": "secure link"}]}` |
+| `<mail-root>/excluded-senders.json` | *Which **senders** do I never keep?* Keyed as `excluded-lists.json` is. Each rule names a `domain`, which matches the sender's domain and every subdomain of it (`anthropic.com` matches `mail.anthropic.com`, not `notanthropic.com`), and an optional `subject`, text the Subject must hold, in any case. `fetch` reads each message's `From:` and `Subject:` before downloading and leaves a match out; `ingest --staged` and `--src` skip it and leave the file where it is; `catalog` records it; `report` counts its row as excluded. No noun writes this map; edit it by hand. | `{"*": [{"domain": "anthropic.com", "subject": "secure link"}]}` |
 
 > A counterparty must **never** go in `account-aliases.json`. That file means "this
 > is me", so listing IKEA there makes every message *from* IKEA look outbound, and
@@ -608,7 +616,7 @@ from wicket.root.api import ingest, IngestOptions
 from wicket.env import resolve_messages_dir
 
 # drive the verbs (each returns a stats dict; non-interactive by default)
-catalog(account="you@gmail.com")                    # observe into the manifest
+catalog(account="you@gmail.com")                    # observe the last 30 days
 fetch(                                              # get matching .eml into staging/
     account="you@gmail.com",
     options=FetchOptions(domains=["chase.com", "amazon.com"]),  # or query="...",

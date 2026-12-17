@@ -15,7 +15,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,7 @@ import pytest
 import wicket.__main__ as root
 from tests.conftest import ME, plain
 from wicket import auth, env
+from wicket.provider import last_start, year_span
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import report as report_lib
@@ -148,14 +149,14 @@ def _catalog(monkeypatch: pytest.MonkeyPatch, worker: Callable[..., object]) -> 
             (),
             {},
             lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
-            f"{at.mail / ME}/manifest\n",
+            f"{at.mail / ME}/manifest\n0 new, 0 changed, 0 gone\n",
             id="done",
         ),
         pytest.param(
             ("--dry-run",),
             {},
             lambda at: f"done: observed 12 message(s); would write 2 year shard(s) under "
-            f"{at.mail / ME}/manifest\n",
+            f"{at.mail / ME}/manifest\n0 new, 0 changed, 0 gone\n",
             id="dry_run",
         ),
         pytest.param(
@@ -163,8 +164,24 @@ def _catalog(monkeypatch: pytest.MonkeyPatch, worker: Callable[..., object]) -> 
             {"removed": 1, "boundary_drops": 3},
             lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
             f"{at.mail / ME}/manifest; removed 1 stale shard(s); 3 boundary overlap(s) "
-            "deduped\n",
+            "deduped\n0 new, 0 changed, 0 gone\n",
             id="removed_and_boundary",
+        ),
+        pytest.param(
+            (),
+            {"new": 1, "changed": 2, "gone": 3},
+            lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
+            f"{at.mail / ME}/manifest\n1 new, 2 changed, 3 gone (kept: --delete marks "
+            "them)\n",
+            id="gone_kept",
+        ),
+        pytest.param(
+            ("--delete",),
+            {"gone": 3},
+            lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
+            f"{at.mail / ME}/manifest\n0 new, 0 changed, 3 gone (marked deleted or "
+            "dropped)\n",
+            id="gone_deleted",
         ),
     ],
 )
@@ -188,7 +205,7 @@ def test_catalog_warnings(
     assert run(*CATALOG) == (
         0,
         f"done: observed 12 message(s); wrote 2 year shard(s) under {mail / ME}"
-        "/manifest\n",
+        "/manifest\n0 new, 0 changed, 0 gone\n",
         "warning: 2 unparseable FETCH response(s)\n"
         "warning: 1 row(s) with labels unrecoverable (labels: null)\n",
     )
@@ -205,20 +222,39 @@ def test_catalog_busy(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> 
         assert run(*CATALOG) == (2, "", _busy_text(mail))
 
 
-def test_catalog_sweeps_the_current_year(
+def test_catalog_sweeps_what_its_flags_name(
     mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del mail
-    asked: list[object] = []
+    asked: list[tuple[object, object]] = []
 
     def sweep(**kwargs: object) -> object:
-        asked.append(kwargs["years"])
+        asked.append((kwargs["spans"], kwargs["delete"]))
         return _sweep()
 
     _catalog(monkeypatch, sweep)
-    now = datetime.now(timezone.utc).year
-    assert run("catalog", "--mail-account", ME, "--years", str(now))[0] == 0
-    assert asked == [[now]]
+    now = datetime.now(timezone.utc)
+    today = now.date()
+    assert run("catalog", "--mail-account", ME, "--years", str(now.year))[0] == 0
+    assert run("catalog", "--mail-account", ME, "--delete")[0] == 0
+    assert asked == [
+        ([year_span(now.year)], False),
+        ([(last_start("30d", today), date.fromordinal(today.toordinal() + 1))], True),
+    ]
+
+
+def test_a_catalog_dry_run_prints_each_id(
+    mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = {"new": ["n@x"], "changed": [], "gone": ["g@x", "h@x"]}
+    _catalog(monkeypatch, _returns({**_sweep(new=1, gone=2), "ids": ids}))
+    assert run(*CATALOG, "--dry-run") == (
+        0,
+        f"done: observed 12 message(s); would write 2 year shard(s) under {mail / ME}"
+        "/manifest\n1 new, 0 changed, 2 gone (--delete would mark them)\n"
+        "new\tn@x\ngone\tg@x\ngone\th@x\n",
+        "",
+    )
 
 
 # The driver a subprocess runs: the console script's entry, with the credentials and the
@@ -270,7 +306,7 @@ def test_catalog_progress_goes_to_stderr(tmp_path: Path) -> None:
     assert (done.returncode, done.stdout, done.stderr) == (
         0,
         f"done: observed 1 message(s); wrote 1 year shard(s) under {mail / ME}"
-        "/manifest\n",
+        "/manifest\n0 new, 0 changed, 0 gone\n",
         "[plan] 1 year(s) 2026..2026, 1 thread(s)\n",
     )
 
@@ -466,21 +502,6 @@ def _routed(**over: object) -> Stats:
     return {**stats, **over}
 
 
-def _single(**over: object) -> Stats:
-    """What `ingest_folder` returns."""
-    stats: Stats = {
-        **_filed(),
-        "warning": None,
-        "files": 3,
-        "unique": 3,
-        "dup": 0,
-        "unrouted": 0,
-        "trashable": 2,
-        "trashed": 2,
-    }
-    return {**stats, **over}
-
-
 def _staged(**over: object) -> Stats:
     """What `ingest_staged` returns."""
     stats: Stats = {
@@ -591,27 +612,6 @@ def test_ingest_routed_busy(
         f"busy: {WORK} is locked by pid 4242; its 3 message(s) were left for the "
         "next run\n" + FIX_BUSY,
     )
-
-
-def test_ingest_single_with_a_warning(
-    mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del mail
-    warning = f"this folder is addressed to {WORK}, not {ME}"
-    _ingest(monkeypatch, single=_returns(_single(warning=warning)))
-    assert run("ingest", "--src", str(tmp_path), "--mail-account", ME, "--force") == (
-        0,
-        "read: 3 file(s), 3 unique, 0 in-folder dup(s)\n"
-        f"  added 2 to {ME} (2026:2)\n" + FILED + "  trashed: 2 source file(s) -> "
-        "~/.Trash\n",
-        f"warning: {warning}\n",
-    )
-    assert _logged(tmp_path) == [
-        f"account={ME} level=info event=ingest.end added=2 skipped=0",
-        f"account={ME} level=warning event=ingest.route forced=true "
-        "reason=account_mismatch",
-        f"account={ME} level=info event=wicket.end outcome=ok request=ingest_root",
-    ]
 
 
 def test_ingest_staged_refused_and_unrecognized(
@@ -780,6 +780,23 @@ def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) ->
     )
 
 
+# racecar: pins-existing a mistyped account was refused before the recipient vote went, and still is
+def test_ingest_src_into_a_mistyped_account_is_refused(
+    mail: Path, tmp_path: Path, run: Run
+) -> None:
+    """Obeying --mail-account never creates a store: a typo exits 2 and files nothing."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.eml").write_text(
+        "Message-ID: <a@test>\nFrom: them@acme.com\nTo: you@gmail.com\n"
+        "Date: Mon, 06 Jul 2026 09:00:00 +0000\nSubject: s\n\nbody\n",
+        encoding="utf-8",
+    )
+    code, out, err = run("ingest", "--src", str(src), "--mail-account", "yuo@gmail.com")
+    assert (code, out) == (2, "") and "yuo@gmail.com" in err and "fix: " in err
+    assert not (mail / "yuo@gmail.com").exists() and (src / "a.eml").exists()
+
+
 # --- refusals, every verb ---------------------------------------------------------
 
 
@@ -824,6 +841,38 @@ def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) ->
             f"{at.now}\n" + FIX_BAD_REQUEST,
             id="catalog_future_year",
         ),
+        *[
+            pytest.param(
+                ["catalog", "--mail-account", ME, *pair],
+                lambda mp, at: _catalog(mp, _raises(AssertionError("swept"))),
+                2,
+                "pass at most one of --last, --years or --full\n" + FIX_BAD_REQUEST,
+                id=f"catalog_{'_'.join(f[2:] for f in pair if f.startswith('--'))}",
+            )
+            for pair in (
+                ("--last", "7d", "--years", "2024"),
+                ("--last", "7d", "--full"),
+                ("--years", "2024", "--full"),
+            )
+        ],
+        pytest.param(
+            ["catalog", "--mail-account", ME, "--last", "7x"],
+            lambda mp, at: _catalog(mp, _raises(AssertionError("swept"))),
+            2,
+            "--last takes N then d, m or y (2d, 3m, 1y), not '7x'\n" + FIX_BAD_REQUEST,
+            id="catalog_bad_last",
+        ),
+        *[
+            pytest.param(
+                ["report", *view, "--mail-account", ME],
+                None,
+                2,
+                f"{view[0]} reports every store, so it takes no --mail-account\n"
+                + FIX_BAD_REQUEST,
+                id=f"report_{view[0][2:]}_named_account",
+            )
+            for view in (("--bucket", "travel"), ("--by-year",))
+        ],
         pytest.param(
             FETCH,
             lambda mp, at: _fetch(mp, _raises(_halted(at.halt))),

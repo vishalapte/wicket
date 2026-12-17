@@ -29,7 +29,7 @@ from tests.conftest import ME, plain
 from wicket import auth, env, log
 from wicket.errors import ApiError
 from wicket.manifest import read_index
-from wicket.provider import GMAIL
+from wicket.provider import GMAIL, year_span
 from wicket.root import api as root_api
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import fetch as fetch_lib
@@ -572,13 +572,13 @@ def test_catalog_plan_year_and_discover_carry_their_fields(
     """One year swept, dry and real, then a whole-mailbox sweep of an empty mailbox."""
     log.configure_logging()
     stats = dict.fromkeys(catalog_lib.STAT_KEYS, 0)
-    monkeypatch.setattr(catalog_lib, "_sweep_year", lambda **_k: ([], dict(stats)))
+    monkeypatch.setattr(catalog_lib, "_sweep_span", lambda **_k: ([], dict(stats)))
     for dry_run in (True, False):
         catalog_lib.sweep(
             store_dir=tmp_path / "manifest",
             credentials_path=tmp_path / "c",
             mailbox=None,
-            years=[2024],
+            spans=[year_span(2024)],
             dry_run=dry_run,
             provider=GMAIL,
         )
@@ -589,7 +589,7 @@ def test_catalog_plan_year_and_discover_carry_their_fields(
         store_dir=tmp_path / "manifest",
         credentials_path=tmp_path / "c",
         mailbox=None,
-        years=None,
+        spans=None,
         dry_run=False,
         provider=GMAIL,
     )

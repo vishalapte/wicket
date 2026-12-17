@@ -120,16 +120,6 @@ def test_a_busy_store_wins_the_code_and_the_summary_names_both(
     assert _filed(mail) == 2 and _left(src) == ["b.eml", "d.eml"]
 
 
-def test_the_forced_mismatch_warning_is_still_said(
-    mail: Path, src: Path, run_cli: RunCli
-) -> None:
-    _folder(src / "b.eml")
-    (mail / WORK).mkdir()
-    argv = ["ingest", "--src", str(src), "--mail-account", WORK, "--force"]
-    code, _, err = run_cli(root.main, argv)
-    assert code == 2 and "warning: account mismatch" in err and "b.eml" in err
-
-
 def test_a_bug_in_reading_one_file_is_named_and_the_rest_is_filed(
     mail: Path, src: Path, run_cli: RunCli, monkeypatch: pytest.MonkeyPatch
 ) -> None:

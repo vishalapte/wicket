@@ -24,7 +24,14 @@ from tests.conftest import link_account, mail_root
 from wicket import auth, env
 from wicket.manifest import load_store
 from wicket.message import message_stem
-from wicket.provider import FASTMAIL, GMAIL, imap_quote, parse_staged, provider_of
+from wicket.provider import (
+    FASTMAIL,
+    GMAIL,
+    imap_quote,
+    parse_staged,
+    provider_of,
+    year_span,
+)
 from wicket.records import Row
 from wicket.root import api as root_api
 
@@ -259,8 +266,8 @@ def test_catalog_keeps_one_row_per_emailid_labelled_with_its_folders(
     account: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _connect(monkeypatch, FakeFastmail())
-    rows, stats = catalog_lib._sweep_year(
-        credentials_path=account, mailbox=None, year=2026, provider=FASTMAIL
+    rows, stats = catalog_lib._sweep_span(
+        credentials_path=account, mailbox=None, span=year_span(2026), provider=FASTMAIL
     )
     assert [(r["msgid"], r["labels"]) for r in rows] == [
         ("Str0hkL1JFLB", ["Archive", "INBOX"])

@@ -40,9 +40,8 @@ has two, and the default is the safe one:
   addressed to, resolved through the account-alias map and the stores that
   actually exist. Mail nobody claims is left alone. This is the mode that makes a
   mixed folder safe, because no single wrong destination exists to choose.
-- **Single-target** (an explicit account): everything lands in that one store.
-  ``--mail-account`` is a destination, not a filter, so the worker refuses when the
-  folder is plainly addressed to a different account (``force`` overrides).
+- **Single-target** (an explicit account): everything lands in that one store. The
+  owner named it, so the folder's recipients are not consulted.
 
 A run that files appends ``ingest.end`` to each account it filed to (`log.append_log`).
 
@@ -107,12 +106,19 @@ from wicket.exclusions import (
 from wicket.filing import AccountFor, build_domain_query
 from wicket.log import event, set_process_account
 from wicket.manifest import (
-    latest_shard_year,
     load_store,
     scan_store,
     year_files,
 )
-from wicket.provider import Provider, Search, parse_last, provider_of
+from wicket.provider import (
+    Provider,
+    Search,
+    Span,
+    last_start,
+    parse_last,
+    provider_of,
+    year_span,
+)
 from wicket.records import Row
 from wicket.search import parse_query, row_test, shard_lines
 
@@ -134,7 +140,6 @@ from .lib.renderer.plaintext import (
     halt_text,
     ingest_lines,
     staged_lines,
-    warn_ingest,
 )
 from .lib.results import (
     AccountCounts,
@@ -150,7 +155,7 @@ from .lib.results import (
     ReportRoot,
 )
 from .lib.staged import ingest_staged
-from .options import CatalogOptions, FetchOptions, IngestOptions
+from .options import DEFAULT_LAST, CatalogOptions, FetchOptions, IngestOptions
 
 __all__ = [
     "CatalogOptions",
@@ -234,27 +239,22 @@ def bucket_rows(name: str) -> dict[str, list[tuple[str, Row]]]:
     return found
 
 
-def _sweep_years(store_dir: Path, options: CatalogOptions) -> list[int] | None:
-    """Decide which years to sweep (the incremental-vs-full policy).
-
-    Explicit ``options.years`` win. ``options.full`` (or a first run with an
-    empty store) returns ``None``, letting `lib.sweep` derive the full range from
-    the oldest message in the mailbox. Otherwise sweep incrementally: from the
-    latest year already in the manifest, or the current UTC year if that is
-    earlier, through the current UTC year. The past does not change, so older
-    shards are left untouched and no mailbox scan is needed to find the start. A
-    shard for a future year (a message whose ``Date:`` is in the future) cannot
-    empty the range: the sweep starts no later than the current year.
+def _spans(options: CatalogOptions) -> list[Span] | None:
+    """What to sweep: one span per year of ``options.years``; ``None`` for
+    ``options.full``, letting `lib.sweep` derive every year from the oldest message;
+    else one window from the first day of ``options.last`` (``DEFAULT_LAST`` when none
+    is given, an empty store too) through today, in UTC (`provider.last_start`).
     """
     if options.years is not None:
-        return options.years
+        return [year_span(year) for year in options.years]
     if options.full:
         return None
-    latest = latest_shard_year(store_dir)
-    if latest is None:
-        return None
-    now = datetime.now(timezone.utc).year
-    return list(range(min(latest, now), now + 1))
+    today = datetime.now(timezone.utc).date()
+    window = (
+        last_start(options.last or DEFAULT_LAST, today),
+        date.fromordinal(today.toordinal() + 1),
+    )
+    return [window]
 
 
 def catalog(
@@ -262,17 +262,17 @@ def catalog(
     *,
     options: CatalogOptions | None = None,
     interactive: bool = False,
-) -> dict[str, int | str]:
+) -> dict[str, object]:
     """Sweep ``account``'s mailbox headers into the year-sharded manifest.
 
     ``options`` (a `CatalogOptions`) carries the run knobs. Resolves the account
     (`env.resolve_account`), the manifest store (``options.store_dir``
     override else ``<mail-root>/<account>/manifest``), and the credential file
     (``<state-dir>/accounts/<account>/imap.json``). Seeds credentials in this thread
-    (the per-year workers never prompt). Sweeps incrementally by default (from the
-    latest year in the manifest forward), fully when ``options.full`` is set, or
-    the explicit ``options.years`` when given; returns `lib.sweep`'s stats dict,
-    and ``store_dir``, the manifest store it swept into.
+    (the workers never prompt). Sweeps what `_spans` says: the last ``options.last``
+    (``DEFAULT_LAST`` by default), the explicit ``options.years``, or every year under
+    ``options.full``; marks rows gone only under ``options.delete``. Returns
+    `lib.sweep`'s stats dict, and ``store_dir``, the manifest store it swept into.
     ``interactive=False`` is the default: a missing credential raises `AuthError`
     instead of blocking on a prompt. Raises `Halted` when a HALT is in force or the
     sweep wrote one, and `env.StoreBusy` when another process holds the store's lock.
@@ -302,13 +302,14 @@ def catalog(
             "every folder, so --mailbox is refused"
         )
 
-    def run() -> dict[str, int | str]:
+    def run() -> dict[str, object]:
         stats = sweep(
             store_dir=store,
             credentials_path=credentials_path,
             mailbox=opts.mailbox,
-            years=_sweep_years(store, opts),
+            spans=_spans(opts),
             dry_run=opts.dry_run,
+            delete=opts.delete,
             threads=opts.threads,
             messages_dir=store.parent / "messages",  # the store's own message files
             provider=provider,
@@ -399,8 +400,7 @@ def fetch(
     """
     resolved = _resolve(account)
     state = resolve_state_dir(resolved, options.state_dir)
-    alias_path = options.alias_file or domain_aliases_path(env.MAIL_ROOT)
-    domain_aliases = load_domain_aliases(alias_path)
+    domain_aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
     credentials_path = state / CREDENTIALS_FILENAME
     load_credentials(credentials_path, interactive=interactive)
     provider = provider_of(credentials_path)
@@ -464,7 +464,7 @@ def held_messages(
     only the lines that could match are decoded (`search.shard_lines`), then each row is
     matched field by field (`search.row_test`). A row is left out by the rule `report`
     uses (`exclusions.is_excluded`): marked ``excluded``, on a list in
-    ``excluded-lists.json``, or from a sender in ``excluded_senders.json``, as the maps
+    ``excluded-lists.json``, or from a sender in ``excluded-senders.json``, as the maps
     say now (`_excluded`); a malformed map raises ``ValueError``, as it does for
     `report`. The file is found by the row's ``stem`` under ``messages/<its shard's
     year>/`` (`manifest.year_files`); a row with no file there is left out. The caller
@@ -565,9 +565,7 @@ def ingest(account: str | None = None, *, options: IngestOptions) -> dict[str, o
     stats = ingest_folder(
         src=src,
         target=_target(resolved, options),
-        account_for=account_for,
         dry_run=options.dry_run,
-        force=options.force,
         to_trash=options.to_trash,
     )
     ingest_end(resolved, options.dry_run, src_end(stats))
@@ -619,6 +617,8 @@ def catalog_root(  # pylint: disable=too-many-arguments
     mail_account: str | None = None,
     years: str | None = None,
     full: bool = False,
+    last: str | None = None,
+    delete: bool = False,
     mailbox: str | None = None,
     store_dir: Path | None = None,
     state_dir: Path | None = None,
@@ -626,7 +626,11 @@ def catalog_root(  # pylint: disable=too-many-arguments
     interactive: bool = False,
     dry_run: bool = False,
 ) -> CatalogRoot:
-    """Observe the mailbox into the year-sharded manifest; headers only, never bodies."""
+    """Observe the mailbox into the year-sharded manifest; headers only, never bodies.
+
+    At most one of ``last``, ``years`` and ``full``; with none, the last
+    ``DEFAULT_LAST``. A row the sweep proves gone is marked deleted or dropped only
+    under ``delete``; a dry run lists the ids of the rows new, changed and gone."""
     _named(mail_account)
     swept = _parse_years(years) if years else None
     now = datetime.now(timezone.utc).year
@@ -643,6 +647,8 @@ def catalog_root(  # pylint: disable=too-many-arguments
             dry_run=dry_run,
             threads=threads,
             full=full,
+            last=last,
+            delete=delete,
         )
         stats = catalog(mail_account, options=options, interactive=interactive)
     except NotLinked:
@@ -654,7 +660,12 @@ def catalog_root(  # pylint: disable=too-many-arguments
     keys = [k for k in CatalogRoot.__annotations__ if k in stats]
     return cast(
         CatalogRoot,
-        {"account_linked": True, "dry_run": dry_run, **{k: stats[k] for k in keys}},
+        {
+            "account_linked": True,
+            "dry_run": dry_run,
+            "delete": delete,
+            **{k: stats[k] for k in keys if k != "delete"},
+        },
     )
 
 
@@ -759,10 +770,16 @@ def report_root(
 ) -> ReportRoot:
     """Read-only reports over the manifest: a summary, senders, addresses, a bucket's
     view, every account by year, or, with no view and no ``mail_account``, every
-    account's counts. Every view refuses first when the mail root is absent (a locked
-    vault), so none reads it as empty."""
+    account's counts. ``bucket`` and ``by_year`` cover every store, so each refuses a
+    ``mail_account``. Every view refuses when the mail root is absent (a locked vault),
+    so none reads it as empty."""
     _named(mail_account)
     with refusing():
+        if mail_account is not None and (by_year or bucket):
+            view = "--by-year" if by_year else "--bucket"
+            raise ValueError(
+                f"{view} reports every store, so it takes no --mail-account"
+            )
         require_mail_root()
         if by_year:
             return {"view": "by_year", "by_year": _by_year_view()}
@@ -798,7 +815,6 @@ def fetch_root(  # pylint: disable=too-many-arguments
     last: str | None = None,
     years: str | None = None,
     limit: int | None = None,
-    alias_file: Path | None = None,
     state_dir: Path | None = None,
     threads: int = DEFAULT_THREADS,
     interactive: bool = False,
@@ -828,7 +844,6 @@ def fetch_root(  # pylint: disable=too-many-arguments
             last=last,
             years=walked,
             state_dir=state_dir,
-            alias_file=alias_file.expanduser() if alias_file else None,
             limit=limit,
             threads=threads,
             dry_run=dry_run,
@@ -884,7 +899,6 @@ def ingest_root(  # pylint: disable=too-many-arguments
     staged: bool = False,
     tags: list[str] | None = None,
     no_delete: bool = False,
-    force: bool = False,
     dry_run: bool = False,
 ) -> IngestRoot:
     """Additively file what fetch staged, or a local .eml folder, into the manifest and
@@ -910,7 +924,6 @@ def ingest_root(  # pylint: disable=too-many-arguments
             src=src.expanduser() if src else None,
             staged=staged,
             dry_run=dry_run,
-            force=force,
             to_trash=not no_delete,
             tags=tuple(tags or ()),
         )
@@ -925,10 +938,6 @@ def ingest_root(  # pylint: disable=too-many-arguments
         },
     )
     log_ingest(result)
-    if result.get("busy") or result.get("unreadable"):
-        warn_ingest(
-            result
-        )  # a refused run is not printed, so its warnings are said here
     if result.get("busy"):
         for store in result["busy"]:
             logger.warning(

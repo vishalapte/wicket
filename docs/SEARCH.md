@@ -59,7 +59,7 @@ other name of its group (folded by `domains.canonical_domain`):
 
 Only messages that are downloaded, are not excluded (`exclusions.is_excluded`: the row
 is marked `excluded`, its list is in `excluded-lists.json`, or its sender is in
-`excluded_senders.json`), and whose file is on disk under `messages/<the year of its
+`excluded-senders.json`), and whose file is on disk under `messages/<the year of its
 manifest shard>/MM/`. Each result is `(row, path)`.
 
 ## The four steps

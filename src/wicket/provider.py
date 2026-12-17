@@ -58,6 +58,28 @@ def months_back(day: date, months: int) -> date:
     return date(year, month + 1, min(day.day, calendar.monthrange(year, month + 1)[1]))
 
 
+Span = tuple[date, date]
+"""UTC dates from the first, inclusive, to the end, exclusive: a year is
+``(date(y, 1, 1), date(y + 1, 1, 1))``."""
+
+
+def year_span(year: int) -> Span:
+    """``year`` as a `Span`: January 1 to the next January 1."""
+    return date(year, 1, 1), date(year + 1, 1, 1)
+
+
+def last_start(last: str, today: date) -> date:
+    """The first day of ``--last`` (``2d``, ``3m``, ``1y``) counted back from ``today``.
+
+    The one home of what ``--last`` spans: N days back, or N calendar months back
+    (`months_back`). Raises ``ValueError`` for a malformed ``last`` (`parse_last`).
+    """
+    n, unit = parse_last(last)
+    if unit == "d":
+        return date.fromordinal(today.toordinal() - n)
+    return months_back(today, n if unit == "m" else 12 * n)
+
+
 def parse_last(last: str) -> tuple[int, str]:
     """``--last`` as ``(N, unit)``: the one home of its grammar (`LAST_RE`).
 
@@ -144,16 +166,22 @@ class Provider:
         """Every message of ``year``."""
         raise NotImplementedError
 
-    def utc_year_search(self, year: int) -> Search:
-        """Every message whose INTERNALDATE *UTC* year may be ``year``: a superset.
+    def utc_range_search(self, span: Span) -> Search:
+        """Every message whose INTERNALDATE *UTC* date may fall in ``span``: a superset.
 
         IMAP SINCE/BEFORE compare the stored INTERNALDATE's date portion with its
-        timezone disregarded (`RFC 3501`), so a UTC-year boundary message can sit a
-        server-date day outside the year. The window is widened by one day on each
-        side; the caller's UTC bucketing drops the overshoot (catalog's
-        ``boundary_drops``), so sharding stays strictly UTC.
+        timezone disregarded (`RFC 3501`), so a boundary message can sit a server-date
+        day outside the span. The window is widened by one day on each side; the
+        caller's UTC bucketing drops the overshoot (catalog's ``boundary_drops``), so
+        each row is counted in exactly one span.
         """
-        return ("SINCE", f"31-Dec-{year - 1}", "BEFORE", f"02-Jan-{year + 1}")
+        first, end = span
+        return (
+            "SINCE",
+            imap_date(date.fromordinal(first.toordinal() - 1)),
+            "BEFORE",
+            imap_date(date.fromordinal(end.toordinal() + 1)),
+        )
 
     def since_search(self, last: str, today: date) -> Search:
         """Every message of the last ``last`` (``2d``, ``3m``, ``1y``) up to ``today``."""
@@ -287,12 +315,7 @@ class Fastmail(Provider):
         return ("SINCE", f"1-Jan-{year}", "BEFORE", f"1-Jan-{year + 1}")
 
     def since_search(self, last: str, today: date) -> Search:
-        n, unit = parse_last(last)
-        if unit == "d":
-            since = date.fromordinal(today.toordinal() - n)
-        else:
-            since = months_back(today, n if unit == "m" else 12 * n)
-        return ("SINCE", imap_date(since))
+        return ("SINCE", imap_date(last_start(last, today)))
 
     def exclude_list(self, list_id: str) -> Search:
         # The header carries the id in angle brackets; quoting them pins both ends, so a

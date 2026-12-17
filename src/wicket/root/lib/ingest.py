@@ -57,9 +57,7 @@ from wicket.env import StoreBusy, require_mail_root, store_lock
 from wicket.exclusions import NOTHING, Excluded, normalize_list_id, sender_excluded
 from wicket.filing import (
     AccountFor,
-    contenders,
     opener,
-    participants,
     route_threads,
 )
 from wicket.manifest import (
@@ -186,47 +184,6 @@ def _parse_eml(path: Path, fallback: datetime | None = None) -> ParsedMessage:
         "conv": conversation_key(msg),
         "list_id": normalize_list_id(str(msg.get("List-Id", "") or "")),
     }
-
-
-class AccountMismatch(ValueError):
-    """A folder addressed to another account than the one named: its fact is ``leader``,
-    the account most of it is addressed to."""
-
-    reason = "account_mismatch"
-
-    def __init__(self, message: str, leader: str) -> None:
-        super().__init__(message)
-        self.facts: dict[str, object] = {"leader": leader}
-
-
-def check_account_matches(
-    messages: list[ParsedMessage], account: str, account_for: AccountFor
-) -> AccountMismatch | None:
-    """Warn when ``account`` is not the account this folder was addressed to.
-
-    ``--mail-account`` is a *destination*, not a filter: it says which store to write,
-    and nothing about the folder. Naming the wrong one files the whole export
-    into the wrong mailbox, silently and additively. So compare the folder's
-    recipients against the target and refuse when another known account plainly
-    owns this mail. Returns the complaint (`AccountMismatch`, which the caller raises
-    or, under ``--force``, reports), or None when the target is defensible (it leads, it
-    ties, or the alias map is too thin to tell).
-    """
-    tally = contenders(participants(messages, account_for))
-    if not tally:
-        return None
-    leader, top = tally.most_common(1)[0]
-    mine = tally.get(account, 0)
-    if mine >= top:
-        return None
-    counts = ", ".join(f"{acct} ({n})" for acct, n in tally.most_common())
-    return AccountMismatch(
-        f"account mismatch: {mine} of {len(messages)} message(s) are addressed to "
-        f"{account}, but {top} are addressed to {leader}. Recipients here: {counts}. "
-        f"--mail-account names the store to write into, it does not filter the "
-        f"folder, so this would file mail belonging to {leader} into {account}.",
-        leader,
-    )
 
 
 def _unreadable(path: Path, exc: Exception) -> dict[str, object]:
@@ -671,25 +628,18 @@ def ingest_folder(
     *,
     src: Path,
     target: Target,
-    account_for: AccountFor,
     dry_run: bool = False,
-    force: bool = False,
     to_trash: bool = False,
 ) -> dict[str, object]:
     """File the new ``.eml`` at ``src`` into the store + archive, additively.
 
     ``src`` is a flat folder of ``.eml`` or a single ``.eml``. Returns a stats
     dict for the face to render. Raises ``FileNotFoundError`` when ``src`` holds
-    no ``.eml``, `AccountMismatch` (a ``ValueError``) when what was read is addressed to a
-    different account than ``target.account`` (unless ``force``), and `env.StoreBusy` when
-    another process holds the store's lock.
+    no ``.eml``, and `env.StoreBusy` when another process holds the store's lock.
+    ``target.account`` is where everything goes: the owner named it.
     """
     files = source_files(src)
     messages, dup, files_by_id, reused, unreadable = _dedup_folder(files)
-    complaint = check_account_matches(messages, target.account, account_for)
-    if complaint and not force:
-        raise complaint
-
     thread_of = assign_threads(messages)
     with _lock(target.store_dir, idle=dry_run):
         stats, durable = _file_into(target, messages, thread_of, dry_run=dry_run)
@@ -698,8 +648,6 @@ def ingest_folder(
     trashable, trashed = _trash_sources(
         files_by_id, durable, to_trash=to_trash, dry_run=dry_run
     )
-    # set only when --force overrode a mismatch
-    stats["warning"] = str(complaint) if complaint else None
     stats["files"] = len(files) - len(unreadable)  # the files read
     stats["unique"] = len(messages)
     stats["dup"] = dup

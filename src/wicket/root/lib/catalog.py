@@ -32,11 +32,12 @@ The workers only observe: the main thread keys every observation against the
 whole store, then merges each into the year shard its row already lives in. These are the
 observation-owned fields; the same row carries filing's settlement (``downloaded``,
 ``stem``) and the owner's ``excluded``, which `manifest.merge_catalog` carries over when
-a sweep replaces the row's observation, setting ``deleted``. Each shard is replaced atomically
-(tmp + rename, `0600`). A ``years``-restricted sweep replaces only the
-requested years' shards; a message whose row lives in another year's shard is
-merged there without dropping anything. (Removing stale year shards on a full sweep is
-not yet implemented.)
+a sweep replaces the row's observation. Each shard is replaced atomically (tmp + rename,
+`0600`). A sweep covers spans of UTC dates (`provider.Span`): a year each, or one
+``--last`` window, and rewrites only the shards those spans touch. A row it did not see is
+marked ``deleted`` (or dropped) only under ``--delete``, and only when dated inside a span
+swept with every reply read. (Removing stale year shards on a full sweep is not yet
+implemented.)
 
 Utility module: no CLI, no argparse, no main guard. The verb's api
 (`wicket.root.api`) dispatches into `sweep()`.
@@ -47,8 +48,9 @@ from __future__ import annotations
 import imaplib
 import logging
 import re
+from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import cast
 
@@ -91,12 +93,14 @@ from wicket.message import (
     sender_address,
     sent_date,
 )
-from wicket.provider import Provider, imap_quote
+from wicket.provider import Provider, Span, imap_quote, year_span
 from wicket.records import Row
 
+# The ids of the rows a sweep found new, changed and gone, by those three keys.
+Diff = dict[str, list[str]]
 BATCH_SIZE = 1000  # UIDs per IMAP FETCH; headers only, so a large batch is cheap.
-# The stats a sweep returns, in the order it returns them; a year's sweep fills the
-# per-message ones, and `sweep` sums them.
+# The stats a sweep returns, in the order it returns them; a span's sweep fills the
+# per-message ones, `sweep` sums them, and the merge counts the rows new, changed and gone.
 STAT_KEYS = (
     "messages",
     "shards",
@@ -104,6 +108,9 @@ STAT_KEYS = (
     "parse_skips",
     "label_misses",
     "boundary_drops",
+    "new",
+    "changed",
+    "gone",
 )
 # The headers catalog reads. The FETCH and the marker its reply carries are both made from
 # this one tuple, so they cannot drift apart.
@@ -357,42 +364,75 @@ def _fetch_rows_batch(
 # --- Per-year worker ------------------------------------------------------
 
 
-def _sweep_year(
+def _utc_day(row: Mapping[str, object]) -> date:
+    """A row's INTERNALDATE as a date: rows record it in UTC."""
+    return datetime.fromisoformat(str(row["date"])).date()
+
+
+def span_label(span: Span) -> str:
+    """A span as a log names it: its year (``2024``), or its dates (``2026-11-17..``)."""
+    first, end = span
+    if span == year_span(first.year):
+        return str(first.year)
+    return f"{first.isoformat()}..{end.isoformat()}"
+
+
+def _dated_in(row: Mapping[str, object], spans: Iterable[Span]) -> bool:
+    """Whether ``row`` has a date and it falls in one of ``spans``."""
+    if not row.get("date"):
+        return False
+    day = _utc_day(row)
+    return any(first <= day < end for first, end in spans)
+
+
+def _changed(prior: Row, observed: Row) -> bool:
+    """Whether a re-observed row differs from its prior row: a field the sweep reads
+    has another value, or the row was marked deleted and is back."""
+    return bool(prior.get("deleted")) or any(
+        prior.get(field) != value
+        for field, value in observed.items()
+        if field != "deleted"
+    )
+
+
+def _sweep_span(
     *,
     credentials_path: Path,
     mailbox: str | None,
-    year: int,
+    span: Span,
     provider: Provider,
 ) -> tuple[list[dict[str, object]], dict[str, int]]:
-    """Sweep one year on its own IMAP connection; return its rows and stats.
+    """Sweep one span (a year, or a ``--last`` window) on its own IMAP connection;
+    return its rows and stats.
 
-    Keeps only rows whose INTERNALDATE-UTC year matches `year` — the
-    widened search window (`Provider.utc_year_search`) means boundary
+    Keeps only rows whose INTERNALDATE-UTC date falls in ``span`` — the
+    widened search window (`Provider.utc_range_search`) means boundary
     messages surface in two adjacent workers, and this filter is what
     guarantees each lands in exactly one worker. Writes nothing: the main
-    thread keys and merges every year's rows (`_merge_observed`). A provider with no
+    thread keys and merges every span's rows (`_merge_observed`). A provider with no
     all-mail folder is swept folder by folder (`auth.folders`), each selected
     read-only; a message in two folders is one row whose labels are both folders, and
-    the year is complete only when every folder was swept.
+    the span is complete only when every folder was swept.
 
     Opening the connection is the worker's stop check: `open_mailbox` refuses with
     `Halted` once any HALT is in force. A command that is rejected, times out or
-    aborts writes a HALT and raises `Halted`, so no later year opens.
+    aborts writes a HALT and raises `Halted`, so no later span opens.
     """
     conn = open_mailbox(
         credentials_path, interactive=False, provider=provider, mailbox=mailbox
     )
-    rows_for_year: list[dict[str, object]] = []
+    first, end = span
+    rows_in_span: list[dict[str, object]] = []
     by_msgid: dict[str, dict[str, object]] = {}
     stats = dict.fromkeys(STAT_KEYS, 0)
     try:
         for folder in visit(conn, provider, folders(conn, provider)):
-            uids = uid_search(conn, provider.utc_year_search(year))
+            uids = uid_search(conn, provider.utc_range_search(span))
             for chunk in chunked(uids, BATCH_SIZE):
                 rows, skips = _fetch_rows_batch(conn, chunk, provider)
                 stats["parse_skips"] += skips
                 for row in rows:
-                    if datetime.fromisoformat(str(row["date"])).year != year:
+                    if not first <= _utc_day(row) < end:
                         stats["boundary_drops"] += 1
                         continue
                     if provider.labels_item is None:  # the folders holding it
@@ -405,34 +445,48 @@ def _sweep_year(
                     if row["labels"] is None:
                         stats["label_misses"] += 1
                     by_msgid[str(row["msgid"])] = row
-                    rows_for_year.append(row)
+                    rows_in_span.append(row)
     except IMAP_FAILURES as exc:
-        raise throttle_halt(credentials_path, f"catalog {year}", exc) from exc
+        raise throttle_halt(
+            credentials_path, f"catalog {span_label(span)}", exc
+        ) from exc
     finally:
         logout_quietly(conn)
-    stats["messages"] = len(rows_for_year)
-    return rows_for_year, stats
+    stats["messages"] = len(rows_in_span)
+    return rows_in_span, stats
 
 
-def _merge_observed(
+def _years(spans: Iterable[Span]) -> set[int]:
+    """Every UTC year a span covers: the year shards its rows can land in."""
+    return {
+        year
+        for first, end in spans
+        for year in range(first.year, date.fromordinal(end.toordinal() - 1).year + 1)
+    }
+
+
+def _merge_observed(  # pylint: disable=too-many-arguments,too-many-locals
     *,
     store_dir: Path,
     messages_dir: Path | None,
     observed: list[dict[str, object]],
-    swept: set[int],
+    searched: list[Span],
+    proven: list[Span],
+    delete: bool,
     dry_run: bool,
     provider: Provider,
-) -> int:
+) -> tuple[int, Diff]:
     """Key every observed row against the whole store, then merge and write.
 
     Rows are keyed in the provider's order with ``mailbox_key``, so a message already
     recorded keeps its row and a second message sharing its Message-ID gets its
     own. Each row merges into the shard its key already lives in, else its own
-    INTERNALDATE year. A year in ``swept`` (swept with every reply parsed) merges
-    as a complete catalog (absence proves deletion); any other shard that receives
-    a row (another year's sweep, or a year with a parse skip) merges incompletely,
-    so nothing in it is dropped or tombstoned.
-    Returns how many shards were merged.
+    INTERNALDATE year. Every shard a ``searched`` span covers, or that receives a row,
+    is merged. A prior row the sweep did not see is gone only when it is dated inside a
+    ``proven`` span (one swept with every reply read); only under ``delete`` is it
+    marked deleted or dropped (`manifest.merge_catalog`), and otherwise it is kept
+    untouched. Returns how many shards were merged, and the ids of the rows that are
+    new, changed and gone (`Diff`), which a dry run lists without writing.
     """
     prior: dict[int, Shard] = read_shards(store_dir)
     rows: dict[str, Row] = {}
@@ -461,78 +515,103 @@ def _merge_observed(
         year = year_of.get(key, datetime.fromisoformat(str(obs["date"])).year)
         by_year.setdefault(year, {})[key] = cast(Row, obs)  # `_sent` popped: a row
 
-    touched = sorted(swept | set(by_year))
+    def proves(row: Row) -> bool:
+        return _dated_in(row, proven)
+
+    diff: Diff = {"new": [], "changed": [], "gone": []}
+    touched = sorted(_years(searched) | set(by_year))
     for year in touched:
-        observed_year = by_year.get(year, {})
+        before, seen = prior.get(year, {}), by_year.get(year, {})
+        new = [id_ for id_ in seen if id_ not in before]
+        changed = [
+            id_
+            for id_, row in seen.items()
+            if id_ in before and _changed(before[id_], row)
+        ]
+        gone = [id_ for id_, row in before.items() if id_ not in seen and proves(row)]
+        diff["new"] += new
+        diff["changed"] += changed
+        diff["gone"] += gone
+        # A count of 0 is left off the line, as `catalog.end` leaves its own.
+        n_new, n_changed, n_gone = (len(ids) or None for ids in (new, changed, gone))
         if dry_run:
             logger.info(
                 "[dry-run] %s: %s row(s)",
                 year,
-                len(observed_year),
+                len(seen),
                 extra=event(
-                    "catalog.year", year=year, observed=len(observed_year), dry_run=True
+                    "catalog.year",
+                    year=year,
+                    observed=len(seen),
+                    new=n_new,
+                    changed=n_changed,
+                    gone=n_gone,
+                    dry_run=True,
                 ),
             )
             continue
-        merged = merge_catalog(
-            prior.get(year, {}), observed_year, complete=year in swept
-        )
+        merged = merge_catalog(before, seen, proven=proves if delete else None)
         write_shard(shard_path(store_dir, year), merged)
         logger.info(
             "[catalog] %s: %s observed, %s in shard",
             year,
-            len(observed_year),
+            len(seen),
             len(merged),
             extra=event(
                 "catalog.year",
                 year=year,
-                observed=len(observed_year),
+                observed=len(seen),
                 in_shard=len(merged),
+                new=n_new,
+                changed=n_changed,
+                gone=n_gone,
             ),
         )
-    return len(touched)
+    return len(touched), diff
 
 
 # --- Top-level worker ----------------------------------------------------
 
 
-def sweep(  # pylint: disable=too-many-arguments
+def sweep(  # pylint: disable=too-many-arguments,too-many-locals
     *,
     store_dir: Path,
     credentials_path: Path,
     mailbox: str | None,
-    years: list[int] | None,
+    spans: list[Span] | None,
     dry_run: bool,
+    delete: bool = False,
     threads: int = DEFAULT_THREADS,
     messages_dir: Path | None = None,
     provider: Provider,
-) -> dict[str, int]:
-    """Run one inventory sweep, one worker (and IMAP connection) per year.
+) -> dict[str, object]:
+    """Run one inventory sweep, one worker (and IMAP connection) per span.
 
     Returns a stats dict for the CLI to print. Keys (`STAT_KEYS`): ``messages`` (rows
     written/counted), ``shards`` (year shards), ``removed`` (always 0;
     stale-shard removal is not yet implemented), ``parse_skips`` (FETCH
-    responses that could not be parsed into a row; a year with any merges as an
-    incomplete catalog, so no row in it is marked deleted or dropped),
-    ``label_misses`` (rows recorded with
+    responses that could not be parsed into a row; a span with any proves no row
+    gone), ``label_misses`` (rows recorded with
     ``labels: null``), ``boundary_drops`` (rows a worker discarded because
-    their UTC year belongs to the adjacent worker — expected, the widened
-    windows overlap by design).
+    their UTC date belongs to the adjacent worker — expected, the widened
+    windows overlap by design), ``new``, ``changed`` and ``gone`` (how many rows of each
+    `_merge_observed` found); and under ``dry_run`` their ids (``ids``).
 
     Credential *prompting* is the CLI layer's concern: the caller seeds
     imap.json before calling. Everything here runs strictly
     non-interactive — a missing/revoked credential raises `AuthError`
-    instead of blocking a worker thread on a prompt. A full sweep derives
-    the year range from the oldest message's UTC year through the current
-    UTC year (stale-shard removal outside that range is not yet implemented).
+    instead of blocking a worker thread on a prompt. ``spans`` None is a full sweep:
+    one span per year, from the oldest message's UTC year through the current UTC
+    year (stale-shard removal outside that range is not yet implemented); an empty
+    list sweeps nothing. Only under ``delete`` is a row the sweep proves gone marked
+    deleted or dropped.
     ``messages_dir`` lets keying tell a held ingest row (its ``.eml`` on disk),
     which a mailbox copy links to; without it no row counts as held. ``mailbox`` None
-    is the provider's all-mail folder. ``years`` None sweeps the full range; an empty
-    list sweeps nothing.
+    is the provider's all-mail folder.
     """
-    if years is not None:
-        targets = sorted(set(years))
-        if not targets:  # no year named: nothing to sweep, never the whole mailbox
+    if spans is not None:
+        targets = sorted(set(spans))
+        if not targets:  # no span named: nothing to sweep, never the whole mailbox
             return dict.fromkeys(STAT_KEYS, 0)
     else:
         conn = open_mailbox(
@@ -550,67 +629,78 @@ def sweep(  # pylint: disable=too-many-arguments
                 extra=event("catalog.discover", empty=True, dry_run=dry_run),
             )
             return dict.fromkeys(STAT_KEYS, 0)
-        targets = list(range(first, datetime.now(timezone.utc).year + 1))
+        targets = [
+            year_span(year)
+            for year in range(first, datetime.now(timezone.utc).year + 1)
+        ]
 
     workers = max(1, min(threads, len(targets)))
+    first_label, last_label = span_label(targets[0]), span_label(targets[-1])
     logger.info(
-        "[plan] %s year(s) %s..%s, %s thread(s)",
+        "[plan] %s span(s) %s, %s thread(s)",
         len(targets),
-        targets[0],
-        targets[-1],
+        first_label if len(targets) == 1 else f"{first_label}..{last_label}",
         workers,
         extra=event(
             "catalog.plan",
             years=len(targets),
-            first=targets[0],
-            last=targets[-1],
+            first=first_label,
+            last=last_label,
             threads=workers,
             dry_run=dry_run,
         ),
     )
 
-    per_year: list[dict[str, int]] = []
+    per_span: list[dict[str, int]] = []
     observed: list[dict[str, object]] = []
-    swept: set[int] = set()
+    proven: list[Span] = []
     failure: BaseException | None = None
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
             pool.submit(
-                _sweep_year,
+                _sweep_span,
                 credentials_path=credentials_path,
                 mailbox=mailbox,
-                year=year,
+                span=span,
                 provider=provider,
-            ): year
-            for year in targets
+            ): span
+            for span in targets
         }
         for future in as_completed(futures):
-            # A year that failed is logged, and the first is re-raised once the finished
-            # years are written; a BaseException that is no Exception is raised at once,
+            # A span that failed is logged, and the first is re-raised once the finished
+            # spans are written; a BaseException that is no Exception is raised at once,
             # by `result()`. `exception()` is the future's stored answer, asked again.
             if isinstance(future.exception(), Exception):
-                caught(cast(Exception, future.exception()), year=futures[future])
+                caught(
+                    cast(Exception, future.exception()),
+                    year=span_label(futures[future]),
+                )
                 failure = failure or future.exception()
                 continue
             rows, stats = future.result()
             observed.extend(rows)
-            per_year.append(stats)
+            per_span.append(stats)
             if not stats["parse_skips"]:  # an unparsed reply proves no absence
-                swept.add(futures[future])
-    shards = _merge_observed(
+                proven.append(futures[future])
+    shards, diff = _merge_observed(
         store_dir=store_dir,
         messages_dir=messages_dir,
         observed=observed,
-        swept=swept,
+        searched=targets,
+        proven=proven,
+        delete=delete,
         dry_run=dry_run,
         provider=provider,
     )
     if failure is not None:
         raise failure
 
-    totals = dict.fromkeys(STAT_KEYS, 0)
-    for stats in per_year:
+    totals: dict[str, object] = dict.fromkeys(STAT_KEYS, 0)
+    for stats in per_span:
         for key in STAT_KEYS:
-            totals[key] += stats[key]
+            totals[key] = cast(int, totals[key]) + stats[key]
     totals["shards"] = shards
+    totals.update({kind: len(ids) for kind, ids in diff.items()})
+    if dry_run:
+        totals["ids"] = diff
     return totals

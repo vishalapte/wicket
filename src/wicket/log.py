@@ -95,7 +95,15 @@ EVENTS: dict[str, tuple[str, ...]] = {
         "threads",
         "dry_run",
     ),  # root.lib.catalog
-    "catalog.year": ("year", "observed", "in_shard", "dry_run"),  # root.lib.catalog
+    "catalog.year": (  # root.lib.catalog
+        "year",
+        "observed",
+        "in_shard",
+        "new",
+        "changed",
+        "gone",
+        "dry_run",
+    ),
     "catalog.discover": ("empty", "dry_run"),  # root.lib.catalog
     "catalog.end": ("parse_skips", "label_misses", "dry_run"),  # api (warning)
     # staged: added copies excluded excluded_lists excluded_senders refused
@@ -114,7 +122,6 @@ EVENTS: dict[str, tuple[str, ...]] = {
     # outcome=refused|unrecognized|unreadable; file is a staged name only, never a --src
     # file's name, which is often the message's subject. api (warning).
     "ingest.file": ("file", "outcome", "error", "dry_run"),
-    "ingest.route": ("forced", "reason", "dry_run"),  # api (warning)
     "ingest.busy": ("lock_pid", "left"),  # api (warning; account= the busy store)
     "halt.set": ("cause",),  # auth, account log
     "halt.clear": (),  # auth, account log

@@ -39,9 +39,8 @@ folder:
   `log/<account>.log`; no IMAP.
 
 The two IMAP verbs are **read-only on the mailbox by design**: they `SELECT` it
-read-only and never send, delete, or modify mail. `ingest` reads no mailbox; it
-does move an ingested `.eml` out of its *source folder* to `~/.Trash` once the
-message is durably archived (`--no-delete` opts out) — a move, never an unlink.
+read-only and never send, delete, or modify mail. `ingest` reads no mailbox; what it
+does with the files it reads is stated once, in the repo README's `ingest` section.
 
 ## Provider status
 
@@ -102,10 +101,11 @@ to its mount point would leave mail in plaintext underneath it.
    `~/.config/wicket/accounts/<account>/imap.json`, through the link (mode `0600`):
 
    ```
-   .venv/bin/python -m wicket catalog --dry-run
+   .venv/bin/python -m wicket catalog --full --dry-run
    ```
 
-   Drop `--dry-run` to write the manifest. No browser flow, no consent screen.
+   Drop `--dry-run` to write the manifest. Later runs with no flag sweep the last
+   30 days, and mark a gone message deleted only under `--delete`. No browser flow, no consent screen.
 
 Run `wicket <verb> --help` (or `python -m wicket <verb> --help`) for each
 verb's full flag set.

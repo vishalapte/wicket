@@ -40,7 +40,7 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `root/lib/renderer/plaintext.py`, and the api calls the same formatters for
     a run that halts or skips a busy store partway, so its summary is said once.
     The events a run logs beyond its request's end (`ingest.end`, `ingest.file`,
-    `ingest.route`, `catalog.end`, fetch's run events) are `root/lib/events.py`'s,
+    `catalog.end`, fetch's run events) are `root/lib/events.py`'s,
     called by the api.
     `report` is read-only (no IMAP, no credentials).
   - `wicket/{alias,store}/`: racecar CLI nouns (`__main__.py` face → `api.py`
@@ -140,7 +140,7 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `fetch` appends `Provider.exclude_list` to every search and `ingest` skips the
     mail (`Target.excluded`), while `catalog` records the whole mailbox.
     `catalog` and `ingest` write a row's `list_id` (its `List-Id`, absent when
-    none: a fact, never the decision). A fifth, `excluded_senders.json` (`{"*" |
+    none: a fact, never the decision). A fifth, `excluded-senders.json` (`{"*" |
     account: [{"domain", "subject"?}]}`, hand-written), is read by
     `wicket.exclusions` too: `fetch` drops a match in planning by its `From:` and
     `Subject:` (`FetchRun.excluded_senders`), `ingest` skips it, `catalog`
@@ -164,7 +164,7 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     api as arguments, so the worker reads no config file and no directory
     listing of its own. `maps.py` (shared) is generic on purpose: one
     `{primary: [items]}` engine serves the four maps the nouns edit, since they
-    share that shape (`excluded_senders.json` is hand-written and not among
+    share that shape (`excluded-senders.json` is hand-written and not among
     them); validation is the readers' `parse_*` rules, not here.
 - **Import direction** is checked by `[tool.importlinter]` in `pyproject.toml`,
   the one statement of the layers: faces over apis over workers over the shared

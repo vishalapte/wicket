@@ -4,7 +4,7 @@
 ``"*"`` is every account (owner, 2026-10-29). fetch leaves an excluded list out of every
 search; ingest skips its mail and leaves the file where it is; catalog and ingest record
 each row's ``list_id``, and report leaves out a row whose list is on the map. The ingest
-and report tables run each case on ``excluded_senders.json`` too, whose rules exclude by
+and report tables run each case on ``excluded-senders.json`` too, whose rules exclude by
 sender. No test reaches the network.
 """
 

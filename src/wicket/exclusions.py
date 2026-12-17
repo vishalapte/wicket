@@ -10,7 +10,7 @@ else. ``fetch`` leaves an excluded list out of every search; ``ingest`` skips it
 ``catalog`` records the whole mailbox. `wicket.exclude` writes the map, through
 `parse_excluded_lists`, the rule this module reads it by.
 
-The fifth map, ``excluded_senders.json``, names senders the same way, keyed the same way:
+The fifth map, ``excluded-senders.json``, names senders the same way, keyed the same way:
 ``{"*": [{"domain": "anthropic.com", "subject": "secure link"}], "<account>": [...]}``. A
 message matches a rule when its sender's domain is the rule's domain or a subdomain of
 it, and, when the rule names a ``subject``, its Subject holds that text in any case
@@ -148,7 +148,7 @@ ExcludedSenders = dict[str, list[SenderRule]]
 
 
 def excluded_senders_path(mail_root: Path | None = None) -> Path:
-    """The senders map's file (``<mail-root>/excluded_senders.json``; `env.map_path`)."""
+    """The senders map's file (``<mail-root>/excluded-senders.json``; `env.map_path`)."""
     return map_path(EXCLUDED_SENDERS_ENV_VAR, EXCLUDED_SENDERS_FILENAME, mail_root)
 
 

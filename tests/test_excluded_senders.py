@@ -1,6 +1,6 @@
 """Sender exclusions: the map, the match, and fetch consuming it.
 
-``excluded_senders.json`` at the mail root holds ``{"*": [rule], "<account>": [rule]}``, a
+``excluded-senders.json`` at the mail root holds ``{"*": [rule], "<account>": [rule]}``, a
 rule being ``{"domain": D, "subject": S}`` with ``subject`` optional. A message matches
 when its sender's domain is D or a subdomain of it and, when S is given, its Subject holds
 S in any case. fetch does not download a match, ingest skips it and leaves its file where
@@ -85,9 +85,9 @@ def test_a_malformed_map_refuses(raw: object) -> None:
 
 
 def test_bad_json_names_its_file(tmp_path: Path) -> None:
-    path = tmp_path / "excluded_senders.json"
+    path = tmp_path / "excluded-senders.json"
     path.write_text('{"*": [{"domain": "example.net",}]}', encoding="utf-8")
-    with pytest.raises(BadMap, match="excluded_senders.json"):
+    with pytest.raises(BadMap, match="excluded-senders.json"):
         load_excluded_senders(path, ["you@example.com"])
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -13,7 +13,7 @@ import wicket.__main__ as root
 from wicket import env, errors
 from wicket.manifest import message_file, read_shard, shard_path, write_shard
 from wicket.message import message_date, message_stem
-from wicket.provider import GMAIL
+from wicket.provider import last_start, year_span
 from wicket.records import Row
 from wicket.root import api as root_api
 from wicket.root.api import (
@@ -114,7 +114,7 @@ def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
     acct = "you@gmail.com"
     (tmp_path / acct).mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
-    (tmp_path / "excluded_senders.json").write_text(
+    (tmp_path / "excluded-senders.json").write_text(
         json.dumps({"*": [{"domain": "example.net"}]})
     )
     (tmp_path / "excluded-lists.json").write_text(
@@ -568,67 +568,17 @@ def test_fetch_wires_query_and_paths(
     assert seen["creds_path"] == creds
 
 
-def test_sweep_years_incremental_full_and_explicit(tmp_path: Path) -> None:
-    store = tmp_path / "manifest"
-    # first run (empty store) -> None, so lib.sweep derives the full range
-    assert root_api._sweep_years(store, root_api.CatalogOptions()) is None
-
-    write_shard(
-        shard_path(store, 2023),
-        {"a@x": {"id": "a@x", "date": "2023-01-01T00:00:00+00:00"}},
-    )
-    write_shard(
-        shard_path(store, 2025),
-        {"b@x": {"id": "b@x", "date": "2025-01-01T00:00:00+00:00"}},
-    )
-    now = datetime.now(timezone.utc).year
-
-    # incremental default: latest shard year through the current UTC year
-    assert root_api._sweep_years(store, root_api.CatalogOptions()) == list(
-        range(2025, now + 1)
-    )
-    # --full forces a complete sweep (None lets the worker derive the range)
-    assert root_api._sweep_years(store, root_api.CatalogOptions(full=True)) is None
-    # explicit years win over both
-    assert root_api._sweep_years(store, root_api.CatalogOptions(years=[2024])) == [2024]
-
-
-def test_a_future_shard_does_not_turn_incremental_catalog_into_a_full_sweep(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A shard past this year (a future ``Date:``) still leaves this year to sweep.
-
-    An empty list would read in `sweep` as no years given: it would ask the server for
-    its first year and sweep every year since.
-    """
-    store = tmp_path / "manifest"
-    write_shard(
-        shard_path(store, 2099),
-        {"a@x": {"id": "a@x", "date": "2099-01-01T00:00:00+00:00"}},
-    )
-    now = datetime.now(timezone.utc).year
-    years = root_api._sweep_years(store, root_api.CatalogOptions())
-    assert years == [now]
-
-    swept: list[int] = []
-
-    def opened(*_a: object, **_kw: object) -> None:
-        raise AssertionError("sweep asked the mailbox for its first year")
-
-    def sweep_year(
-        *, year: int, **_kw: object
-    ) -> tuple[list[dict[str, object]], dict[str, int]]:
-        swept.append(year)
-        return [], dict.fromkeys(catalog_lib.STAT_KEYS, 0)
-
-    monkeypatch.setattr(catalog_lib, "open_mailbox", opened)
-    monkeypatch.setattr(catalog_lib, "_sweep_year", sweep_year)
-    catalog_lib.sweep(
-        store_dir=store,
-        credentials_path=tmp_path / "imap.json",
-        mailbox=None,
-        years=years,
-        dry_run=False,
-        provider=GMAIL,
-    )
-    assert swept == [now]
+def test_what_catalog_sweeps() -> None:
+    """With no --last, --years or --full a catalog sweeps the last 30 days through
+    today, in UTC, from the first day `provider.last_start` names; --full lets
+    `lib.sweep` derive every year; --years sweeps those."""
+    today = datetime.now(timezone.utc).date()
+    tomorrow = date.fromordinal(today.toordinal() + 1)
+    assert root_api._spans(root_api.CatalogOptions()) == [
+        (date.fromordinal(today.toordinal() - 30), tomorrow)
+    ]
+    assert root_api._spans(root_api.CatalogOptions(last="3m")) == [
+        (last_start("3m", today), tomorrow)
+    ]
+    assert root_api._spans(root_api.CatalogOptions(full=True)) is None
+    assert root_api._spans(root_api.CatalogOptions(years=[2024])) == [year_span(2024)]

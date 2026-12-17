@@ -67,9 +67,8 @@ mailbox owns, and topical grouping of mailbox-owned mail is a *view*
   accept it as a CLI argument.
 - **Read-only IMAP is a hard invariant.** `SELECT` is always read-only; these
   tools must never gain send/flag/modify/delete capability. This is about the
-  *mailbox*. `ingest` does move an ingested `.eml` out of its **source folder** to
-  `~/.Trash` once the message is durably archived (`--no-delete` opts out) — a
-  local folder is not a mailbox, and it is a move, never an unlink.
+  *mailbox*. What `ingest` does with the files it reads (a `--src` file moves to
+  Trash, a staged copy is deleted) is stated once, in README.md's `ingest` section.
 - **Never create a store.** A destination (the mail root, an account, a bucket) is
   made by an explicit owner `mkdir`, never inferred by a verb. A mistyped
   `--mail-account` must be a hard error, and an absent mail root must **fail closed**:

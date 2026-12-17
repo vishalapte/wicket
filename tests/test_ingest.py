@@ -29,9 +29,7 @@ from wicket.message import message_stem
 from wicket.records import Row
 from wicket.root import api as root_api
 from wicket.root.lib.ingest import (
-    ParsedMessage,
     Target,
-    check_account_matches,
     ingest_folder,
     ingest_routed,
 )
@@ -64,13 +62,6 @@ def _target(
         account=account,
         labels=labels,
     )
-
-
-def _parsed(folder: Path) -> list[ParsedMessage]:
-    from wicket.root.lib.ingest import _dedup_folder
-
-    messages, *_ = _dedup_folder(sorted(folder.glob("*.eml")))
-    return messages
 
 
 Write = Callable[[Path], object]  # writes a folder's .eml files
@@ -130,92 +121,21 @@ def _route_for(routes: dict[str, str]) -> AccountFor:
 ROUTES = {"ikea.com": "shopping", "*.thuma.co": "shopping", "shopping": "shopping"}
 
 
-# --- the account guard ----------------------------------------------------
+# --- a named store -------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("write", "target", "live", "leader", "not_said"),
-    [
-        # Names the account that actually owns it; the advice is the code's fix.
-        pytest.param(
-            _letters(WORK, WORK, ME),
-            ME,
-            None,
-            WORK,
-            "Re-run",
-            id="another-account-leads",
-        ),
-        pytest.param(_letters(WORK, ME, ME), ME, None, None, None, id="target-leads"),
-        # Addressed to a burner, so the naive read is "not for you@gmail.com at all";
-        # the alias map says otherwise, and the guard must not fire.
-        pytest.param(
-            _letters("burner@duck.com", "burner@duck.com"),
-            ME,
-            None,
-            None,
-            None,
-            id="burner",
-        ),
-        pytest.param(_letters("x@acme.com", cc=WORK), ME, None, WORK, None, id="cc"),
-        # Nothing to compare against: the map cannot say this folder is misdirected.
-        pytest.param(
-            _letters("stranger@nowhere.com"),
-            ME,
-            set(),
-            None,
-            None,
-            id="no-known-recipient",
-        ),
-        # The bucket leads the tally two to one, but a mailbox took part, so ME owns it.
-        pytest.param(
-            _shop_thread, ME, None, None, None, id="bucket-vs-mailbox-target-me"
-        ),
-        # The bucket's count is not a contender.
-        pytest.param(
-            _shop_thread,
-            "shopping",
-            None,
-            ME,
-            "shopping (",
-            id="bucket-vs-mailbox-target-bucket",
-        ),
-    ],
-)
-def test_the_guard(
-    *,
-    tmp_path: Path,
-    write: Write,
-    target: str,
-    live: set[str] | None,
-    leader: str | None,
-    not_said: str | None,
-) -> None:
-    write(tmp_path)
-    complaint = check_account_matches(_parsed(tmp_path), target, _account_for(live))
-    if leader is None:
-        assert complaint is None
-        return
-    assert complaint is not None
-    assert leader in str(complaint)
-    assert complaint.facts == {"leader": leader}  # the fix's <leader>
-    if not_said is not None:
-        assert not_said not in str(complaint)
-
-
-def test_ingest_folder_refuses_a_mismatch_and_force_overrides(tmp_path: Path) -> None:
+def test_ingest_folder_files_into_the_named_store(tmp_path: Path) -> None:
+    """Owner, 2026-12-14: an explicit --mail-account is obeyed. A folder plainly
+    addressed to another account still files into the store the owner named."""
     src = tmp_path / "src"
-    eml(src, "a", frm="them@acme.com", to="work@corp.com")
+    eml(src, "a", frm="them@acme.com", to=WORK)
     target = _target(tmp_path)
 
-    with pytest.raises(ValueError, match="account mismatch"):
-        ingest_folder(src=src, target=target, account_for=_account_for())
-    assert not target.messages_dir.exists()  # refused before anything was written
+    stats = ingest_folder(src=src, target=target)
 
-    stats = ingest_folder(
-        src=src, target=target, account_for=_account_for(), force=True
-    )
     assert stats["added"] == 1
-    assert stats["warning"]  # forced, but the complaint is still surfaced
+    assert "warning" not in stats
+    assert len(list(target.messages_dir.rglob("*.eml"))) == 1
 
 
 # --- additivity (the property the whole verb rests on) --------------------
@@ -230,11 +150,11 @@ def test_a_re_run_counts_what_it_skipped(tmp_path: Path) -> None:
     eml(src, "b", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
 
-    first = ingest_folder(src=src, target=target, account_for=_account_for())
+    first = ingest_folder(src=src, target=target)
     assert (first["added"], first["skipped"]) == (2, 0)
 
     eml(src, "c", frm="them@acme.com", to=ME)
-    again = ingest_folder(src=src, target=target, account_for=_account_for())
+    again = ingest_folder(src=src, target=target)
     assert (again["unique"], again["added"], again["skipped"]) == (3, 1, 2)
 
 
@@ -242,9 +162,7 @@ def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to=ME)
 
-    stats = ingest_folder(
-        src=src, target=_target(tmp_path), account_for=_account_for(), dry_run=True
-    )
+    stats = ingest_folder(src=src, target=_target(tmp_path), dry_run=True)
     assert stats["added"] == 1
     filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
     assert list(filed) == ["2026/07"]  # a dry run still reports what it would file
@@ -281,7 +199,7 @@ def test_an_observed_row_gets_the_file_and_keeps_its_observation(
     target = _target(tmp_path)
     _observed(target, 2025)  # catalog's shard (INTERNALDATE), not the Date header's
 
-    stats = ingest_folder(src=src, target=target, account_for=_account_for())
+    stats = ingest_folder(src=src, target=target)
     assert (stats["added"], stats["skipped"]) == (1, 0)
     row = read_shard(shard_path(target.store_dir, 2025))["a@test"]
     assert row["downloaded"] is True
@@ -298,12 +216,12 @@ def test_a_row_whose_file_is_gone_is_restored_at_its_stem(tmp_path: Path) -> Non
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
-    ingest_folder(src=src, target=target, account_for=_account_for())
+    ingest_folder(src=src, target=target)
     row = load_store(target.store_dir)["a@test"]
     held = message_files(target.messages_dir)[str(row["stem"])]
     held.unlink()
 
-    again = ingest_folder(src=src, target=target, account_for=_account_for())
+    again = ingest_folder(src=src, target=target)
     assert again["added"] == 1
     assert held.is_file()  # the same messages/YYYY/MM/<stem>.eml
     assert load_store(target.store_dir)["a@test"] == row
@@ -313,10 +231,10 @@ def test_an_id_held_in_either_shard_is_skipped(tmp_path: Path) -> None:
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
-    ingest_folder(src=src, target=target, account_for=_account_for())
+    ingest_folder(src=src, target=target)
     _observed(target, 2027)  # a later shard's unarchived copy wins the id map
 
-    again = ingest_folder(src=src, target=target, account_for=_account_for())
+    again = ingest_folder(src=src, target=target)
     assert (again["added"], again["skipped"]) == (0, 1)
     assert len(list(target.messages_dir.rglob("*.eml"))) == 1  # no second copy
 
@@ -335,7 +253,7 @@ def test_a_reply_to_a_colon_id_joins_its_thread(tmp_path: Path) -> None:
         "Date: Mon, 06 Jul 2026 10:00:00 +0000\nSubject: Re: q\n\nbody\n",
         encoding="utf-8",
     )
-    ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
+    ingest_folder(src=src, target=_target(tmp_path))
     rows = load_store(_target(tmp_path).store_dir)
     assert rows["r@gmail.com"]["thread_id"] == rows["urn:x:1@acme.com"]["thread_id"]
 
@@ -428,7 +346,7 @@ def test_a_reply_filed_by_a_later_run_joins_its_thread(
                 targets={a: _target(root, account=a) for a in ACCOUNTS},
                 account_for=_account_for(),
             )
-        return ingest_folder(src=src, target=_target(root), account_for=_account_for())
+        return ingest_folder(src=src, target=_target(root))
 
     eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
     file(tmp_path / "src")
@@ -484,8 +402,6 @@ def test_an_unrouted_message_a_store_holds_is_trashed(
     ingest_folder(
         src=first,
         target=_target(tmp_path / "mail", account=ME),
-        account_for=_account_for(),
-        force=True,
     )
     src = tmp_path / "src"
     eml(src, "known", frm="them@acme.com", to="stranger@nowhere.com")
@@ -617,9 +533,7 @@ def test_a_second_file_under_one_message_id(
     _reused(src, "b", subject, body)
     target = _target(tmp_path)
 
-    stats = ingest_folder(
-        src=src, target=target, account_for=_account_for(), to_trash=True
-    )
+    stats = ingest_folder(src=src, target=target, to_trash=True)
     assert (stats["added"], stats["dup"], stats["trashed"]) == counts
     assert len(message_files(target.messages_dir)) == 1
     kept, reused = left  # the files left in the folder, and the reused ids reported
@@ -655,7 +569,7 @@ def test_src_may_be_one_eml_file(tmp_path: Path) -> None:
     # The common case: one message dragged out of a client, not a whole export.
     one = eml(tmp_path / "src", "a", frm="them@acme.com", to=ME)
 
-    stats = ingest_folder(src=one, target=_target(tmp_path), account_for=_account_for())
+    stats = ingest_folder(src=one, target=_target(tmp_path))
     assert stats["files"] == 1
     assert stats["added"] == 1
     assert len(message_files(tmp_path / ME / "messages")) == 1
@@ -685,7 +599,7 @@ def test_a_src_that_is_no_eml_is_refused(
         src.write_bytes(content)
 
     with pytest.raises(error, match=match):
-        ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
+        ingest_folder(src=src, target=_target(tmp_path))
 
 
 # --- tags (--tag -> labels) -----------------------------------------------
@@ -701,7 +615,6 @@ def test_tags_become_labels(tmp_path: Path, labels: list[str] | None) -> None:
     ingest_folder(
         src=src,
         target=_target(tmp_path, labels=labels),
-        account_for=_account_for(),
     )
     rows = list(load_store(tmp_path / ME / "manifest").values())
     assert len(rows) == 1
@@ -716,7 +629,7 @@ def test_filed_lists_filenames_grouped_by_directory(tmp_path: Path) -> None:
     eml(src, "a", frm="them@acme.com", to=ME)
     eml(src, "b", frm="them@acme.com", to=ME)
 
-    stats = ingest_folder(src=src, target=_target(tmp_path), account_for=_account_for())
+    stats = ingest_folder(src=src, target=_target(tmp_path))
     filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
     assert list(filed) == ["2026/07"]  # one messages/ month directory
     names = filed["2026/07"]

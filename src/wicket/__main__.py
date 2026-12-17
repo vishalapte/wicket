@@ -98,6 +98,8 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         mail_account=args.mail_account,
         years=args.years,
         full=args.full,
+        last=args.last,
+        delete=args.delete,
         mailbox=args.mailbox,
         store_dir=args.store_dir,
         state_dir=args.state_dir,
@@ -116,7 +118,6 @@ def _cmd_fetch(args: argparse.Namespace) -> int:
         last=args.last,
         years=args.years,
         limit=args.limit,
-        alias_file=args.alias_file,
         state_dir=args.state_dir,
         threads=args.threads,
         interactive=_interactive(args),
@@ -143,7 +144,6 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         staged=args.staged,
         tags=args.tag,
         no_delete=args.no_delete,
-        force=args.force,
         dry_run=args.dry_run,
     )
     return json_renderer.show(args, result, plaintext.print_ingest)
@@ -220,10 +220,25 @@ def parser() -> argparse.ArgumentParser:
     p_catalog.add_argument(
         "--years",
         default=None,
-        help="Comma-separated INTERNALDATE years, e.g. 2025,2026. Only these "
-        "years' shards are replaced. A year after the current UTC year is "
-        "refused, exit 2. Omit to sweep incrementally from the "
-        "latest year in the manifest; pass --full for a complete re-sweep.",
+        help="Comma-separated INTERNALDATE years, e.g. 2025,2026: sweep only these. "
+        "A year after the current UTC year is refused, exit 2. At most one of "
+        "--last, --years and --full, else exit 2.",
+    )
+    p_catalog.add_argument(
+        "--last",
+        metavar="AGE",
+        default=None,
+        help="Sweep the messages of the last AGE: N then d, m or y (7d, 3m, 1y), "
+        "counted back from today in UTC. The default, with no --last, --years or "
+        "--full, is 30d.",
+    )
+    p_catalog.add_argument(
+        "--delete",
+        action="store_true",
+        help="Also mark deleted (or drop, if never downloaded) each row the sweep "
+        "proves gone from the mailbox: one dated inside a span swept with every "
+        "reply read. Without it catalog only adds and updates rows. Never removes "
+        "an .eml.",
     )
     p_catalog.add_argument(
         "--threads",
@@ -235,15 +250,14 @@ def parser() -> argparse.ArgumentParser:
     p_catalog.add_argument(
         "--dry-run",
         action="store_true",
-        help="Sweep and report per-year counts; write nothing.",
+        help="Sweep and list the ids of the rows that would be new, changed and "
+        "gone (gone: what --delete would mark); write nothing.",
     )
     p_catalog.add_argument(
         "--full",
         action="store_true",
-        help="Re-sweep every year from the oldest message through now, not just "
-        "from the latest year in the manifest. The incremental default assumes "
-        "the past does not change; use --full to rebuild or after deleting old "
-        "mail.",
+        help="Sweep every year from the oldest message through now: to build a "
+        "new store, or with --delete after deleting old mail.",
     )
     _non_interactive(p_catalog)
     p_catalog.set_defaults(func=_cmd_catalog)
@@ -305,16 +319,6 @@ def parser() -> argparse.ArgumentParser:
         f"automatically. Default: ${ACCOUNT_ENV_VAR}, else the only account folder.",
     )
     p_fetch.add_argument(
-        "--alias-file",
-        type=Path,
-        default=None,
-        help="JSON file of domain aliases, shape "
-        '{"primary.com": ["alias1.com", "alias2.com"]}. '
-        "Search expands to include aliases; a domain filter folds to the "
-        "primary. Default: <mail-root>/domain-aliases.json (silently "
-        "skipped if absent).",
-    )
-    p_fetch.add_argument(
         "--max",
         type=int,
         default=None,
@@ -363,7 +367,7 @@ def parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="Every message ANY store holds that this bucket claims (travel, "
         "shopping), grouped by store. A view, not a location: mail owned by a "
-        "mailbox stays in that mailbox's store. Ignores --mail-account.",
+        "mailbox stays in that mailbox's store. With --mail-account, exits 2.",
     )
     view.add_argument(
         "--by-year",
@@ -371,7 +375,7 @@ def parser() -> argparse.ArgumentParser:
         help="One row per account (a folder in ~/.config/wicket/accounts), one column "
         "per year: messages local/not local. A row excluded (yours, or an excluded "
         "list) is in neither count, nor is a message deleted before it was downloaded. "
-        "Ignores --mail-account.",
+        "With --mail-account, exits 2.",
     )
     p_report.add_argument(
         "--mail-account",
@@ -420,8 +424,7 @@ def parser() -> argparse.ArgumentParser:
         help="Send every thread to this one account, instead of routing each to "
         "the account it was addressed to. A destination, NOT a filter: it does "
         "not select which messages are ingested, so naming the wrong one files "
-        "the whole folder into the wrong store (refused unless --force). Omit it "
-        "to route.",
+        "the whole folder into that store. Omit it to route.",
     )
     p_ingest.add_argument(
         "--tag",
@@ -436,13 +439,6 @@ def parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="Parse and report what would be added; write nothing.",
-    )
-    p_ingest.add_argument(
-        "--force",
-        action="store_true",
-        help="Ingest even when the source is addressed to a different account "
-        "than --mail-account. Refused by default: --mail-account names the "
-        "destination store, it does not filter the source.",
     )
     p_ingest.add_argument(
         "--no-delete",
