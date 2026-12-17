@@ -673,7 +673,7 @@ def test_fetch_reconciles_as_the_account_not_the_login(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An account folder named for its store logs in as another address (Fastmail's
-    vishalapte@fastmail.com files into vishal@enine.com): reconcile's *you* is the
+    login@fastmail.com files into you@enine.com): reconcile's *you* is the
     account, as ingest --staged has it."""
     (tmp_path / "mail" / "you@enine.com").mkdir(parents=True)
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")

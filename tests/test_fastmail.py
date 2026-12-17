@@ -126,7 +126,7 @@ def _imap(fake: FakeFastmail) -> imaplib.IMAP4_SSL:
 
 @pytest.fixture(name="account")
 def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The vishal@enine.com shape: an account folder named for its store, linked into
+    """The you@enine.com shape: an account folder named for its store, linked into
     ``fastmail/<login>/``; a store of that name."""
     mail_root(tmp_path, monkeypatch, ME)
     return link_account(tmp_path, ME, provider="fastmail", login=LOGIN)

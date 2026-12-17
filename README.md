@@ -481,7 +481,7 @@ file writes it):
 
 ```
 python -m wicket.exclude create --list made-of-meat.googlegroups.com --apply
-python -m wicket.exclude create --list news.example.org --mail-account vishal@enine.com --apply
+python -m wicket.exclude create --list news.example.org --mail-account you@enine.com --apply
 python -m wicket.exclude list
 python -m wicket.exclude delete --list made-of-meat.googlegroups.com --apply
 ```
@@ -651,7 +651,7 @@ the login is the `email` in `imap.json`, so a Fastmail login can file into a sto
 another name:
 
 ```
-~/.config/wicket/accounts/vishal@enine.com/imap.json -> ~/.config/fastmail/vishalapte@fastmail.com/imap.json
+~/.config/wicket/accounts/you@enine.com/imap.json -> ~/.config/fastmail/login@fastmail.com/imap.json
 ```
 
 | | Gmail | Fastmail |
