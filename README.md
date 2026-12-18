@@ -101,9 +101,10 @@ list. Of the five owner-authored maps below, four are edited through three **nou
 each its own module: `python -m wicket.alias <list|create|update|delete>`,
 `python -m wicket.store <list|create|delete>` and `python -m wicket.exclude
 <list|create|delete>`; `excluded-senders.json` is edited by hand. A fourth noun,
-`python -m wicket.halt <list|set|clear>`, operates the HALT (below), and a fifth,
+`python -m wicket.halt <list|set|clear>`, operates the HALT (below), a fifth,
 `python -m wicket.account <list|create|delete>`, an account's folder in
-`~/.config/wicket/accounts`.
+`~/.config/wicket/accounts`, and a sixth, `python -m wicket.summary refresh`, rewrites
+each account's `summary.txt`, which a plain `wicket report` reads.
 
 | Verb | What it does |
 |---|---|
@@ -116,6 +117,7 @@ each its own module: `python -m wicket.alias <list|create|update|delete>`,
 | `python -m wicket.exclude` | Edit `excluded-lists.json`: the mailing lists never fetched or filed. No IMAP. |
 | `python -m wicket.halt` | List, set or clear an account's HALT, each set and clear logged. No IMAP. |
 | `python -m wicket.account` | List, create or delete an account: a folder `~/.config/wicket/accounts/<name>/` holding an `imap.json` link. No IMAP, no mail root. |
+| `python -m wicket.summary refresh` | Rewrite each account's `summary.txt` whole, from its manifest and `messages/`: the counts and the newest message file. No IMAP; never creates a store. |
 
 Each message's state is on its manifest row: two booleans, `deleted` and
 `downloaded`, and `excluded`, a decided removal with its reason. The design is recorded in
@@ -283,14 +285,19 @@ their summary on stderr with the refusal.
 
 **`wicket report`** gives read-only summaries over the manifest (no IMAP, no credentials).
 With no flag, one row per account (a folder in `~/.config/wicket/accounts`, with or without
-an `imap.json`, so an account whose mail is only ever ingested is listed too): downloaded,
-excluded, not downloaded, their total and last download, with a total row. Excluded is a row you
-excluded or one on an excluded list; not downloaded is neither downloaded nor deleted, so a message
-the server deleted before it was downloaded is in no column. Last download is when the newest
-`.eml` in the account's `messages/` or `staging/` was written (its file time), `YYYY-MM-DD HH:MM` in
-local time, blank when there is none; the total row shows the latest. A message filed by `ingest`
-is written when it is filed, and one from `ingest --src` counts too. With `--mail-account`, that
-account's one-screen summary.
+an `imap.json`, so an account whose mail is only ever ingested is listed too), read from the
+account's `summary.txt` alone, with a total row, then a blank line and the footnotes, in columns: as of (when the
+summary was written), account, last downloaded (when the newest `.eml` in the account's
+`messages/` was written), then downloaded, excluded, deleted, other and total (every message
+catalog has recorded, the manifest's rows; the other four add up to it). Each row is in exactly one of four states: excluded (a row you
+excluded, or one on an excluded list or from an excluded sender), else downloaded, else
+deleted (the server deleted it before it was downloaded), else other (not downloaded). Times
+are `YYYY-MM-DD HH:MM` in local time. The newest file's path is in `--json` (`last_message`),
+not in the table. The five count columns share one width, with comma-separated thousands.
+`python -m wicket.summary refresh` writes every summary; the hourly cron jobs run it (see
+[Scheduled jobs](#scheduled-jobs)). An account with no summary shows blank cells and the
+command that writes one. With `--mail-account`, that account's one-screen summary, read from
+the manifest.
 
 | Flag | Meaning |
 |---|---|
@@ -356,6 +363,36 @@ the message is filed; each header they could not parse is logged (`wicket.caught
 
 The run summary lists each filed `.eml` grouped by its directory (`YYYY/MM/`), so you
 can see exactly what landed where, and every second copy whose `Subject` differs.
+
+**`python -m wicket.summary refresh`** rewrites `<mail-root>/<store>/summary.txt` whole for
+every account folder whose store exists, six `key=value` lines: `cataloged`, `downloaded`,
+`excluded`, `deleted_on_server`, then `last_downloaded` (UTC ISO-8601) and `last_message`
+(an absolute path), both empty when `messages/` holds no `.eml`. An account with no store
+gets none. It takes no store lock: a refresh that races an ingest is set right by the next.
+
+### Scheduled jobs
+
+Each job is one script in `scripts/cron/`, its schedule in its `# schedule:` header, in the
+form meridian's jobs take. `make cron` writes a crontab line for each job switched on in
+`~/.config/wicket/config` (`<job> = on`; anything else is off), between the repo's own
+markers (`scripts/schedule_jobs.sh`); `make cron-list` prints what it would write. Every job
+appends its output to `~/.local/state/wicket/cron.log` and exits non-zero when it failed; no
+job sends mail.
+
+| Job | Schedule | What it does |
+|---|---|---|
+| `fetch_last2d` | hourly at :00 | `scripts/fetch_accounts.sh --last 2d`, then `python -m wicket.summary refresh`. |
+| `fetch_full` | daily at 07:30 | `scripts/fetch_accounts.sh`, then `python -m wicket.summary refresh`. |
+| `summary` | hourly at :40 | `python -m wicket.summary refresh`. |
+| `snapshot` | hourly at :50 | `scripts/data_snapshot.py --apply`: commit every change under the mail root, one commit per local day, then `git gc --auto`. |
+
+`scripts/fetch_accounts.sh` clears every HALT older than 720 minutes, then for each account
+runs `fetch --non-interactive` with its arguments and `ingest --staged`, logging `cron.run`
+and `cron.exit` to `wicket.log`; one account's failure does not stop the next. The snapshot
+keeps one commit per day by amending its own commit for today (marked by the trailer
+`Snapshot: hourly`); it never rewrites a commit you made or one a remote holds, and refuses
+mid-merge or on a detached HEAD. The mail root's `.gitignore` keeps every `.eml`, and each
+store's `manifest/.lock`, out of git.
 
 ## Settings
 
@@ -535,6 +572,7 @@ writes are the **halt dir** and the **log dir**, which hold no mail:
 |---|---|
 | `<mail-root>/<store>/manifest/YYYY.jsonl` | The year-sharded manifest, one JSON row per message (identity, observation, and settlement fields), oldest `date` (UTC) first and the newest last; a tie goes in `id` order. Override with `--store-dir`. |
 | `<mail-root>/<store>/manifest/.lock` | The store's lock, held by the one process writing it; it names that process's pid. |
+| `<mail-root>/<store>/summary.txt` | The store's counts and newest message file, written whole by `python -m wicket.summary refresh`; a plain `wicket report` reads only these. |
 | `<mail-root>/<store>/messages/YYYY/MM/<stem>.eml` | Filed messages, one file per message, named by its stem and filed under its own month; never moved. Written only by `ingest`. |
 | `<mail-root>/<store>/staging/<thread-id>/<msgid>@<INTERNALDATE>.eml` | What `fetch` got and `ingest --staged` has not yet filed. |
 | `<mail-root>/.duplicates/<store>/<label>/YYYY-MM/<msgid>.eml` | Copies of mail the store already holds. Never unlinked; `fetch` counts them as got. |
@@ -735,6 +773,8 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.exclude create   [subcommand] OK
     python -m wicket.exclude delete   [subcommand] OK
     python -m wicket.exclude list   [subcommand] OK
+  python -m wicket.summary   [Pattern 3 (leaf)] OK
+    python -m wicket.summary refresh   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK

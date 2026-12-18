@@ -54,6 +54,7 @@ REVIEWED = Counter(
         ("provider.py", "_unstage"): 1,  # not a staged name
         ("root/api.py", "catalog_root"): 1,  # NotLinked: a no-op, by the owner's rule
         ("root/api.py", "fetch_root"): 1,  # NotLinked: a no-op, by the owner's rule
+        ("root/lib/report.py", "read_summary"): 1,  # no summary.txt: none written yet
     }
 )
 

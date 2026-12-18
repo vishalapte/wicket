@@ -61,7 +61,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Iterator, cast
+from typing import Any, Iterator, cast
 
 import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.auth import AuthError, Halted, load_credentials
@@ -77,7 +77,6 @@ from wicket.env import (
     DEFAULT_THREADS,
     NotLinked,
     StoreBusy,
-    account_dirs,
     account_folders,
     account_of,
     known_accounts,
@@ -90,19 +89,11 @@ from wicket.env import (
     resolve_staging_dir,
     resolve_state_dir,
     resolve_store_dir,
+    resolve_summary_path,
     store_lock,
 )
 from wicket.errors import ApiError, refusals, refused, refusing
-from wicket.exclusions import (
-    Excluded,
-    excluded_for,
-    excluded_lists_path,
-    excluded_senders_path,
-    is_excluded,
-    load_excluded_lists,
-    load_excluded_senders,
-    senders_for,
-)
+from wicket.exclusions import account_excluded, is_excluded
 from wicket.filing import AccountFor, build_domain_query
 from wicket.log import event, set_process_account
 from wicket.manifest import (
@@ -142,7 +133,6 @@ from .lib.renderer.plaintext import (
     staged_lines,
 )
 from .lib.results import (
-    AccountCounts,
     AccountsView,
     AccountYears,
     BucketStore,
@@ -195,24 +185,29 @@ def _resolve(account: str | None) -> str:
 def report(account: str | None = None) -> dict[str, int]:
     """One-screen counts for ``account``'s manifest (messages, held, addresses).
 
-    Each report reads the excluded-lists and excluded-senders maps (`_excluded`), so a
-    row on an excluded list or from an excluded sender is left out; a malformed map
+    Each report reads the excluded-lists and excluded-senders maps
+    (`exclusions.account_excluded`), so a row on an excluded list or from an excluded
+    sender is left out; a malformed map
     raises ``ValueError``, as it does for fetch.
     """
     resolved = resolve_account(account)
-    return report_lib.summary(resolve_store_dir(resolved), _excluded(resolved))
+    return report_lib.summary(resolve_store_dir(resolved), account_excluded(resolved))
 
 
 def sender_counts(account: str | None = None) -> list[tuple[str, int]]:
     """``(sender, count)`` for every From address, descending by count."""
     resolved = resolve_account(account)
-    return report_lib.sender_counts(resolve_store_dir(resolved), _excluded(resolved))
+    return report_lib.sender_counts(
+        resolve_store_dir(resolved), account_excluded(resolved)
+    )
 
 
 def all_addresses(account: str | None = None) -> list[str]:
     """Every distinct address seen in From or To, sorted."""
     resolved = resolve_account(account)
-    return report_lib.all_addresses(resolve_store_dir(resolved), _excluded(resolved))
+    return report_lib.all_addresses(
+        resolve_store_dir(resolved), account_excluded(resolved)
+    )
 
 
 def manifest(account: str | None = None) -> dict[str, Row]:
@@ -232,7 +227,7 @@ def bucket_rows(name: str) -> dict[str, list[tuple[str, Row]]]:
     found: dict[str, list[tuple[str, Row]]] = {}
     for account in sorted(known_accounts()):
         rows = report_lib.bucket_rows(
-            resolve_store_dir(account), name, routes, aliases, _excluded(account)
+            resolve_store_dir(account), name, routes, aliases, account_excluded(account)
         )
         if rows:
             found[account] = rows
@@ -347,21 +342,6 @@ def _search(
     return provider.raw_search(build_domain_query(names, domain_aliases))
 
 
-def _excluded(account: str, state_dir: Path | None = None) -> Excluded:
-    """The mailing lists and senders ``account`` never fetches or files
-    (`exclusions.excluded_for`, `exclusions.senders_for`).
-
-    Each map's keys are checked against the accounts dir this run resolves, so a
-    ``--state-dir`` run checks its own. A malformed map raises ``ValueError``.
-    """
-    accounts = [p.name for p in account_dirs(state_dir)]
-    lists = load_excluded_lists(excluded_lists_path(env.MAIL_ROOT), accounts)
-    senders = load_excluded_senders(excluded_senders_path(env.MAIL_ROOT), accounts)
-    return Excluded(
-        frozenset(excluded_for(account, lists)), tuple(senders_for(account, senders))
-    )
-
-
 def _summary(stats: dict[str, object]) -> dict[str, object]:
     """The run's closing event's fields: counts, and whether it halted (never the HALT's
     text)."""
@@ -405,7 +385,7 @@ def fetch(
     load_credentials(credentials_path, interactive=interactive)
     provider = provider_of(credentials_path)
     search = _search(options, provider, domain_aliases)
-    excluded = _excluded(resolved, options.state_dir)
+    excluded = account_excluded(resolved, options.state_dir)
     exclude: Search = ()
     for list_id in sorted(excluded.lists):
         exclude += provider.exclude_list(list_id)
@@ -465,7 +445,7 @@ def held_messages(
     matched field by field (`search.row_test`). A row is left out by the rule `report`
     uses (`exclusions.is_excluded`): marked ``excluded``, on a list in
     ``excluded-lists.json``, or from a sender in ``excluded-senders.json``, as the maps
-    say now (`_excluded`); a malformed map raises ``ValueError``, as it does for
+    say now (`exclusions.account_excluded`); a malformed map raises ``ValueError``, as it does for
     `report`. The file is found by the row's ``stem`` under ``messages/<its shard's
     year>/`` (`manifest.year_files`); a row with no file there is left out. The caller
     reads and parses the ``.eml``.
@@ -473,7 +453,7 @@ def held_messages(
     resolved = resolve_account(account)
     store = resolve_store_dir(resolved)
     find = year_files(resolve_messages_dir(resolved))
-    excluded = _excluded(resolved)
+    excluded = account_excluded(resolved)
     lines: Callable[[bytes], set[int] | None] = lambda _data: None
     keep_row: Callable[[Row], bool] = lambda _row: True
     if query is not None:
@@ -522,7 +502,7 @@ def _target(account: str, options: IngestOptions) -> Target:
         messages_dir=resolve_messages_dir(account),
         account=account,
         labels=list(options.tags) or None,
-        excluded=_excluded(account),
+        excluded=account_excluded(account),
     )
 
 
@@ -699,7 +679,7 @@ def _by_year_view() -> ByYearView:
     years: set[int] = set()
     for folder in account_folders():
         counts = report_lib.by_year(
-            resolve_store_dir(folder.name), _excluded(folder.name)
+            resolve_store_dir(folder.name), account_excluded(folder.name)
         )
         years.update(counts)
         rows.append(
@@ -723,40 +703,30 @@ def _by_year_view() -> ByYearView:
 
 def _accounts_view() -> AccountsView:
     """Every account (`account_folders`: a folder in ~/.config/wicket/accounts, with or
-    without imap.json): downloaded, excluded, not downloaded and their total, each row
-    sorted by `report_lib.row_state`, and its last download (`report_lib.last_download`
-    over its messages/ and staging)."""
-    rows: list[AccountCounts] = []
+    without imap.json), as its summary.txt says (`report_lib.read_summary`, written by
+    `wicket.summary refresh`); not downloaded is cataloged less the other three. No
+    manifest is read and no message file listed."""
+    rows: list[dict[str, Any]] = []
     for folder in account_folders():
-        counts = report_lib.account_counts(
-            resolve_store_dir(folder.name), _excluded(folder.name)
+        found = report_lib.read_summary(resolve_summary_path(folder.name)) or {}
+        row: dict[str, Any] = {"account": folder.name}
+        row.update({key: found.get(key) for key in (*report_lib.SUMMARY_KEYS, "as_of")})
+        row["not_downloaded"] = (
+            found["cataloged"] - sum(found[key] for key in report_lib.COUNT_KEYS[1:])
+            if found
+            else None
         )
-        rows.append(
-            {
-                "account": folder.name,
-                "downloaded": counts["downloaded"],
-                "excluded": counts["excluded"],
-                "not_downloaded": counts["not_downloaded"],
-                "total": sum(counts.values()),
-                "last_download": report_lib.last_download(
-                    [
-                        resolve_messages_dir(folder.name),
-                        resolve_staging_dir(folder.name),
-                    ]
-                ),
-            }
-        )
-    counted = ("downloaded", "excluded", "not_downloaded", "total")
+        rows.append(row)
+    totals = {
+        key: sum(row[key] or 0 for row in rows)
+        for key in (*report_lib.COUNT_KEYS, "not_downloaded")
+    }
+    last = max(
+        (row["last_downloaded"] for row in rows if row["last_downloaded"]), default=None
+    )
     return cast(
         AccountsView,
-        {
-            "accounts": rows,
-            **{k: sum(cast(dict[str, int], row)[k] for row in rows) for k in counted},
-            "last_download": max(
-                (row["last_download"] for row in rows if row["last_download"]),
-                default=None,
-            ),
-        },
+        {"accounts": rows, **totals, "last_downloaded": last},
     )
 
 

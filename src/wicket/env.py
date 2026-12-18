@@ -139,6 +139,9 @@ LOCK_FILENAME = ".lock"
 # a staged body sits in the vault beside the archive it is bound for.
 STAGING_DIRNAME = "staging"
 
+# A store's counts and newest file, rewritten whole by `wicket.summary refresh`.
+SUMMARY_FILENAME = "summary.txt"
+
 # The one home for duplicate copies, at the mail root: <mail root>/.duplicates/<store>/
 # <path>. Dotted, so it is no store (`known_accounts` skips it), and never unlinked.
 DUPLICATES_DIRNAME = ".duplicates"
@@ -573,6 +576,15 @@ def resolve_staging_dir(account: str) -> Path:
     here.
     """
     return MAIL_ROOT / normalize_account(account) / STAGING_DIRNAME
+
+
+def resolve_summary_path(account: str) -> Path:
+    """Per-store summary (``<mail-root>/<store>/summary.txt``): its counts and newest file.
+
+    The one home for this path: `wicket.summary` writes it, and `report` with no view
+    reads it (`report.read_summary`). Never created here.
+    """
+    return MAIL_ROOT / normalize_account(account) / SUMMARY_FILENAME
 
 
 def resolve_duplicates_dir(account: str) -> Path:

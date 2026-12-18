@@ -317,12 +317,14 @@ def test_report_without_the_flag_counts_every_account(
     monkeypatch.setenv(env.ACCOUNT_ENV_VAR, "a@x.com")  # the table still shows
     code, out, err = run_cli(root.main, ["report"])
     assert (code, err) == (0, "")
-    assert [line.split()[0] for line in out.splitlines()] == [
-        "account",
+    *table, _gap, _heading, _deleted, _other, _total, hint = out.splitlines()
+    assert [line.split()[0] for line in table] == [
+        "as",  # as of: neither account has a summary, so the cell is blank
         "a@x.com",
         "b@y.com",
         "total",
     ]
+    assert hint.endswith("python -m wicket.summary refresh")
 
 
 @pytest.mark.parametrize("argv", [["report"], ["report", "--by-year"]])
@@ -338,7 +340,7 @@ def test_report_lists_a_folder_without_imap_json(
     _account_folders(state, "ingested@y.com", ".hidden", credential=False)
     code, out, err = run_cli(root.main, argv)
     assert (code, err) == (0, "")
-    rows = [line.split()[0] for line in out.splitlines()]
+    rows = [line.split()[0] for line in out.splitlines() if line]
     assert "a@x.com" in rows and "ingested@y.com" in rows
     assert ".hidden" not in rows
     assert [p.name for p in env.account_dirs()] == ["a@x.com"]

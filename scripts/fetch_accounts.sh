@@ -1,22 +1,13 @@
 #!/bin/bash
-# wicket cron job (owner, 2026-10-28). Clears every HALT older than 720 minutes, then for each
-# account runs fetch with this script's arguments, then ingest --staged. Each step appends
-# cron.run and cron.exit to wicket.log in wicket's line shape; wicket logs its own events there.
-# wicket's stdout and stderr go to /dev/null.
-# The crontab calls it twice: hourly with --last 2d, and daily at 07:30 with no arguments.
-
-# This run's switch, a `name = on` line in ~/.config/wicket/config. Anything else is off:
-# no file, no line, an empty value. An off run does nothing and is not a failure.
-case "$*" in
-  "")          switch=fetch_full ;;
-  "--last 2d") switch=fetch_last2d ;;
-  *) echo "cronjob.sh: no switch for arguments: $*" >&2; exit 2 ;;
-esac
-value=$(sed -n "s/^[[:space:]]*$switch[[:space:]]*=[[:space:]]*//p" "$HOME/.config/wicket/config" 2>/dev/null | tail -1)
-[ "${value%"${value##*[![:space:]]}"}" = on ] || exit 0
+# Fetch every account (owner, 2026-10-28), run by scripts/cron/fetch_last2d.sh and
+# fetch_full.sh. Clears every HALT older than 720 minutes, then for each account runs fetch
+# with this script's arguments, then ingest --staged. Each step appends cron.run and cron.exit
+# to wicket.log in wicket's line shape; wicket logs its own events there. wicket's stdout and
+# stderr go to /dev/null. One account's failed fetch or ingest does not stop the next
+# account; the script exits 1 when any step failed, else 0.
 
 export SSL_CERT_FILE=/etc/ssl/cert.pem
-cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1  # the repo this script sits in
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1  # the repo this script sits in
 WICKET_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/wicket/log/wicket.log"
 
 value() {  # a logfmt value: quoted when it holds a space, =, " or a control character
@@ -46,12 +37,18 @@ log() {  # log ACCOUNT|- EVENT [KEY VALUE]...; an empty value is left out
 log - cron.run verb "halt clear" args "--all --min 720"
 .venv/bin/python -m wicket.halt clear --all --min 720 >/dev/null 2>&1
 log - cron.exit verb "halt clear" code $?
+failed=0
 for f in "$HOME"/.config/wicket/accounts/*/imap.json; do
   d=$(dirname "$f"); a=${d##*/}
   log "$a" cron.run verb fetch args "$*"
   /usr/bin/caffeinate -i .venv/bin/python -m wicket fetch --mail-account "$a" --non-interactive "$@" >/dev/null 2>&1
-  log "$a" cron.exit verb fetch code $?
+  code=$?
+  log "$a" cron.exit verb fetch code $code
+  [ $code -eq 0 ] || failed=1
   log "$a" cron.run verb "ingest --staged"
   .venv/bin/python -m wicket ingest --staged --mail-account "$a" >/dev/null 2>&1
-  log "$a" cron.exit verb "ingest --staged" code $?
+  code=$?
+  log "$a" cron.exit verb "ingest --staged" code $code
+  [ $code -eq 0 ] || failed=1
 done
+exit $failed

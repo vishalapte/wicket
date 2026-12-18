@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from wicket.domains import canonical_domain, route_of
 from wicket.exclusions import NOTHING, Excluded, is_excluded
-from wicket.manifest import load_store, read_shard, store_shards
+from wicket.manifest import load_store, read_shard, store_shards, write_atomic
 from wicket.message import addresses
 from wicket.records import Row
 
@@ -86,21 +86,22 @@ def summary(store_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
     }
 
 
-def row_state(row: Row, excluded: Excluded) -> str | None:
-    """Which count a row is in: ``excluded``, ``downloaded``, ``not_downloaded``, or none.
+def row_state(row: Row, excluded: Excluded) -> str:
+    """Which count a row is in: ``excluded``, ``downloaded``, ``deleted_on_server`` or
+    ``not_downloaded``, exactly one.
 
     The one rule `by_year` and `account_counts` sort by. Excluded (`exclusions.is_excluded`)
-    wins; then a ``downloaded`` row (an only copy included); then a row not ``deleted``.
-    A message the server deleted before it was downloaded is in none: it is an update to
-    the catalog, not mail to get.
+    wins; then a ``downloaded`` row (an only copy included); then a row the server
+    ``deleted`` before it was downloaded, which is an update to the catalog, not mail to
+    get; then the rest, not downloaded.
     """
     if is_excluded(row, excluded):
         return "excluded"
     if row.get("downloaded"):
         return "downloaded"
-    if not row.get("deleted"):
-        return "not_downloaded"
-    return None
+    if row.get("deleted"):
+        return "deleted_on_server"
+    return "not_downloaded"
 
 
 def by_year(
@@ -129,33 +130,79 @@ def by_year(
     return {year: (cell[0], cell[1]) for year, cell in sorted(cells.items())}
 
 
+# summary.txt's lines, in order: four counts, then the newest message file's time and path.
+COUNT_KEYS = ("cataloged", "downloaded", "excluded", "deleted_on_server")
+SUMMARY_KEYS = (*COUNT_KEYS, "last_downloaded", "last_message")
+
+
 def account_counts(store_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
-    """``{downloaded, excluded, not_downloaded}`` for one store, each row by `row_state`."""
-    counts = Counter(row_state(row, excluded) for row in load_store(store_dir).values())
+    """``{cataloged, downloaded, excluded, deleted_on_server}`` for one store: every row,
+    then each row by `row_state`. Not downloaded is the rest."""
+    rows = load_store(store_dir).values()
+    counts = Counter(row_state(row, excluded) for row in rows)
     return {
+        "cataloged": len(rows),
         "downloaded": counts["downloaded"],
         "excluded": counts["excluded"],
-        "not_downloaded": counts["not_downloaded"],
+        "deleted_on_server": counts["deleted_on_server"],
     }
 
 
-def last_download(dirs: Iterable[Path]) -> str | None:
-    """When the newest ``.eml`` under ``dirs`` was written (its mtime), as
-    ``YYYY-MM-DD HH:MM`` in local time; None when they hold none. A dir that does not
-    exist holds none."""
+def last_download(messages_dir: Path) -> tuple[str, str] | None:
+    """The newest ``.eml`` under ``messages_dir``: its mtime (when it was written) as UTC
+    ISO-8601, and its absolute path; None when it holds none, or does not exist."""
     newest = max(
         (
-            os.stat(os.path.join(folder, name)).st_mtime
-            for directory in dirs
-            for folder, _, names in os.walk(directory)
-            for name in names
-            if name.endswith(".eml")
+            (os.stat(path).st_mtime, path)
+            for folder, _, names in os.walk(messages_dir)
+            for path in (os.path.join(folder, name) for name in names)
+            if path.endswith(".eml")
         ),
         default=None,
     )
     if newest is None:
         return None
-    return datetime.fromtimestamp(newest).strftime("%Y-%m-%d %H:%M")
+    when = datetime.fromtimestamp(newest[0], timezone.utc).isoformat(timespec="seconds")
+    return when, os.path.abspath(newest[1])
+
+
+def write_summary(
+    path: Path, counts: dict[str, int], last: tuple[str, str] | None
+) -> None:
+    """Replace ``path`` with one ``key=value`` line per `SUMMARY_KEYS`, whole (an atomic
+    rename). A store with no message file leaves the last two values empty."""
+    values: dict[str, object] = {**counts}
+    values["last_downloaded"], values["last_message"] = last or ("", "")
+    text = "".join(f"{key}={values[key]}\n" for key in SUMMARY_KEYS)
+    write_atomic(path, text.encode("utf-8"), 0o600)
+
+
+def read_summary(path: Path) -> dict[str, Any] | None:
+    """``path``'s values by `SUMMARY_KEYS`, the counts as ints and an empty value as None,
+    and ``as_of``, the file's mtime as UTC ISO-8601; None when there is no file.
+
+    A file missing a key, or with a count that is not a number, raises ``ValueError``.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+        mtime = path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+    pairs = dict(line.partition("=")[::2] for line in text.splitlines() if line)
+    missing = [key for key in SUMMARY_KEYS if key not in pairs]
+    if missing:
+        raise ValueError(f"{path} has no {', '.join(missing)}")
+    values: dict[str, Any] = {}
+    for key in COUNT_KEYS:
+        if not pairs[key].isdigit():
+            raise ValueError(f"{path}: {key}={pairs[key]!r} is not a count")
+        values[key] = int(pairs[key])
+    for key in ("last_downloaded", "last_message"):
+        values[key] = pairs[key] or None
+    values["as_of"] = datetime.fromtimestamp(mtime, timezone.utc).isoformat(
+        timespec="seconds"
+    )
+    return values
 
 
 def bucket_rows(

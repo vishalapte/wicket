@@ -36,6 +36,7 @@ from wicket.env import (
     EXCLUDED_SENDERS_ENV_VAR,
     EXCLUDED_SENDERS_FILENAME,
     BadMap,
+    account_dirs,
     map_path,
     normalize_account,
     read_json_map,
@@ -232,6 +233,21 @@ class Excluded(NamedTuple):
 
 
 NOTHING = Excluded()
+
+
+def account_excluded(account: str, state_dir: Path | None = None) -> Excluded:
+    """The mailing lists and senders ``account`` never fetches or files
+    (`excluded_for`, `senders_for`), as the two maps at the mail root say now.
+
+    Each map's keys are checked against the accounts dir this run resolves, so a
+    ``--state-dir`` run checks its own. A malformed map raises ``ValueError``.
+    """
+    accounts = [p.name for p in account_dirs(state_dir)]
+    lists = load_excluded_lists(excluded_lists_path(), accounts)
+    senders = load_excluded_senders(excluded_senders_path(), accounts)
+    return Excluded(
+        frozenset(excluded_for(account, lists)), tuple(senders_for(account, senders))
+    )
 
 
 def is_excluded(row: Mapping[str, object], excluded: Excluded) -> bool:

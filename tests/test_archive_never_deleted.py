@@ -46,7 +46,7 @@ REVIEWED = Counter(
     {
         ("account/api.py", "delete_account"): 2,  # the account's imap.json link
         ("auth.py", "clear_halt"): 1,  # the HALT file
-        ("manifest.py", "_write_atomic"): 2,  # its own temp file, renamed into place
+        ("manifest.py", "write_atomic"): 2,  # its own temp file, renamed into place
         ("manifest.py", "_write_temp"): 1,  # its own temp file, on a failed write
         ("manifest.py", "write_eml"): 1,  # its temp file's second name, once linked
         ("maps.py", "write_maps"): 2,  # a map file, and its temp file

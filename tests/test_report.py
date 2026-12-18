@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+
+import pytest
 
 from wicket.exclusions import Excluded
 from wicket.manifest import shard_path, write_shard
@@ -15,8 +17,10 @@ from wicket.root.lib.report import (
     bucket_rows,
     by_year,
     last_download,
+    read_summary,
     sender_counts,
     summary,
+    write_summary,
 )
 
 
@@ -198,7 +202,7 @@ def test_account_counts_sorts_each_row_once(tmp_path: Path) -> None:
                 "id": "3@x",
                 "date": "2025-01-01T00:00:00+00:00",
                 "deleted": True,
-            },  # gone before download: none
+            },  # gone before download: deleted on the server
             "4@x": {
                 "id": "4@x",
                 "date": "2025-01-01T00:00:00+00:00",
@@ -233,10 +237,11 @@ def test_account_counts_sorts_each_row_once(tmp_path: Path) -> None:
         },
     )
     assert account_counts(tmp_path, Excluded(frozenset({"news.example.com"}))) == {
+        "cataloged": 7,  # 6@x once
         "downloaded": 3,
         "excluded": 2,
-        "not_downloaded": 1,
-    }
+        "deleted_on_server": 1,
+    }  # not downloaded is the rest: 2@x
     years = by_year(tmp_path, Excluded(frozenset({"news.example.com"})))
     assert years == {2025: (1, 1), 2026: (2, 0)}  # per shard; a later shard wins
     assert sum(local for local, _ in years.values()) == 3  # the same rule
@@ -249,17 +254,73 @@ def _file(path: Path, when: datetime) -> None:
     os.utime(path, (when.timestamp(), when.timestamp()))
 
 
-def test_last_download_is_the_newest_eml_in_local_time(tmp_path: Path) -> None:
-    messages, staging = tmp_path / "messages", tmp_path / "staging"
+def test_last_download_is_the_newest_eml_in_messages(tmp_path: Path) -> None:
+    messages = tmp_path / "messages"
+    newest = messages / "2026" / "10" / "0123456789abcdef.eml"
     _file(
-        messages / "2026" / "10" / "0123456789abcdef.eml", datetime(2026, 10, 30, 9, 5)
+        messages / "2025" / "01" / "fedcba9876543210.eml",
+        datetime(2025, 1, 2, 3, 4, tzinfo=timezone.utc),
     )
-    _file(staging / "t1" / "2@x@20261103.eml", datetime(2026, 11, 3, 17, 1))
-    _file(messages / "2026" / "notes.txt", datetime(2026, 12, 1, 0, 0))  # not .eml
-    assert last_download([messages, staging]) == "2026-11-03 17:01"
-    assert last_download([messages]) == "2026-10-30 09:05"
+    _file(newest, datetime(2026, 10, 30, 9, 5, tzinfo=timezone.utc))
+    _file(
+        messages / "2026" / "notes.txt", datetime(2026, 12, 1, tzinfo=timezone.utc)
+    )  # not .eml
+    _file(
+        tmp_path / "staging" / "t1" / "2@x@20261103.eml",
+        datetime(2026, 11, 3, tzinfo=timezone.utc),
+    )
+    assert last_download(messages) == ("2026-10-30T09:05:00+00:00", str(newest))
 
 
 def test_last_download_none_when_no_eml(tmp_path: Path) -> None:
     (tmp_path / "messages").mkdir()
-    assert last_download([tmp_path / "messages", tmp_path / "staging"]) is None
+    assert last_download(tmp_path / "messages") is None
+    assert last_download(tmp_path / "absent") is None
+
+
+COUNTS = {"cataloged": 9, "downloaded": 5, "excluded": 2, "deleted_on_server": 1}
+
+
+def test_a_summary_reads_back_what_was_written(tmp_path: Path) -> None:
+    path = tmp_path / "summary.txt"
+    write_summary(path, COUNTS, ("2026-10-30T09:05:00+00:00", "/m/a.eml"))
+    assert path.read_text() == (
+        "cataloged=9\ndownloaded=5\nexcluded=2\ndeleted_on_server=1\n"
+        "last_downloaded=2026-10-30T09:05:00+00:00\nlast_message=/m/a.eml\n"
+    )
+    assert path.stat().st_mode & 0o777 == 0o600
+    os.utime(path, (0, 86400))
+    assert read_summary(path) == {
+        **COUNTS,
+        "last_downloaded": "2026-10-30T09:05:00+00:00",
+        "last_message": "/m/a.eml",
+        "as_of": "1970-01-02T00:00:00+00:00",
+    }
+
+
+def test_a_summary_with_no_message_file_reads_none(tmp_path: Path) -> None:
+    path = tmp_path / "summary.txt"
+    write_summary(path, COUNTS, None)
+    found = read_summary(path)
+    assert found is not None
+    assert (found["last_downloaded"], found["last_message"]) == (None, None)
+
+
+def test_no_summary_file_reads_none(tmp_path: Path) -> None:
+    assert read_summary(tmp_path / "summary.txt") is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "cataloged=9\n",
+        "cataloged=x\ndownloaded=5\nexcluded=2\ndeleted_on_server=1\n"
+        "last_downloaded=\nlast_message=\n",
+    ],
+    ids=["missing_keys", "not_a_count"],
+)
+def test_a_malformed_summary_raises(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "summary.txt"
+    path.write_text(text)
+    with pytest.raises(ValueError):
+        read_summary(path)

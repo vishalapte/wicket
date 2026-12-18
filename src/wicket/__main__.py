@@ -80,6 +80,14 @@ def commands() -> list[tuple[str, str]]:
                 "(excluded-lists.json), for every account or one."
             ),
         ),
+        (
+            "summary",
+            (
+                "Each account's summary.txt (<mail-root>/<store>/summary.txt): its "
+                "manifest's counts and its newest message file, which a plain "
+                "`wicket report` reads."
+            ),
+        ),
     ]
 
 
@@ -346,8 +354,9 @@ def parser() -> argparse.ArgumentParser:
         "report",
         description=(
             "Read-only reports over the year-sharded manifest (no IMAP). With no "
-            "flag, one row per account: downloaded, excluded, not downloaded, total; "
-            "with --mail-account, that account's one-screen summary."
+            "flag, one row per account, read from its summary.txt (python -m "
+            "wicket.summary refresh writes it); with --mail-account, that account's "
+            "one-screen summary."
         ),
     )
     view = p_report.add_mutually_exclusive_group()

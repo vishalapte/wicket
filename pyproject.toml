@@ -149,13 +149,13 @@ exclude_lines = [
 root_package = "wicket"
 
 [[tool.importlinter.contracts]]
-name = "wicket layering (four verbs and five nouns over the shared store)"
+name = "wicket layering (four verbs and six nouns over the shared store)"
 type = "layers"
 layers = [
   "wicket.__main__",
-  "wicket.alias.__main__ | wicket.store.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__",
-  "wicket.root.api | wicket.alias.api | wicket.store.api | wicket.halt.api | wicket.account.api | wicket.exclude.api",
-  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.alias.lib | wicket.store.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib",
+  "wicket.alias.__main__ | wicket.store.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__ | wicket.summary.__main__",
+  "wicket.root.api | wicket.alias.api | wicket.store.api | wicket.halt.api | wicket.account.api | wicket.exclude.api | wicket.summary.api",
+  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.alias.lib | wicket.store.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib | wicket.summary.lib",
   "wicket.root.lib.ingest | wicket.root.lib.fetch_imap",
   "wicket.root.lib.results | wicket.root.options",
   "wicket.reconcile",

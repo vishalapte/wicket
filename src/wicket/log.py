@@ -143,8 +143,8 @@ EVENTS: dict[str, tuple[str, ...]] = {
     # A failure caught and gone past (`caught`, warning): the error's type, never its
     # text, and the wicket line it passed through.
     "wicket.caught": ("error", "at", "read", "year", "month"),
-    "cron.run": ("verb", "args"),  # scripts/cron/cronjob.sh
-    "cron.exit": ("verb", "code"),  # scripts/cron/cronjob.sh
+    "cron.run": ("verb", "args"),  # scripts/fetch_accounts.sh
+    "cron.exit": ("verb", "code"),  # scripts/fetch_accounts.sh
 }
 
 # The request a process is running, read by the formatter (its account, when a record

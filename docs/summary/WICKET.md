@@ -316,7 +316,7 @@ move files out of a local source folder, which is not a mailbox.
 **Working today:** Gmail and Fastmail behind `wicket.provider` — sweep, download
 into staging, offline reports — plus the one filer, ingest, with per-thread
 routing, buckets, the owner's maps, the trash-not-unlink rule, and the vault
-guard. Five nouns edit the maps, the HALT and the account folders.
+guard. Six nouns edit the maps, the HALT and the account folders, and rewrite each store's summary.
 Consumers read held messages
 through the library rather than through IMAP.
 

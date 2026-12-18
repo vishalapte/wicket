@@ -11,10 +11,10 @@ is printed or not (``--json``, or a caller of the api).
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import cast
 
 from ..results import (
-    AccountCounts,
     AccountsView,
     BucketView,
     BusyStore,
@@ -335,15 +335,19 @@ def _print_bucket(view: BucketView) -> None:
     )
 
 
-def _print_table(table: list[list[str]]) -> None:
-    """Rows of cells in aligned columns: the first left-justified, the rest right."""
+def _print_table(
+    table: list[list[str]], left: int = 1, equal: tuple[int, ...] = ()
+) -> None:
+    """Rows of cells in aligned columns: the first ``left`` left-justified, the rest right;
+    the columns ``equal`` names share one width, the widest of them."""
     widths = [max(len(line[i]) for line in table) for i in range(len(table[0]))]
+    shared = max((widths[i] for i in equal), default=0)
+    widths = [shared if i in equal else width for i, width in enumerate(widths)]
     for line in table:
-        first, *rest = line
         print(
             "  ".join(
-                [first.ljust(widths[0])]
-                + [cell.rjust(widths[i + 1]) for i, cell in enumerate(rest)]
+                cell.ljust(widths[i]) if i < left else cell.rjust(widths[i])
+                for i, cell in enumerate(line)
             ).rstrip()
         )
 
@@ -377,32 +381,63 @@ def _print_by_year(view: ByYearView) -> None:
     _print_table(table)
 
 
+def _local(iso: str | None) -> str:
+    """A UTC ISO-8601 time as local ``YYYY-MM-DD HH:MM``; blank for None."""
+    if not iso:
+        return ""
+    return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
+# The accounts table's count columns, each with its header; cataloged, their sum, last.
+_COUNTS = (
+    ("downloaded", "downloaded"),
+    ("excluded", "excluded"),
+    ("deleted_on_server", "deleted"),
+    ("not_downloaded", "other"),
+    ("cataloged", "total"),
+)
+
+
 def _print_accounts(view: AccountsView) -> None:
-    """Accounts in rows; downloaded, excluded, not downloaded, total and last download
-    in columns, a last download blank where there is none."""
-    table = [
-        [
-            "account",
-            "downloaded",
-            "excluded",
-            "not downloaded",
-            "total",
-            "last download",
-        ]
-    ]
-    total = cast(AccountCounts, {**view, "account": "total"})
-    for row in [*view["accounts"], total]:
+    """Accounts in rows, each its summary.txt: when it was written (as of), the newest
+    message file's time, and the counts, comma-separated in columns of one width, then
+    the totals and a footnote on the three renamed headers. An account with no summary
+    shows blank cells, and the command that writes one."""
+    table = [["as of", "account", "last downloaded", *(h for _, h in _COUNTS)]]
+    for row in view["accounts"]:
+        cells = cast(dict[str, object], row)
         table.append(
             [
+                _local(row["as_of"]),
                 row["account"],
-                str(row["downloaded"]),
-                str(row["excluded"]),
-                str(row["not_downloaded"]),
-                str(row["total"]),
-                row["last_download"] or "",
+                _local(row["last_downloaded"]),
+                *(
+                    "" if cells[key] is None else f"{cells[key]:,}"
+                    for key, _ in _COUNTS
+                ),
             ]
         )
-    _print_table(table)
+    totals = cast(dict[str, object], view)
+    table.append(
+        [
+            "",
+            "total",
+            _local(view["last_downloaded"]),
+            *(f"{totals[key]:,}" for key, _ in _COUNTS),
+        ]
+    )
+    _print_table(table, left=3, equal=tuple(range(3, 3 + len(_COUNTS))))
+    print()
+    print("Footnotes:")
+    print("  deleted: deleted on the server before it was downloaded")
+    print("  other: not downloaded")
+    print("  total: every message catalog has recorded (the other four add up to it)")
+    missing = sum(1 for row in view["accounts"] if row["as_of"] is None)
+    if missing:
+        print(
+            f"{missing} account(s) have no summary; write them with: "
+            "python -m wicket.summary refresh"
+        )
 
 
 def print_report(result: ReportRoot) -> None:

@@ -711,32 +711,6 @@ def _report(monkeypatch: pytest.MonkeyPatch, name: str, value: object) -> None:
             "total          12/3  100/0  112/3\n",
             id="by_year",
         ),
-        pytest.param(
-            ["report"],
-            {
-                "account_counts": {
-                    "downloaded": 2987,
-                    "excluded": 7,
-                    "not_downloaded": 254,
-                },
-                "last_download": "2026-11-03 17:01",
-            },
-            "account        downloaded  excluded  not downloaded  total     last download\n"
-            f"{ME}        2987         7             254   3248  2026-11-03 17:01\n"
-            "total                2987         7             254   3248  2026-11-03 17:01\n",
-            id="accounts",
-        ),
-        pytest.param(
-            ["report"],
-            {
-                "account_counts": {"downloaded": 0, "excluded": 0, "not_downloaded": 3},
-                "last_download": None,
-            },
-            "account        downloaded  excluded  not downloaded  total  last download\n"
-            f"{ME}           0         0               3      3\n"
-            "total                   0         0               3      3\n",
-            id="accounts_no_last_download",
-        ),
     ],
 )
 def test_report_renders_its_view(

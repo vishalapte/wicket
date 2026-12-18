@@ -21,3 +21,17 @@ include racecar.mk
 # --- project-specific targets ---
 # Otherwise stdlib-only with shape=src; racecar.mk's detected defaults
 # (SRC=src, LIB_PYPROJECT=pyproject.toml) are exactly right.
+
+# Each job in scripts/cron/ is scheduled only when its switch is on in the owner's settings
+# (`<job> = on` in ~/.config/wicket/config), so installing starts nothing. No job declares
+# `# cron:`, so racecar's install_cron.sh writes none, and scripts/schedule_jobs.sh writes
+# them in a block of its own (as meridian's Makefile does).
+.PHONY: cron-jobs cron-jobs-list
+cron-jobs:
+	bash scripts/schedule_jobs.sh
+
+cron-jobs-list:
+	@bash scripts/schedule_jobs.sh --dry-run
+
+cron: cron-jobs
+cron-list: cron-jobs-list

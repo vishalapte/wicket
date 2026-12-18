@@ -89,7 +89,7 @@ def write_eml(path: Path, raw: bytes) -> None:
     _fsync_dir(path.parent)
 
 
-def _write_atomic(path: Path, data: bytes, mode: int) -> None:
+def write_atomic(path: Path, data: bytes, mode: int) -> None:
     """Replace ``path`` with ``data`` so a crash leaves the old file or the new, whole.
 
     Renames a `_write_temp` file over ``path`` and fsyncs the directory. On any error
@@ -168,14 +168,14 @@ def write_shard(path: Path, rows: Shard) -> None:
     ``date`` go in ``id`` order. Every row's ``date`` must be UTC (`utc_date`), or
     nothing is written. Deterministic so an unchanged store rewrites
     byte-identically (idempotent). Private mailbox metadata, so the dir is `0700`
-    and the file `0600`. Written as `write_eml` writes (`_write_atomic`), so a
+    and the file `0600`. Written as `write_eml` writes (`write_atomic`), so a
     crash leaves the old shard or the new one, whole.
     """
     ordered = sorted(rows.items(), key=lambda item: (utc_date(item[1]), item[0]))
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     data = "".join(json.dumps(row, sort_keys=True) + "\n" for _id, row in ordered)
-    _write_atomic(path, data.encode("utf-8"), 0o600)
+    write_atomic(path, data.encode("utf-8"), 0o600)
 
 
 def store_shards(store_dir: Path) -> list[Path]:

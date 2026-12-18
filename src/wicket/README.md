@@ -1,5 +1,5 @@
 ---
-summary: The package's own orientation: the four verbs and five nouns, the layering contract, and how the modules divide the work.
+summary: The package's own orientation: the four verbs and six nouns, the layering contract, and how the modules divide the work.
 pnode: [../../README.md]
 bearing: record
 ---
@@ -8,9 +8,9 @@ bearing: record
 
 Personal mail tooling, no runtime dependencies (stdlib only). Four verbs: two
 read a mailbox over **IMAP with an app password** (no OAuth, no provider cloud
-project); the other two never touch a mailbox at all. Five nouns, each its own module:
-three edit the four maps the nouns write, one operates the HALT, and one an account's
-folder:
+project); the other two never touch a mailbox at all. Six nouns, each its own module:
+three edit the four maps the nouns write, one operates the HALT, one an account's
+folder, and one rewrites each store's summary.txt:
 
 - **`wicket catalog`**: observe the mailbox (headers only, never bodies) into
   a year-sharded manifest, recording what exists.
@@ -57,9 +57,9 @@ key-by-key divergence table.
 ```
 src/wicket/
   __main__.py        python -m wicket <verb>  (the root noun's command line: four
-                      verbs, --json on each; lists the five nouns)
-  alias/ store/ exclude/ halt/ account/
-                     the five nouns, each __main__.py face -> api.py -> lib/
+                      verbs, --json on each; lists the six nouns)
+  alias/ store/ exclude/ halt/ account/ summary/
+                     the six nouns, each __main__.py face -> api.py -> lib/
   auth.py            IMAP login + SELECT (app password), the HALT
   env.py             account / credential / store path resolution, IMAP host
   provider.py        what differs between Gmail and Fastmail

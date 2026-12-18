@@ -86,28 +86,34 @@ class ByYearView(TypedDict):
 
 
 class AccountCounts(TypedDict):
-    """One account's messages: downloaded, excluded, not downloaded, and their total,
-    and when the newest ``.eml`` in its ``messages/`` or staging was written
-    (``YYYY-MM-DD HH:MM``, local time; None when it holds none)."""
+    """One account's summary.txt (`report.read_summary`): its manifest rows (cataloged)
+    and how many are downloaded, excluded, deleted on the server before download, and
+    not downloaded (the rest); its newest message file's time (UTC ISO-8601) and path;
+    and ``as_of``, when the summary was written. Every value is None when the account
+    has no summary."""
 
     account: str
-    downloaded: int
-    excluded: int
-    not_downloaded: int
-    total: int
-    last_download: str | None
+    cataloged: int | None
+    downloaded: int | None
+    excluded: int | None
+    deleted_on_server: int | None
+    not_downloaded: int | None
+    last_downloaded: str | None
+    last_message: str | None
+    as_of: str | None
 
 
 class AccountsView(TypedDict):
-    """Every account's counts, and the totals across them; ``last_download`` is the
-    latest of the accounts'."""
+    """Every account's summary, and the totals across those that have one;
+    ``last_downloaded`` is the latest of the accounts'."""
 
     accounts: list[AccountCounts]
+    cataloged: int
     downloaded: int
     excluded: int
+    deleted_on_server: int
     not_downloaded: int
-    total: int
-    last_download: str | None
+    last_downloaded: str | None
 
 
 class CatalogIds(TypedDict):

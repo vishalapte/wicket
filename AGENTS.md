@@ -17,12 +17,14 @@ on the mailbox over IMAP; `report` (manifest summaries and bucket views, no IMAP
 and `ingest`, the only verb that files (`--staged`: what fetch got; `--src`: a local
 `.eml` export, routed per thread, for a mailbox IMAP cannot reach), writing each
 message once to `<store>/messages/YYYY/MM/<stem>.eml`. Every filing rule lives in
-`wicket.filing`. Five nouns: `python -m wicket.alias` and
+`wicket.filing`. Six nouns: `python -m wicket.alias` and
 `python -m wicket.store` edit three of the owner-authored maps,
 `python -m wicket.exclude` the fourth (mailing lists never fetched or filed),
 `python -m wicket.halt` lists, sets and clears an account's HALT (each logged), and
 `python -m wicket.account` lists, creates and deletes an account's folder in
-`~/.config/wicket/accounts` (it holds an `imap.json` link).
+`~/.config/wicket/accounts` (it holds an `imap.json` link), and
+`python -m wicket.summary refresh` rewrites each store's `summary.txt`, which a plain
+`report` reads. The cron jobs are `scripts/cron/*.sh`, scheduled by `make cron`.
 It was
 lifted out of `factotum`; its consumers (factotum, meridian) depend on it. Two
 providers, Gmail and Fastmail (`wicket.provider`), chosen by where an account's

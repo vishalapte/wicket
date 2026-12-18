@@ -176,6 +176,11 @@ external_surface:
       args: "{list,set,clear} [--mail-account | --all (exactly one, set/clear)] [--json]"
       behavior: List, set or clear an account's HALT through wicket.auth (write_halt, clear_halt), the one door, which logs every set and clear to log/<account>.log. A HALT is an empty, touched file that never expires (name = account, timestamp = when); set keeps a HALT in force; clear removes it; list reads names and timestamps. No IMAP.
       exit: "0 ok, 2 on a refused request / a name that is no address"
+    - verb: python -m wicket.summary
+      module: wicket.summary.__main__
+      args: "{refresh} [--json]"
+      behavior: Rewrite each account's <mail-root>/<store>/summary.txt whole, from its manifest and messages/ (cataloged, downloaded, excluded, deleted_on_server, then the newest message file's UTC time and path). An account with no store gets none; no store is created; no store lock is taken. A plain `wicket report` reads only these files. No IMAP.
+      exit: "0 ok, 2 when the mail root is absent or a map is malformed"
     - verb: python -m wicket.account
       module: wicket.account.__main__
       args: "{list,create <name> --config <folder>,delete <name>} [--apply | --dry-run] [--json]"
@@ -211,9 +216,27 @@ external_surface:
     - name: 'install_system_deps.sh'
       path: 'scripts/install_system_deps.sh'
       purpose: 'Install system dependencies that cannot be pip-installed (called by make system-deps)'
-    - name: 'cronjob.sh'
-      path: 'scripts/cron/cronjob.sh'
-      purpose: 'The cron job: clear old HALTs, then fetch and ingest --staged for every account, when its switch in ~/.config/wicket/config is on'
+    - name: 'fetch_accounts.sh'
+      path: 'scripts/fetch_accounts.sh'
+      purpose: 'Clear old HALTs, then fetch and ingest --staged for every account; run by the fetch_last2d and fetch_full cron jobs'
+    - name: 'schedule_jobs.sh'
+      path: 'scripts/schedule_jobs.sh'
+      purpose: 'Write the crontab lines of the scripts/cron/ jobs switched on in ~/.config/wicket/config (make cron)'
+    - name: 'data_snapshot.py'
+      path: 'scripts/data_snapshot.py'
+      purpose: 'Commit the mail root, one commit per local day; .eml files excluded by its .gitignore'
+    - name: 'fetch_last2d.sh'
+      path: 'scripts/cron/fetch_last2d.sh'
+      purpose: 'Cron job, hourly: fetch_accounts.sh --last 2d, then wicket.summary refresh'
+    - name: 'fetch_full.sh'
+      path: 'scripts/cron/fetch_full.sh'
+      purpose: 'Cron job, daily 07:30: fetch_accounts.sh, then wicket.summary refresh'
+    - name: 'summary.sh'
+      path: 'scripts/cron/summary.sh'
+      purpose: 'Cron job, hourly at :40: wicket.summary refresh'
+    - name: 'snapshot.sh'
+      path: 'scripts/cron/snapshot.sh'
+      purpose: 'Cron job, hourly at :50: data_snapshot.py --apply'
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind
@@ -234,8 +257,8 @@ inventory:
         glob: src/wicket/*/__main__.py
         id_format: "python -m wicket.{parent}"
   - kind: verb-package
-    describes: One package under src/wicket/ with its own api -- the root noun (the four root verbs' api) and the alias, store, halt, account and exclude nouns.
-    members: [account, alias, exclude, halt, root, store]
+    describes: One package under src/wicket/ with its own api -- the root noun (the four root verbs' api) and the alias, store, halt, account, exclude and summary nouns.
+    members: [account, alias, exclude, halt, root, store, summary]
     sources:
       - match: path
         glob: src/wicket/*/api.py
@@ -314,7 +337,7 @@ Sibling local packages: factotum and meridian are *consumers* of wicket, not dep
 
 ### §2.1 Runtime
 
-One runtime: a **CLI, and the library beneath it**. There is no server and no daemon. The one scheduled job is `scripts/cron/cronjob.sh`, which the owner's crontab runs to fetch and ingest every account (it is why `--non-interactive` exists).
+One runtime: a **CLI, and the library beneath it**. There is no server and no daemon. The scheduled jobs are `scripts/cron/*.sh`, which `make cron` puts in the owner's crontab: two fetch and ingest every account (it is why `--non-interactive` exists), one rewrites each store's `summary.txt`, and one commits the mail root.
 
 | Entry point | Form |
 |---|---|
