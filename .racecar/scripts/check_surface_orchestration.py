@@ -5,7 +5,7 @@ One library is exposed through thin surfaces (`lib -> api -> {cli, mcp, web/djan
 Orchestration policy (resolve inputs, seed credentials, default, dispatch) lives in `api`;
 surfaces translate transport input, call `api`, and render output (SURFACES.md §3-§5).
 
-This script is advisory: exit 0 by default, `--strict` to exit 1 on any Finding. It is
+This script is advisory: exit 0 by default, `--strict` to exit 1 on any finding (a Minor). It is
 surface-rooted and identifies roles by name or mapping only.
 
   1. Surfaces are the only analysis anchors (SURFACES.md §7):
@@ -22,7 +22,10 @@ surface-rooted and identifies roles by name or mapping only.
        - `api` = a module `api.py` OR a package `api/`; OR the module named in
          `[tool.racecar.roles]`.
        - `lib` = a module `lib.py` OR a package `lib/`; OR mapped.
-     Nothing is inferred from the import graph. An ambiguity is resolved by one manifest line.
+     A subpackage carrying `__main__.py` is a vertical, never a role. At the package root the
+     roles are read from `root/` when it exists (SURFACES.md §3: the root vertical co-locates
+     there; the root's `lib/` is cross-vertical). Nothing is inferred from the import graph.
+     An ambiguity is resolved by one manifest line.
 
   3. Findings (advisory):
        - `api-without-lib`: a unit with a surface whose `api` is named/mapped but has
@@ -41,7 +44,7 @@ package there is nothing to check, and the reason says so (`not_present`).
 Usage (invoked by `make arch`):
     python scripts/check_surface_orchestration.py [--root <dir>] [--threshold N] [--strict]
 
---root defaults to CWD. Exit 0 always unless --strict and a Finding was reported.
+--root defaults to CWD. Exit 0 always unless --strict and a finding (a Minor) was reported.
 
 Complexity: O(F)
 """
@@ -60,6 +63,7 @@ from typing import Any
 from check_packaging import Shape, detect_shape
 from lib.shared._constants import DELIVERY_DIR
 from lib.shared._root import not_present, package_dir
+from lib.shared._severity import FAIL, MINOR, result
 
 # Minimum length of a repeated api-call sequence to flag as restated orchestration.
 # One shared call is normal; two or more in the same order across surfaces is a restatement.
@@ -73,6 +77,8 @@ CANON_API = "api"
 CANON_MAIN = "__main__"
 CANON_MCP = "mcp"
 CANON_DJANGO = "django"
+# Where the package root's own vertical keeps its roles when `python -m <pkg>` is a command.
+CANON_ROOT = "root"
 # Directories that are never verticals.
 NON_VERTICAL_DIRS = {"shared", "tests", "test", "migrations", "__pycache__"}
 
@@ -91,6 +97,10 @@ class Vertical:
     fronts: list[str] = field(
         default_factory=list
     )  # delivered scripts an api-only unit fronts
+    roles_dir: Path | None = (
+        None  # where lib/api live: the vertical's dir, or `<pkg>/root/`
+    )
+    roles_prefix: str = ""  # dotted name of `roles_dir`
 
 
 @dataclass
@@ -157,13 +167,42 @@ def _has_role(name: str, files: dict[str, Path], subpkgs: set[str]) -> bool:
     return name in files or name in subpkgs
 
 
+def _is_vertical(directory: Path) -> bool:
+    """A directory is a vertical if and only if it carries a `__main__.py` (SURFACES.md §3)."""
+    return (directory / "__main__.py").is_file()
+
+
+def _role(
+    name: str, directory: Path, files: dict[str, Path], subpkgs: set[str]
+) -> str | None:
+    """`name` when it is a role here: a module, or a package that is not itself a vertical."""
+    if name in files:
+        return name
+    if name in subpkgs and not _is_vertical(directory / name):
+        return name
+    return None
+
+
+def _roles_dir(pkg: Path, directory: Path, subpkgs: set[str]) -> Path:
+    """Where a vertical's lib and api live: its own directory, except at the package root.
+
+    There the root vertical co-locates in `root/` (SURFACES.md §3), unless `root/` carries a
+    `__main__.py` and so is a vertical of its own.
+    """
+    home = directory / CANON_ROOT
+    if directory == pkg and CANON_ROOT in subpkgs and not _is_vertical(home):
+        return home
+    return directory
+
+
 def _discover_verticals(packages: list[Path]) -> list[Vertical]:
     """A unit is a package that owns a surface (SURFACES.md §7).
 
     Surfaces are detected by name: `cli` = `__main__.py`; `mcp` = `mcp.py` or an `mcp/`
     package. A package with no surface is a library and is not discovered. Roles are
     recognized by canonical name (module or package form); the manifest (`_identify`) can
-    rename them.
+    rename them. A package carrying `__main__.py` is a vertical, never a role. The roles
+    are read where the vertical keeps them (`_roles_dir`): at the package root, `root/`.
 
     A package whose only surface is a `__main__` that names no role and never imports deeper
     than its own directory is a dispatcher, not a vertical, and is skipped.
@@ -184,11 +223,29 @@ def _discover_verticals(packages: list[Path]) -> list[Vertical]:
                 surfaces.append(CANON_MAIN)
             if _has_role(CANON_MCP, files, subpkgs):
                 surfaces.append(CANON_MCP)
+
+            roles_dir = _roles_dir(pkg, directory, subpkgs)
+            role_files, role_subpkgs = (
+                (files, subpkgs)
+                if roles_dir == directory
+                else _dir_files_and_subpackages(roles_dir)
+            )
+            # The root vertical's own mcp co-locates in `root/`; a cross-vertical mcp at the
+            # package root keeps the name.
+            home_mcp: Path | None = None
+            if roles_dir != directory and CANON_MCP not in surfaces:
+                home_mcp = role_files.get(CANON_MCP) or (
+                    roles_dir / CANON_MCP / "__init__.py"
+                )
+                if home_mcp.is_file():
+                    surfaces.append(CANON_MCP)
+                else:
+                    home_mcp = None
             if not surfaces:
                 continue
 
-            api = CANON_API if _has_role(CANON_API, files, subpkgs) else None
-            lib = CANON_LIB if _has_role(CANON_LIB, files, subpkgs) else None
+            api = _role(CANON_API, roles_dir, role_files, role_subpkgs)
+            lib = _role(CANON_LIB, roles_dir, role_files, role_subpkgs)
 
             # The __main__-depth test: a package whose only surface is a __main__ that names
             # no role and never descends into a deeper in-package layer is a dispatcher.
@@ -205,8 +262,10 @@ def _discover_verticals(packages: list[Path]) -> list[Vertical]:
                 init = directory / CANON_MCP / "__init__.py"
                 if init.is_file():
                     modules[CANON_MCP] = init
+            if home_mcp is not None:
+                modules[CANON_MCP] = home_mcp
 
-            seen.add(directory)
+            seen.update({directory, roles_dir})
             verticals.append(
                 Vertical(
                     name=directory.name,
@@ -215,6 +274,8 @@ def _discover_verticals(packages: list[Path]) -> list[Vertical]:
                     lib=lib,
                     api=api,
                     surfaces=sorted(surfaces),
+                    roles_dir=roles_dir,
+                    roles_prefix=_dotted(pkg, roles_dir),
                 )
             )
     return verticals
@@ -295,9 +356,9 @@ _PACKAGE_PATH = re.compile(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$")
 
 def _api_sources(v: Vertical) -> list[Path]:
     """The api's own source files: `api.py`, or every `.py` under an `api/` package."""
-    if not v.modules:
+    directory = v.roles_dir
+    if directory is None:
         return []
-    directory = next(iter(v.modules.values())).parent
     module = directory / f"{v.api}.py"
     if module.is_file():
         return [module]
@@ -383,11 +444,17 @@ def _identify(
     if entry:
         v.tier = "manifest"
         lib = _short(entry.get("lib"), v.prefix)
-        api = _short(entry.get("api"), v.prefix)
+        home = v.roles_prefix or v.prefix
+        raw = entry.get("api")
+        api = _short(raw, home)
         if lib is not None:
             v.lib = lib
         if api is not None:
-            v.api = api
+            # An api outside the vertical keeps its full name, so `_restated` matches it.
+            outside = (
+                isinstance(raw, str) and "." in raw and not raw.startswith(home + ".")
+            )
+            v.api = str(raw) if outside else api
         surfaces = [
             s for s in (_short(f, v.prefix) for f in entry.get("surfaces", [])) if s
         ]
@@ -431,40 +498,85 @@ def _short(dotted: object, prefix: str) -> str | None:
 # --- restated-orchestration detection ----------------------------------------
 
 
-def _api_aliases(tree: ast.AST, api_dotted: str) -> set[str]:
-    """Local names that, when called, count as api calls in this surface."""
-    aliases: set[str] = set()
-    short = api_dotted.split(".")[-1]
+def _package_of(v: Vertical, path: Path) -> str:
+    """The package a relative import in `path` resolves against, as Python's `__package__`.
+
+    A module's package is its directory; a package's `__init__.py` is that package itself.
+    """
+    top = v.roles_dir
+    if top is None:
+        return ""
+    for _ in v.roles_prefix.split("."):
+        top = top.parent
+    return ".".join(path.parent.relative_to(top).parts)
+
+
+def _absolute(node: ast.ImportFrom, package: str) -> str | None:
+    """The module a `from ... import` names, a relative one resolved against `package`."""
+    if node.level == 0:
+        return node.module
+    parts = package.split(".") if package else []
+    if node.level > len(parts):
+        return None
+    base = parts[: len(parts) - node.level + 1]
+    return ".".join([*base, node.module] if node.module else base)
+
+
+def _api_aliases(tree: ast.AST, api_dotted: str, package: str) -> dict[str, str]:
+    """Local names that, when called, count as api calls in this surface, with their token.
+
+    An import counts only when it resolves to the api module, `package` being the surface's
+    own; another module's `api` is not this vertical's. A name bound to the api module maps
+    to `<short>.` (its calls are `<short>.<f>`); a name bound to an api function `f` maps to
+    `<short>.f`. So one api function is one token however a surface spells the call.
+    """
+    aliases: dict[str, str] = {}
+    parent, _, short = api_dotted.rpartition(".")
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == api_dotted:
-                    aliases.add(alias.asname or alias.name.split(".")[-1])
+                    # `import a.b.api` binds `a`; its calls are spelled `a.b.api.f()`
+                    aliases[alias.asname or alias.name] = f"{short}."
         elif isinstance(node, ast.ImportFrom):
-            if node.module == api_dotted:
+            module = _absolute(node, package)
+            if module == api_dotted:
                 # from <pkg>.<verb>.api import f, g  -> f, g are api calls
                 for alias in node.names:
-                    aliases.add(alias.asname or alias.name)
-            else:
-                # from <pkg>.<verb> import api  /  from . import api  (module None)
+                    aliases[alias.asname or alias.name] = f"{short}.{alias.name}"
+            elif module == parent:
+                # from <pkg>.<verb> import api  /  from . import api
                 for alias in node.names:
                     if alias.name == short:
-                        aliases.add(alias.asname or alias.name)
+                        aliases[alias.asname or alias.name] = f"{short}."
     return aliases
 
 
-def _api_name(call: ast.Call, aliases: set[str]) -> str | None:
-    """`api.verb` or `verb` when this call reaches `api` through one of `aliases`."""
-    func = call.func
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        if func.value.id in aliases:
-            return f"{func.value.id}.{func.attr}"
-    elif isinstance(func, ast.Name) and func.id in aliases:
-        return func.id
+def _dotted_name(node: ast.expr) -> str | None:
+    """`a.b.c` for a chain of names and attributes; None for anything else."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        owner = _dotted_name(node.value)
+        return f"{owner}.{node.attr}" if owner else None
     return None
 
 
-def _own_calls(stmt: ast.stmt, aliases: set[str]) -> list[str]:
+def _api_name(call: ast.Call, aliases: dict[str, str]) -> str | None:
+    """The token `<short>.<f>` when this call reaches api function `f` through `aliases`."""
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        token = aliases.get(_dotted_name(func.value) or "")
+        if token is not None and token.endswith("."):
+            return f"{token}{func.attr}"
+    elif isinstance(func, ast.Name):
+        token = aliases.get(func.id)
+        if token is not None and not token.endswith("."):
+            return token
+    return None
+
+
+def _own_calls(stmt: ast.stmt, aliases: dict[str, str]) -> list[str]:
     """The api calls `stmt` itself makes, in source order.
 
     A call in a nested statement list (an `if` body, a loop body, a function body) or in
@@ -491,7 +603,7 @@ def _own_calls(stmt: ast.stmt, aliases: set[str]) -> list[str]:
     return [name for _, _, name in sorted(found)]
 
 
-def _api_sequences(tree: ast.AST, aliases: set[str]) -> list[list[str]]:
+def _api_sequences(tree: ast.AST, aliases: dict[str, str]) -> list[list[str]]:
     """One api-call sequence per statement list, each in source order.
 
     A sequence is the calls one statement list's own statements make: a function body, an
@@ -523,7 +635,8 @@ def _restated(verticals: list[Vertical], threshold: int) -> list[Finding]:
     for v in verticals:
         if not v.api or not v.surfaces:
             continue
-        api_dotted = f"{v.prefix}.{v.api}" if "." not in v.api else v.api
+        home = v.roles_prefix or v.prefix
+        api_dotted = f"{home}.{v.api}" if "." not in v.api else v.api
         per_face: dict[str, set[tuple[str, ...]]] = {}
         for surface in v.surfaces:
             path = v.modules.get(surface)
@@ -533,7 +646,7 @@ def _restated(verticals: list[Vertical], threshold: int) -> list[Finding]:
                 tree = ast.parse(path.read_text(encoding="utf-8"))
             except (SyntaxError, OSError):
                 continue
-            aliases = _api_aliases(tree, api_dotted)
+            aliases = _api_aliases(tree, api_dotted, _package_of(v, path))
             if aliases:
                 per_face[surface] = {
                     window
@@ -645,7 +758,9 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--threshold", type=int, default=DEFAULT_THRESHOLD)
-    parser.add_argument("--strict", action="store_true", help="exit 1 on any Finding")
+    parser.add_argument(
+        "--strict", action="store_true", help="exit 1 on any finding, a Minor included"
+    )
     args = parser.parse_args(argv)
 
     verticals, manifest_by_prefix, skip = _survey(args.root)
@@ -665,7 +780,8 @@ def main(argv: list[str]) -> int:
         return 0
 
     print(render(found))
-    return 1 if args.strict else 0
+    # Every finding here is an advisory: a Minor, which fails the run only under --strict.
+    return 1 if result([MINOR] * len(found), args.strict) == FAIL else 0
 
 
 if __name__ == "__main__":

@@ -7,6 +7,10 @@ checks a real result against the same type with ``conforms``. Standard library o
 A result may hold ``str``, ``int``, ``float``, ``bool``, ``None``, ``list[...]``,
 ``dict[str, ...]``, ``Literal[...]``, unions of those, and nested TypedDicts. Anything
 else raises ``TypeError``: a result that is not JSON cannot reach every surface unchanged.
+
+`racecar.surface create` copies this module into a package as ``<pkg>/schema.py``, and
+``check_surface`` loads it by path inside the repo it grades, so it imports nothing but the
+standard library.
 """
 
 from __future__ import annotations
@@ -31,30 +35,39 @@ def returns(fn: Callable[..., Any]) -> dict[str, Any]:
     return json_schema(get_type_hints(fn)["return"])
 
 
-def json_schema(tp: Any) -> dict[str, Any]:
-    """The JSON Schema of ``tp``; ``TypeError`` for a type a result may not hold."""
+def json_schema(tp: Any, within: tuple[Any, ...] = ()) -> dict[str, Any]:
+    """The JSON Schema of ``tp``; ``TypeError`` for a type a result may not hold.
+
+    ``within`` is the TypedDicts being read around ``tp``, so one that holds itself is
+    refused by name instead of read forever.
+    """
     if tp in _SCALARS:
         return {"type": _SCALARS[tp]}
     origin, args = get_origin(tp), get_args(tp)
     if origin is Literal:
+        if not all(arg is None or isinstance(arg, (str, int)) for arg in args):
+            raise TypeError(f"{tp!r} is not a JSON type a result may hold")
         return {"enum": list(args)}
     if origin in _UNIONS:
-        return {"anyOf": [json_schema(arg) for arg in args]}
+        return {"anyOf": [json_schema(arg, within) for arg in args]}
     if origin is list and args:
-        return {"type": "array", "items": json_schema(args[0])}
+        return {"type": "array", "items": json_schema(args[0], within)}
     if origin is dict and args and args[0] is str:
-        return {"type": "object", "additionalProperties": json_schema(args[1])}
-    return _object_schema(tp)
+        return {"type": "object", "additionalProperties": json_schema(args[1], within)}
+    return _object_schema(tp, within)
 
 
-def _object_schema(tp: Any) -> dict[str, Any]:
+def _object_schema(tp: Any, within: tuple[Any, ...]) -> dict[str, Any]:
     """A TypedDict as a closed object: every key typed, the required ones listed."""
     if not is_typeddict(tp):
         raise TypeError(f"{tp!r} is not a JSON type a result may hold")
+    if tp in within:
+        raise TypeError(f"{tp!r} holds itself, so it has no finite schema")
     hints = get_type_hints(tp)
+    within = (*within, tp)
     return {
         "type": "object",
-        "properties": {key: json_schema(value) for key, value in hints.items()},
+        "properties": {key: json_schema(value, within) for key, value in hints.items()},
         "required": sorted(tp.__required_keys__),
         "additionalProperties": False,
     }

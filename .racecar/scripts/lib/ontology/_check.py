@@ -11,29 +11,16 @@ Complexity: O(S) in sources sampled, as `_kinds` states it
 
 from __future__ import annotations
 
-import dataclasses
 import sys
 from pathlib import Path
-from typing import Any
 
 from lib import not_a_command
-from lib.ontology._kinds import check, load_ontology
+from lib.ontology._kinds import Checked, check, load_ontology
 from lib.ontology.renderer import text
 from lib.shared._as_json import print_json
 
 #: The check could not run, as distinct from a fit that failed.
 UNMET = 2
-
-
-@dataclasses.dataclass(frozen=True)
-class Checked:
-    """The declared ontology graph at `meta`, and how the corpus at `data` fits it."""
-
-    ontology: dict[str, Any]
-    best: str | None
-    unmapped_fraction: float
-    total: int
-    by_kind: dict[str, int]
 
 
 def run(data: Path, meta: Path, domains: list[str] | None = None) -> Checked:

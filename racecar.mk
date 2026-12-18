@@ -107,6 +107,18 @@ else ifeq ($(SRC),src)
 else
   PKG ?=
 endif
+# The checkout's own import root leads PYTHONPATH for every recipe: the directory above PKG
+# (`src` for `src/<pkg>`, the repo root for a flat `<pkg>`), as an absolute path. A venv's
+# editable install names the checkout that ran `make install`, so a worktree or a clone that
+# links that venv would otherwise import the other checkout's package and grade it
+# (arch-python/MAKEFILE.md §5). An inherited PYTHONPATH follows; one that already leads with
+# the root, a sub-make's, is left as it is. No PKG, nothing set.
+_RC_IMPORT_ROOT := $(if $(PKG),$(abspath $(dir $(PKG))))
+ifneq ($(_RC_IMPORT_ROOT),)
+ifneq ($(firstword $(subst :, ,$(PYTHONPATH))),$(_RC_IMPORT_ROOT))
+export PYTHONPATH := $(_RC_IMPORT_ROOT)$(if $(PYTHONPATH),:$(PYTHONPATH))
+endif
+endif
 # Why a check does not apply, in the owner's three cases, worded as `not_present` words
 # them (lib/shared/_root.py): a package and no Django server, a Django server and no
 # package, or neither.
@@ -140,6 +152,12 @@ ifneq ($(and $(_RC_VENV_ARG),$(RC_VENV)),)
 ifneq ($(_RC_VENV_ARG),$(RC_VENV))
 $(error VENV=$(VENV) and RC_VENV=$(RC_VENV) disagree; pass one)
 endif
+endif
+
+# RACECAR_STRICT is retired: a checker's own `--strict` now makes a Minor fail its run
+# (docs/lexicon/param/strict.md). A switch that is set and silently does nothing is refused.
+ifneq ($(RACECAR_STRICT),)
+$(error RACECAR_STRICT is retired; unset it, and pass --strict to the checker whose Minors should fail the run)
 endif
 
 # --- toolchain (shape-independent) ---
@@ -188,7 +206,8 @@ SLOW_TIER_GLOB ?= */slow/*
 # That is the most valuable kind of coverage and the wrong thing to pay for on every
 # change: each such test starts processes of its own, so running them beside gate legs
 # that each size themselves to every core overloads the machine. `check-full-full` runs
-# them on a cadence the owner picks.
+# the suite's macro tests on a cadence the owner picks. `check-red` (below) is the one
+# exception: it runs a macro test file the branch CHANGED, once, in the pre-fix tree.
 #
 # Same mechanism as the slow tier for the same reason: the tier is a LOCATION, discovered
 # from the tree, so a new `macro/` directory joins with nothing to remember (R-04).
@@ -267,7 +286,7 @@ racecar_script = $(or $(firstword $(wildcard $(addsuffix /$(1),$(RACECAR_SCRIPT_
 
 .DEFAULT_GOAL := help
 .PHONY: help venv install install-dev check _check check-full fix fmt fmt-check lint \
-        test test-fast test-slow test-macro check-full-full check-tests lint-tests _check_static coverage typecheck arch _arch audit docs clean distclean sync system-deps \
+        test test-fast test-slow test-macro check-full-full check-tests lint-tests _check_static check-red coverage typecheck arch arch-imports _arch audit docs clean distclean sync system-deps \
         check-overrides cron cron-list
 
 help: ## Show this help
@@ -278,7 +297,7 @@ help: ## Show this help
 	  END{p(n,k,v)}' $(MAKEFILE_LIST)
 
 # print-<VAR>: echo a resolved make variable, e.g. `make -s print-LIB_PYPROJECT`. The
-# pre-commit hooks read shape-derived config (LIB_PYPROJECT / RC_DJANGO) through this rather
+# pre-commit hooks read shape-derived config (LIB_PYPROJECT) through this rather
 # than grepping the owned Makefile, which no longer holds them: the fold moved them into
 # racecar.mk and the value is computed from the layout, so only Make can resolve it.
 print-%:
@@ -337,7 +356,7 @@ check: _check ## Fast gate (pre-commit cadence): format, lint, docs, fast tests
 
 # Private gate body. The public target names only this, so an owned Makefile extends the
 # gate by adding prerequisites to `_check` rather than redefining a canonical recipe.
-_check: fmt-check lint test-fast docs
+_check: fmt-check lint test-fast docs check-red
 
 check-full: _check_full ## Full gate (pre-push / CI cadence) — adds typecheck + arch + the slow tests
 
@@ -379,6 +398,39 @@ _check_full:
 # The three read-only graders, grouped so the fan-out above is one sub-make rather than a
 # serial prologue followed by a parallel pair. They share no output and write nothing.
 _check_static: typecheck _arch
+
+# ACCEPTANCE A3, red before green: every test this branch adds or changes must FAIL in the tree
+# the branch started from (check_red.py rebuilds that tree in a scratch worktree). In `_check`,
+# so the Test step's `make check` and the commit runbook's `make check-full` both run it, and
+# no step has to remember to. A test that passes without its change is a Major defect and fails
+# the target, unless that test carries the `pins-existing` mark (shared/RESULT.md A3).
+# A run that could not decide is an error: it exits 2.
+#
+# The base is the merge-base of HEAD with the first branch in RC_TRUNK that has one, tried
+# locally and then as origin/<name>: the runbook's trial clone of a worktree holds the trunk
+# only as origin/main. On the trunk itself the merge-base is HEAD, so only uncommitted work
+# is graded. With no merge-base at all (another trunk name, a shallow clone) the run says so
+# and grades against HEAD; set RC_TRUNK. Before the first commit there is no pre-fix tree.
+#
+# CHECK_RED_ARGS reaches check_red.py's own options. A repo whose tests are not pytest sets
+# `CHECK_RED_ARGS := --runner make --tests '<glob>'` and adds a `test-build:` target. The
+# django shape tests with `manage.py test`, which pytest cannot load without settings, so there
+# it runs only when CHECK_RED_ARGS is set.
+RC_TRUNK ?= main master
+CHECK_RED_ARGS ?=
+check-red: ## A3: fail on a test that passes without the change it tests (a Major defect)
+ifeq ($(SHAPE)$(strip $(CHECK_RED_ARGS)),django)
+	@echo "check_red: info: the django shape runs manage.py test; to grade A3 set CHECK_RED_ARGS := --runner make and add a 'test-build: ;' line"
+else
+	@if ! git rev-parse --verify -q HEAD >/dev/null 2>&1; then \
+	  echo "check_red: info: no commit yet, so no pre-fix tree; nothing to grade"; exit 0; fi; \
+	base=; for t in $(RC_TRUNK); do \
+	  base=$$(git merge-base "$$t" HEAD 2>/dev/null || git merge-base "origin/$$t" HEAD 2>/dev/null) && break; \
+	done; \
+	if [ -z "$$base" ]; then \
+	  echo "check_red: info: no merge-base with RC_TRUNK ($(RC_TRUNK)); grading against HEAD"; base=HEAD; fi; \
+	$(RC_PYTHON) $(call racecar_script,check_red.py) --base "$$base" $(CHECK_RED_ARGS)
+endif
 
 audit: ## pip-audit dependency vulnerability scan (standalone; run weekly / on-demand)
 	$(RC_PYTHON) -m pip_audit --strict
@@ -979,6 +1031,16 @@ ifneq ($(_RC_DJANGO_PYPROJECT),)
 	done
 endif
 
+# lint-imports over the library pyproject's contracts: the one place racecar runs it. `arch`
+# runs it first, and the import-linter pre-commit hook and the normalize skill run this target,
+# so every runner gives lint-imports the same path: the checkout's import root, then the
+# RC_DJANGO folders (arch-python/MAKEFILE.md §5).
+arch-imports: ## lint-imports over the library pyproject's contracts, on this checkout
+	@out=$$($(if $(RC_DJANGO),PYTHONPATH=$(subst $(_RC_SPACE),:,$(strip $(_RC_IMPORT_ROOT) $(RC_DJANGO))) )$(RC_BIN)/lint-imports --config $(LIB_PYPROJECT) 2>&1); \
+	  status=$$?; \
+	  if [ $$status -ne 0 ]; then printf '%s\n' "$$out"; exit $$status; fi; \
+	  printf '%s\n' "$$out" | grep -E "^Contracts:" || echo "import-linter: OK"
+
 arch: _arch ## lint-imports + §1 upward + §3 CLI tree + packaging canon + surface orchestration (+ Django string-relations)
 
 # Private gate body, the same pair as `check` / `_check`.
@@ -987,11 +1049,7 @@ arch: _arch ## lint-imports + §1 upward + §3 CLI tree + packaging canon + surf
 # (MAIN_LINT_RELAX above): that profile stops pylint refusing the one deferral
 # PYTHON.md §2 permits, and this grades its shape, so the exception is enforced rather
 # than trusted. A repo with no CLI has no entry point and the line is a no-op.
-_arch:
-	@out=$$($(if $(RC_DJANGO),PYTHONPATH=$(subst $(_RC_SPACE),:,$(strip $(RC_DJANGO))) )$(RC_BIN)/lint-imports --config $(LIB_PYPROJECT) 2>&1); \
-	  status=$$?; \
-	  if [ $$status -ne 0 ]; then printf '%s\n' "$$out"; exit $$status; fi; \
-	  printf '%s\n' "$$out" | grep -E "^Contracts:" || echo "import-linter: OK"
+_arch: arch-imports
 	@if [ -n "$(PKG)" ]; then \
 	  $(RC_PYTHON) $(call racecar_script,check_upward_imports.py) $$(find $(PKG) $(RC_DJANGO) -name '*.py' -not -path '*/.*' -not -path '*/venv/*'); \
 	else \
@@ -1150,7 +1208,9 @@ docs: ## doc-coherence pre-pass (links / §N / vocab) + doc graph + placement + 
 # running; a `# cron:` / `# schedule:` header in scripts/cron/<job>.sh is under
 # review with the code it runs and travels with the checkout. `cron` rewrites
 # only its own managed block, so unrelated entries survive and re-running is
-# safe. Both targets no-op when the repo has no scripts/cron/.
+# safe. Both targets no-op when the repo has no scripts/cron/. Racecar's own job,
+# .racecar/scripts/cron/snapshot.sh, runs at the `schedule` line of the owner's
+# ~/.config/<repo>/snapshot, over the folders that file names.
 cron: ## Sync scripts/cron/ into the user crontab (entries declaring `cron: on`)
 	bash $(call racecar_script,install_cron.sh)
 

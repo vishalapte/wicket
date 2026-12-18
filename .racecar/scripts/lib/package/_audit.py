@@ -19,6 +19,7 @@ from lib import not_a_command
 from lib.package import _commit_history as _history
 from lib.package._error import FINDINGS, OK, PackageError
 from lib.package.renderer import text
+from lib.shared._severity import FAIL, MINOR, result
 
 
 def run(
@@ -28,7 +29,9 @@ def run(
 
     `Finding.sha` becomes `subject`. `Finding.subject` (the commit's own subject line)
     is folded into `message` ahead of `detail`, and is "" for a whole-log finding such
-    as `released-version-unrecorded`. Every finding is Major: each breaks COMMITS.md.
+    as `released-version-unrecorded`. Every finding is Minor (docs/lexicon/README.md): each
+    breaks COMMITS.md, and the owner decides whether to rewrite or leave it, so it never
+    stops a run unless `--strict` asks.
     """
     # Default scope: history since the repo began enforcing its conventions. `--all` and
     # `--since` each set the range.
@@ -39,7 +42,7 @@ def run(
     revs, _label = _history.resolve_revs(all_=audit_all, since=since, root=root)
     return [
         {
-            "severity": "Major",
+            "severity": MINOR,
             "subject": finding.sha,
             "rule": finding.rule,
             "message": (
@@ -71,7 +74,8 @@ def main(
         if as_json
         else text.audit(findings, strict=strict)
     )
-    return FINDINGS if findings and strict else OK
+    failed = result((f["severity"] for f in findings), strict) == FAIL
+    return FINDINGS if failed else OK
 
 
 if __name__ == "__main__":

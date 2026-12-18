@@ -7,6 +7,7 @@ from pathlib import Path
 from ..shared._constants import FORBIDDEN_LOCKFILES, FORBIDDEN_PYLINTRC
 from ..shared._root import django_roots
 from ._findings import Finding
+from ._severity import MAJOR
 from ._shape import Shape
 
 
@@ -17,7 +18,7 @@ def check_forbidden_lockfiles(root: Path) -> list[Finding]:
         if (root / name).exists():
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     name,
                     "non-canon-lockfile",
                     "only requirements.txt via pip-compile is canon; see PACKAGING.md §5",
@@ -44,7 +45,7 @@ def check_forbidden_pylintrc(root: Path, shape: Shape | None = None) -> list[Fin
         if (root / name).is_file():
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     name,
                     "standalone-pylintrc",
                     "pylint config lives in the library pyproject [tool.pylint], "

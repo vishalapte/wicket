@@ -7,6 +7,7 @@ from typing import Any
 
 from ._common import _rel_for_audit, _toml_load
 from ._findings import Finding
+from ._severity import MAJOR, MINOR
 
 
 def _server_first_party_roots(folders: tuple[Path, ...]) -> list[str]:
@@ -38,7 +39,7 @@ def check_server_isort_coverage(
       - src_paths -- including each Django project folder, and
       - known_first_party -- including every server top-level package.
 
-    Both are Blockers.
+    Both are Majors.
     """
     if data is None:
         return []
@@ -54,7 +55,7 @@ def check_server_isort_coverage(
     if absent:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.isort].src_paths",
                 f"Shape src+server: must include {absent} so isort scans every source "
@@ -68,11 +69,11 @@ def check_server_isort_coverage(
     if not isinstance(kfp, list):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.isort].known_first_party",
                 "Shape src+server: required so isort classifies server's first-party "
-                "packages correctly (profile alone is a false green) (PACKAGING.md §7)",
+                "packages correctly (profile alone is a false pass) (PACKAGING.md §7)",
             )
         )
     else:
@@ -80,7 +81,7 @@ def check_server_isort_coverage(
         if missing:
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     label,
                     "[tool.isort].known_first_party",
                     f"Shape src+server: missing server first-party roots {missing}; "
@@ -97,7 +98,7 @@ def check_server_importlinter_coverage(
     """For Shape src+server: [tool.importlinter] must cover the server roots.
 
     The config must name at least one server top-level package, in `root_packages` or
-    in a contract's modules; a bare `root_package` audits only the library. Blocker.
+    in a contract's modules; a bare `root_package` audits only the library. Major.
     """
     if data is None:
         return []
@@ -121,7 +122,7 @@ def check_server_importlinter_coverage(
     if not any(r in named for r in expected_roots):
         return [
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.importlinter]",
                 f"Shape src+server: import-linter covers only the library; it must "
@@ -157,7 +158,7 @@ def check_server_pyproject(root: Path, pyproject_path: Path) -> list[Finding]:
     if runtime is None:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[dependency-groups].runtime",
                 "required: declare the Django runtime deps here (PEP 735)",
@@ -166,7 +167,7 @@ def check_server_pyproject(root: Path, pyproject_path: Path) -> list[Finding]:
     elif not isinstance(runtime, list):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[dependency-groups].runtime",
                 "must be a list of strings (PEP 735)",
@@ -176,7 +177,7 @@ def check_server_pyproject(root: Path, pyproject_path: Path) -> list[Finding]:
     if "project" in data:
         findings.append(
             Finding(
-                "Finding",
+                MINOR,
                 label,
                 "[project]",
                 "server pyproject should not declare [project] -- server is "
@@ -187,7 +188,7 @@ def check_server_pyproject(root: Path, pyproject_path: Path) -> list[Finding]:
     if "build-system" in data:
         findings.append(
             Finding(
-                "Finding",
+                MINOR,
                 label,
                 "[build-system]",
                 "server pyproject should not declare [build-system] -- not pip-installable",
@@ -198,7 +199,7 @@ def check_server_pyproject(root: Path, pyproject_path: Path) -> list[Finding]:
     if sprawl:
         findings.append(
             Finding(
-                "Finding",
+                MINOR,
                 label,
                 "[tool.*]",
                 f"tool configs should live in the library pyproject (src/pyproject.toml), "

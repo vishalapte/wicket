@@ -29,6 +29,7 @@ from ._server import (
     check_server_isort_coverage,
     check_server_pyproject,
 )
+from ._severity import MAJOR
 from ._shape import LIBRARY_WITH_SERVER, Shape, detect_shape
 from ._version import check_legacy_version_file
 
@@ -102,7 +103,7 @@ def run_all(root: Path) -> list[Finding]:
             if not (folder / "pyproject.toml").exists():
                 findings.append(
                     Finding(
-                        "Blocker",
+                        MAJOR,
                         f"{folder.name}/pyproject.toml",
                         "missing-file",
                         f"required for shape {shape.name}: PEP 735 "

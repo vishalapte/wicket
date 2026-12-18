@@ -11,6 +11,7 @@ from ..shared._constants import (
     RETIRED_MAKE_VARS,
 )
 from ._findings import Finding
+from ._severity import MAJOR
 from ._shape import Shape
 
 _PRECOMMIT_ID_RE = re.compile(r"^\s*-\s*id\s*:\s*([\w-]+)\s*$", re.MULTILINE)
@@ -28,7 +29,7 @@ def check_precommit(root: Path, shape: Shape | None = None) -> list[Finding]:
     if not path.exists():
         return [
             Finding(
-                "Blocker",
+                MAJOR,
                 ".pre-commit-config.yaml",
                 "missing-file",
                 "required; copy from templates/classic/pre-commit-config.yaml",
@@ -37,9 +38,7 @@ def check_precommit(root: Path, shape: Shape | None = None) -> list[Finding]:
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
-        return [
-            Finding("Blocker", ".pre-commit-config.yaml", "encoding-error", str(exc))
-        ]
+        return [Finding(MAJOR, ".pre-commit-config.yaml", "encoding-error", str(exc))]
     found = set(_PRECOMMIT_ID_RE.findall(text))
     findings: list[Finding] = []
     required = REQUIRED_PRECOMMIT_HOOKS
@@ -49,7 +48,7 @@ def check_precommit(root: Path, shape: Shape | None = None) -> list[Finding]:
     for hook in sorted(missing):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 ".pre-commit-config.yaml",
                 f"missing-hook:{hook}",
                 "required hook is not configured",
@@ -60,7 +59,7 @@ def check_precommit(root: Path, shape: Shape | None = None) -> list[Finding]:
         if re.search(rf"print-{re.escape(old)}\b|\$[({{]{re.escape(old)}[)}}]", text):
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     ".pre-commit-config.yaml",
                     f"stale-make-var:{old}",
                     f"references the retired make variable {old}; "

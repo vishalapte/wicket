@@ -222,9 +222,6 @@ external_surface:
     - name: 'schedule_jobs.sh'
       path: 'scripts/schedule_jobs.sh'
       purpose: 'Write the crontab lines of the scripts/cron/ jobs switched on in ~/.config/wicket/config (make cron)'
-    - name: 'data_snapshot.py'
-      path: 'scripts/data_snapshot.py'
-      purpose: 'Commit the mail root, one commit per local day; .eml files excluded by its .gitignore'
     - name: 'fetch_last2d.sh'
       path: 'scripts/cron/fetch_last2d.sh'
       purpose: 'Cron job, hourly: fetch_accounts.sh --last 2d, then wicket.summary refresh'
@@ -234,9 +231,6 @@ external_surface:
     - name: 'summary.sh'
       path: 'scripts/cron/summary.sh'
       purpose: 'Cron job, hourly at :40: wicket.summary refresh'
-    - name: 'snapshot.sh'
-      path: 'scripts/cron/snapshot.sh'
-      purpose: 'Cron job, hourly at :50: data_snapshot.py --apply'
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind

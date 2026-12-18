@@ -17,6 +17,11 @@ It also grades the columns the generated server's rails read: a `kind` outside
 a write, a `DELETE` on a read, an exposed row with no `scope`, and a write whose scope tier
 is not `write` or `admin`. `racecar.package`'s generator imports those rules from here.
 
+And it reads what each row's `fn` declares it returns, against P-08
+(`architecture/P08-boundary/README.md`): a return type that is missing, cannot be resolved,
+is not JSON (I3), or is not in the Stripe form (I7). These are advisories, graded Minor
+(docs/lexicon/README.md): printed, never fatal.
+
 Repos with no `surface.jsonl` are skipped, not failed.
 
 Usage:
@@ -30,8 +35,8 @@ to check", or "Nothing to check" with no Django either). Every other rule reads 
 alone. With no row served on `rest` or `mcp` or declaring a scope, the scope rule says
 "did not check, nothing to check", never OK.
 
-Exit 0 when the spec and the tree agree (or no spec exists), 1 on any divergence,
-2 on a usage error.
+Exit 0 when the spec and the tree agree (or no spec exists), 1 on any divergence, 2 on a
+usage error. An advisory never changes the exit.
 
 Complexity: O(n + m), n = surface.jsonl rows, m = CLI tree nodes walked
 """
@@ -42,9 +47,11 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
-from lib.shared import _spec
+from lib.shared import _result_form, _severity, _spec
 from lib.shared._python import repo_python
 from lib.shared._root import not_present, package_root
 
@@ -84,9 +91,20 @@ print(json.dumps(sorted(found)))
 # `absent` and `broken` are kept apart: a module that exists but raises on import is
 # `broken`, never "not built yet".
 _RESOLVER = r"""
-import importlib, inspect, json, sys
+import importlib, importlib.util, inspect, json, sys
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+asked = json.loads(sys.stdin.read())
+returns = load("_racecar_returns", asked["returns"])
+form = load("_racecar_result_form", asked["form"])
+
 out = {}
-for fn in json.loads(sys.stdin.read()):
+for fn in asked["fns"]:
     module_name, _, attr = fn.rpartition(".")
     try:
         module = importlib.import_module(module_name)
@@ -112,6 +130,8 @@ for fn in json.loads(sys.stdin.read()):
             except (TypeError, ValueError):
                 names = None  # a module rather than a callable, or an unreadable signature
             out[fn] = {"state": "present", "params": names}
+            if callable(target):
+                out[fn]["result"] = form.declared(target, returns.json_schema)
         else:
             try:
                 importlib.import_module(fn)
@@ -169,6 +189,16 @@ def _params_finding(
         "A surface is one projection of the api, so this column is the api's parameters; "
         "a flag spelling belongs to the projection that spells it."
     ]
+
+
+def result_advisories(rel: object, fn: str, result: dict[str, Any]) -> list[str]:
+    """What `fn` declares it returns, against P-08, as one advisory or none."""
+    rule, found = _result_form.result_problems(result)
+    if not found:
+        return []
+    if rule == "I3":
+        return [f"{rel}: `{fn}` {found[0]} (P-08 I3)"]
+    return [f"{rel}: `{fn}` is not in the Stripe form (P-08 I7): {'; '.join(found)}"]
 
 
 # The write rail's rules. `racecar.package`'s generator imports these three functions, so
@@ -415,9 +445,10 @@ def _cli_findings(
     return findings, notes
 
 
-def audit(root: Path) -> tuple[list[str], int, list[str]]:
-    """Return `(findings, rows graded, notes)`; no findings means the tree conforms.
+def audit(root: Path) -> tuple[list[str], list[str], int, list[str]]:
+    """Return `(findings, advisories, rows graded, notes)`; no findings is a conforming tree.
 
+    `advisories` are what each `fn` returns against P-08; `fails` says when they count.
     `notes` are informational lines, not findings, returned so `main` routes them: stdout
     beside the findings, or stderr under `--json`, where stdout is one JSON document. The
     `cli` column is graded by `_cli_findings` when there is a package; every other rule
@@ -425,7 +456,7 @@ def audit(root: Path) -> tuple[list[str], int, list[str]]:
     """
     located = _spec.find_spec(root)
     if located is None:
-        return [], 0, ["no surface.jsonl — nothing to grade (info)"]
+        return [], [], 0, ["no surface.jsonl — nothing to grade (info)"]
     spec, pkg = located
     try:
         rows = _spec.read_rows(spec)
@@ -459,11 +490,13 @@ def audit(root: Path) -> tuple[list[str], int, list[str]]:
             f"{not_present(root)}"
         )
         named = []
-    resolved = (
-        _run(_RESOLVER, json.dumps([str(r["fn"]) for r in named]), root)
-        if named
-        else {}
-    )
+    asked = {
+        "returns": str(_result_form.RETURNS),
+        "form": str(_result_form.FORM),
+        "fns": [str(r["fn"]) for r in named],
+    }
+    resolved = _run(_RESOLVER, json.dumps(asked), root) if named else {}
+    advisories: list[str] = []
     for row in named:
         fn, status = str(row["fn"]), row.get("status")
         answer = resolved[fn]  # type: ignore[index]
@@ -482,17 +515,35 @@ def audit(root: Path) -> tuple[list[str], int, list[str]]:
             findings.append(f"{rel}: `{fn}` is marked `{status}` and does not resolve")
 
         findings += _params_finding(str(rel), row, fn, answer.get("params"), status)
+        # A row whose `fn` is a module has no return to read, as it has no signature.
+        if status != "proposed" and "result" in answer:
+            advisories += result_advisories(rel, fn, answer["result"])
 
-    return findings, len(rows), notes
+    return findings, advisories, len(rows), notes
 
 
-def render(findings: list[str], graded: int, notes: list[str]) -> str:
-    """The report for one audit: each note, each finding, then the tally.
+def fails(
+    findings: list[str], advisories: Sequence[str] = (), strict: bool = False
+) -> bool:
+    """Whether an audit fails: a finding is Major; an advisory is a Minor (fails under strict)."""
+    graded = [_severity.MAJOR] * len(findings) + [_severity.MINOR] * len(advisories)
+    return _severity.result(graded, strict) == _severity.FAIL
+
+
+def render(
+    findings: list[str], advisories: list[str], graded: int, notes: list[str]
+) -> str:
+    """The report for one audit: each note, advisory and finding, then the tally.
 
     Notes come first and are never dropped, so a run that checked nothing never prints a
     bare OK.
     """
     lines = [f"check_surface: {note}" for note in notes]
+    lines += [f"check_surface: advisory: {a}" for a in advisories]
+    if advisories:
+        lines.append(
+            f"check_surface: {len(advisories)} advisory line(s), Minor, never fatal"
+        )
     lines += [f"check_surface: {f}" for f in findings]
     if graded:
         lines.append(f"check_surface: {len(findings)} finding(s) over {graded} row(s)")
@@ -506,18 +557,22 @@ def main(argv: list[str] | None = None) -> int:
         "--root", type=Path, default=Path("."), help="Repo to grade (default: CWD)"
     )
     parser.add_argument("--json", action="store_true", help="Emit findings as JSON")
+    parser.add_argument(
+        "--strict", action="store_true", help="exit 1 on an advisory (a Minor) too"
+    )
     args = parser.parse_args(argv)
 
-    findings, graded, notes = audit(args.root.resolve())
+    findings, advisories, graded, notes = audit(args.root.resolve())
     if args.json:
         for note in notes:
             print(f"check_surface: {note}", file=sys.stderr)
-        print(json.dumps({"findings": findings, "rows": graded}, indent=2))
+        record = {"findings": findings, "advisories": advisories, "rows": graded}
+        print(json.dumps(record, indent=2))
     else:
-        report = render(findings, graded, notes)
+        report = render(findings, advisories, graded, notes)
         if report:
             print(report)
-    return 1 if findings else 0
+    return 1 if fails(findings, advisories, args.strict) else 0
 
 
 if __name__ == "__main__":

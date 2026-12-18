@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ._findings import Finding
+from ._severity import MINOR
 
 
 def check_legacy_version_file(
@@ -19,7 +20,7 @@ def check_legacy_version_file(
     if (root / "VERSION").exists():
         return [
             Finding(
-                "Finding",
+                MINOR,
                 "VERSION",
                 "deprecated-file",
                 "VERSION file is no longer canon; pyproject [project].version is the sole source "

@@ -17,6 +17,11 @@
 # run repeatedly — the block is rebuilt from scratch each time, so removing a
 # file or flipping it to `off` removes the entry.
 #
+# Racecar's own snapshot job, .racecar/scripts/cron/snapshot.sh, is delivered identical to
+# every repo and declares no schedule, because each repo snapshots its own folders at its
+# own time. It is on when ~/.config/<repo>/snapshot exists, at that file's
+# `schedule = <cron expression>` line; snapshot.py reads the folders from the same file.
+#
 # Usage:
 #   bash install_cron.sh            # show what would change, then apply
 #   bash install_cron.sh --dry-run  # show only
@@ -42,13 +47,15 @@ CRON_DIR=$REPO/scripts/cron
 REPO_NAME=$(basename "$REPO")
 BEGIN="# BEGIN $REPO_NAME (managed by make cron — edits between these markers are overwritten)"
 END="# END $REPO_NAME"
+SNAPSHOT_CONFIG="$HOME/.config/$REPO_NAME/snapshot"
+SNAPSHOT_JOB=$REPO/.racecar/scripts/cron/snapshot.sh
 
 mode=${1:-apply}
 
-[ -d "$CRON_DIR" ] || {
-	echo "no $CRON_DIR — nothing to install"
+if [ ! -d "$CRON_DIR" ] && [ ! -f "$SNAPSHOT_CONFIG" ]; then
+	echo "no $CRON_DIR and no $SNAPSHOT_CONFIG — nothing to install"
 	exit 0
-}
+fi
 
 # Read a `# key: value` declaration from the header. Header-only on purpose:
 # scanning the whole file would match any line that merely talks about cron.
@@ -82,6 +89,20 @@ for f in "$CRON_DIR"/*; do
 	rows+=("$sched $f")
 	listing+=$(printf '  %-28s %s\n' "$name" "on   $sched")$'\n'
 done
+
+if [ -f "$SNAPSHOT_CONFIG" ]; then
+	sched=$(sed -n 's/^[[:space:]]*schedule[[:space:]]*=[[:space:]]*//p' "$SNAPSHOT_CONFIG" | head -1 | sed 's/[[:space:]]*$//')
+	if [ -z "$sched" ]; then
+		echo "error: $SNAPSHOT_CONFIG has no 'schedule = <cron expression>' line" >&2
+		exit 1
+	fi
+	if [ ! -x "$SNAPSHOT_JOB" ]; then
+		echo "error: $SNAPSHOT_CONFIG exists but $SNAPSHOT_JOB is missing or not executable; run racecar sync" >&2
+		exit 1
+	fi
+	rows+=("$sched $SNAPSHOT_JOB")
+	listing+=$(printf '  %-28s %s\n' snapshot.sh "on   $sched (from $SNAPSHOT_CONFIG)")$'\n'
+fi
 
 if [ "$mode" = "--list" ]; then
 	printf '%s\n' "$listing"

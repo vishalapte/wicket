@@ -293,7 +293,7 @@ def _environment(plan: Plan) -> list[str]:
         "  pf_remove",
         '  if [ "$LANDED" != 1 ] && [ "$KEEP" != 1 ]; then',
         '    if [ "$status" = 0 ] && [ "$DRY" = 1 ]; then',
-        '      echo "$LABEL: dry run green -- every step and the gate passed;'
+        '      echo "$LABEL: dry run pass -- every step and the gate passed;'
         ' nothing landed (--dry-run)"',
         "    else",
         '      echo "$LABEL: nothing landed -- $ORIG and your files are as they were" >&2',

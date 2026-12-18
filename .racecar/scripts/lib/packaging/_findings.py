@@ -9,7 +9,7 @@ import dataclasses
 class Finding:
     """One audit result: a severity, the file it concerns, a rule id, and a message."""
 
-    severity: str  # "Blocker" or "Finding"
+    severity: str  # Major or Minor (lib/shared/_severity.py)
     file: str
     rule: str
     message: str

@@ -384,12 +384,17 @@ job sends mail.
 | `fetch_last2d` | hourly at :00 | `scripts/fetch_accounts.sh --last 2d`, then `python -m wicket.summary refresh`. |
 | `fetch_full` | daily at 07:30 | `scripts/fetch_accounts.sh`, then `python -m wicket.summary refresh`. |
 | `summary` | hourly at :40 | `python -m wicket.summary refresh`. |
-| `snapshot` | hourly at :50 | `scripts/data_snapshot.py --apply`: commit every change under the mail root, one commit per local day, then `git gc --auto`. |
+| `snapshot` | hourly at :50 | racecar's `.racecar/scripts/cron/snapshot.sh`: commit every change under the mail root, one commit per local day, then `git gc --auto`. |
 
 `scripts/fetch_accounts.sh` clears every HALT older than 720 minutes, then for each account
 runs `fetch --non-interactive` with its arguments and `ingest --staged`, logging `cron.run`
-and `cron.exit` to `wicket.log`; one account's failure does not stop the next. The snapshot
-keeps one commit per day by amending its own commit for today (marked by the trailer
+and `cron.exit` to `wicket.log`; one account's failure does not stop the next.
+
+The snapshot is racecar's job, delivered identical to every repo and not in `scripts/cron/`.
+`make cron` schedules it from `~/.config/wicket/snapshot`: its `schedule = <cron expression>`
+line, and one `location = <folder>` line per folder to commit (here, the mail root). With no
+such file it is not scheduled. A location that is missing, or an empty mount point (a locked
+vault), fails and is never created. It keeps one commit per day by amending its own commit for today (marked by the trailer
 `Snapshot: hourly`); it never rewrites a commit you made or one a remote holds, and refuses
 mid-merge or on a detached HEAD. The mail root's `.gitignore` keeps every `.eml`, and each
 store's `manifest/.lock`, out of git.

@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING
 from lib import not_a_command
 
 if TYPE_CHECKING:
-    from lib.ontology._check import Checked
-    from lib.ontology._kinds import Proposal
+    from lib.ontology._kinds import Checked, Proposal
 
 
 def proposal(record: Proposal) -> str:

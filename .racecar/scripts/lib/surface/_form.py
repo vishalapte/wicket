@@ -344,6 +344,7 @@ def _verb_pieces(n: Noun, verb: str, meta: dict[str, Any]) -> list[str]:
         "__SUMMARY__": _doc(summary, "    "),
         "__PARAMS__": params,
         "__CALL__": call,
+        "__NOUN_ID__": n.ident,
         "__NOUN__": n.noun,
     }
     parser_block = _fragment("parser", subs).replace(
@@ -359,7 +360,12 @@ def _verb_pieces(n: Noun, verb: str, meta: dict[str, Any]) -> list[str]:
         for where in (main, api)
         if any(_TYPES.get(str(p.get("type"))) == "Path" for p in declared)
     ]
-    return paths + [
+    # `Literal` is the stub's own; a result type already there may not use it.
+    stubbed = result not in _defined(_tree(results) or ast.Module([], []))
+    literal = [add_import(results, "typing", 0, "Literal")] if stubbed else []
+    return [
+        *paths,
+        *literal,
         add_import(results, "typing", 0, "TypedDict"),
         add_block(results, result, _fragment("results", subs), None),
         add_import(plaintext, "results", 2, result),

@@ -129,9 +129,9 @@ RELEASE_TITLE_RE = re.compile(r"(\d+\.\d+\.\d+(?:[-+][\w.-]+)?) - (\d{4}-\d{2}-\
 UNRELEASED_TITLE = "[Unreleased]"
 
 # Where racecar's files land in an adopter, and what sync writes there to record it.
-# A verbatim copy of `racecar.lib.delivery.record`, because a delivered checker cannot import
-# racecar; `tests/slow/test_delivered_record_is_found.py` holds the two equal. The legacy
-# spellings stay because an adopter that has not synced recently has its record there.
+# The one home: racecar reads them as `racecar.lib._constants`, a link to this file, because
+# a delivered checker cannot import racecar. The legacy spellings stay because an adopter
+# that has not synced recently has its record there.
 DELIVERY_DIR = ".racecar/scripts"
 DELIVERED_RECORD_REL = ".racecar-delivered.txt"
 

@@ -15,12 +15,13 @@ does.
   `_frontmatter`   the `---` block at the top of a markdown file, and what it declares
   `_markdown`      the one reader of a markdown file: frontmatter, code and text lines
   `_report`        a checker's findings, and printing them as `<prog>: <severity>: ...`
-  `_switches`      how `RACECAR_STRICT` is read
   `_as_json`       `--json` for a verb that prints as it works
   `_imports`       walk the `@path` import chain an instruction file declares
   `_templates`     mirror a template tree into an output tree, substituting placeholders
   `_results`       read JUnit XML test records, and say what they add up to
   `_test_files`    which files are tests, per language, by each runner's naming rule
+  `_returns`       a function's return type as JSON Schema, and whether a value conforms
+  `_result_form`   a function's declared result, read against the Stripe form
   `_python`        which Python runs a repo's own code: its virtualenv's, where it has one
   `error/`         the error packet: its schema as data, its types, and `packet()`
 
@@ -31,5 +32,5 @@ noun.
 `error/` is a package because it is copied whole into each adopter's `<pkg>/lib/error/`. Its
 modules import each other and nothing else here.
 
-Complexity: O(1) -- seventeen leaves and the rule that keeps them leaves
+Complexity: O(1) -- the leaves and the rule that keeps them leaves
 """

@@ -11,6 +11,7 @@ from ..shared._constants import (
     RETIRED_MAKE_VARS,
 )
 from ._findings import Finding
+from ._severity import MAJOR, MINOR
 
 _MAKEFILE_TARGET_RE = re.compile(r"^([a-zA-Z_][\w-]*)\s*:", re.MULTILINE)
 
@@ -71,13 +72,13 @@ def _resolve_makefile_text(
 
     The Makefile fold (PACKAGING.md §7): canonical targets live in racecar.mk, which
     the owned Makefile includes. Returns (combined_text, findings). combined_text is
-    None when validation should stop at a Blocker that supersedes per-target checks.
+    None when validation should stop at a Major that supersedes per-target checks.
 
     Four states, keyed on whether racecar.mk exists and whether the Makefile includes it:
 
     - included + present  -> combine and validate the union.
-    - included + absent    -> Blocker: the include resolves to nothing; `SYNC`.
-    - not included + present -> Blocker: racecar.mk is inert while a monolithic
+    - included + absent    -> Major: the include resolves to nothing; `SYNC`.
+    - not included + present -> Major: racecar.mk is inert while a monolithic
       Makefile drives the build.
     - not included + absent -> Finding: predates the fold; `SYNC`.
 
@@ -93,13 +94,11 @@ def _resolve_makefile_text(
             try:
                 rcmk_text = rcmk.read_text(encoding="utf-8")
             except UnicodeDecodeError as exc:
-                return None, [
-                    Finding("Blocker", "racecar.mk", "encoding-error", str(exc))
-                ]
+                return None, [Finding(MAJOR, "racecar.mk", "encoding-error", str(exc))]
             return mk_text + "\n" + rcmk_text, []
         return None, [
             Finding(
-                "Blocker",
+                MAJOR,
                 "racecar.mk",
                 "missing-file",
                 f"Makefile includes racecar.mk but it is absent; run {SYNC} to "
@@ -109,7 +108,7 @@ def _resolve_makefile_text(
     if rcmk.exists():
         return None, [
             Finding(
-                "Blocker",
+                MAJOR,
                 "Makefile",
                 "racecar-mk-not-included",
                 "racecar.mk is present but the Makefile does not `include` it; the "
@@ -120,7 +119,7 @@ def _resolve_makefile_text(
         ]
     return mk_text, [
         Finding(
-            "Finding",
+            MINOR,
             "Makefile",
             "no-racecar-mk",
             f"no racecar.mk: this repo predates the Makefile fold; run {SYNC} "
@@ -154,7 +153,7 @@ def _hardcoded_venv_paths(text: str) -> list[Finding]:
         if _VENV_LITERAL.search(line):
             findings.append(
                 Finding(
-                    "Finding",
+                    MINOR,
                     f"Makefile:{number}",
                     "makefile:hardcoded-venv-path",
                     f"{current or '(recipe)'} names a venv directory outright; resolve the "
@@ -198,7 +197,7 @@ def _retired_variables(text: str) -> list[Finding]:
             number = text.count("\n", 0, match.start()) + 1
             findings.append(
                 Finding(
-                    "Finding",
+                    MINOR,
                     f"Makefile:{number}",
                     f"makefile:retired-variable:{name}",
                     f"sets {name}, which racecar.mk no longer reads, so the setting does nothing; "
@@ -213,7 +212,7 @@ def _retired_variables(text: str) -> list[Finding]:
                 continue
             findings.append(
                 Finding(
-                    "Finding",
+                    MINOR,
                     f"Makefile:{number}",
                     f"makefile:retired-variable:{name}",
                     f"$({name}) is defined by nothing since racecar.mk retired it, so make expands "
@@ -227,11 +226,11 @@ def check_makefile(root: Path) -> list[Finding]:
     """Validate the Makefile (and its included racecar.mk) against the §7 contract."""
     path = root / "Makefile"
     if not path.exists():
-        return [Finding("Blocker", "Makefile", "missing-file", "Makefile is required")]
+        return [Finding(MAJOR, "Makefile", "missing-file", "Makefile is required")]
     try:
         makefile_text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
-        return [Finding("Blocker", "Makefile", "encoding-error", str(exc))]
+        return [Finding(MAJOR, "Makefile", "encoding-error", str(exc))]
     text, findings = _resolve_makefile_text(root, makefile_text)
     findings += _retired_variables(makefile_text)
     if text is None:
@@ -242,7 +241,7 @@ def check_makefile(root: Path) -> list[Finding]:
     for target in sorted(missing):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 "Makefile",
                 f"missing-target:{target}",
                 "required canonical target absent; see PACKAGING.md §7",
@@ -253,7 +252,7 @@ def check_makefile(root: Path) -> list[Finding]:
         if re.search(rf"(^|[\s\t])({re.escape(tool)})(\s|$)", text, re.MULTILINE):
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     "Makefile",
                     f"non-canon-tool:{tool}",
                     f"invocation of {tool!r} is non-canon (PACKAGING.md §1 §2)",
@@ -270,7 +269,7 @@ def check_makefile(root: Path) -> list[Finding]:
             if not deps.intersection(names):
                 findings.append(
                     Finding(
-                        "Finding",
+                        MINOR,
                         "Makefile",
                         f"check-chain:{names[0]}",
                         "fast `check` should depend on "
@@ -285,7 +284,7 @@ def check_makefile(root: Path) -> list[Finding]:
     ):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 "Makefile",
                 "install-dev:missing-install-dep",
                 "install-dev must depend on 'install' (PACKAGING.md §7)",
@@ -295,7 +294,7 @@ def check_makefile(root: Path) -> list[Finding]:
     if body and "--group" not in body:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 "Makefile",
                 "install-dev:pip-group",
                 "install-dev must run 'pip install --group' for the PEP 735 "
@@ -305,7 +304,7 @@ def check_makefile(root: Path) -> list[Finding]:
     if body and "pre-commit install" not in body:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 "Makefile",
                 "install-dev:pre-commit-install",
                 "install-dev must run 'pre-commit install' (PACKAGING.md §7)",
@@ -320,7 +319,7 @@ def check_makefile(root: Path) -> list[Finding]:
         if isort_pos == -1 or black_pos == -1 or isort_pos > black_pos:
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     "Makefile",
                     "fmt:isort-before-black",
                     "fmt must invoke isort before black (PACKAGING.md §7)",
@@ -335,7 +334,7 @@ def check_makefile(root: Path) -> list[Finding]:
         if body and script not in body:
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     "Makefile",
                     f"arch:{script}",
                     f"arch must invoke scripts/{script} (PACKAGING.md §7)",
@@ -351,7 +350,7 @@ def check_makefile(root: Path) -> list[Finding]:
         if body and script not in body:
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     "Makefile",
                     f"docs:{script}",
                     f"docs must invoke scripts/{script} (PACKAGING.md §7)",
@@ -363,7 +362,7 @@ def check_makefile(root: Path) -> list[Finding]:
     if body and "##@" not in body:
         findings.append(
             Finding(
-                "Finding",
+                MINOR,
                 "Makefile",
                 "help:no-section-markers",
                 "help should use ##@ section markers to group non-canon targets (PACKAGING.md §7)",

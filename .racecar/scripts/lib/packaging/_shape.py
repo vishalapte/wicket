@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ._findings import Finding
 from ._root import django_roots, flat_package, has_library
+from ._severity import MAJOR
 
 #: The two shapes where a library sits beside a `server/` Django project. A check about the
 #: server tree, its pyproject or its lockfile asks this, never one name of the two.
@@ -112,7 +113,7 @@ def detect_shape(root: Path) -> tuple[Shape, list[Finding]]:
             Shape(False, False, None, ()),
             [
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     "pyproject.toml",
                     "missing-file",
                     "no pyproject.toml found at repo root; cannot determine project shape",
@@ -131,7 +132,7 @@ def detect_shape(root: Path) -> tuple[Shape, list[Finding]]:
     if not (library or has_django):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 "pyproject.toml",
                 "no-shape",
                 "root pyproject.toml present but none of a src/ library, a root "

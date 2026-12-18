@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ._common import _rel_for_audit
 from ._findings import Finding
+from ._severity import MAJOR
 from ._shape import LIBRARY_WITH_SERVER, Shape
 
 _PIN_RE = re.compile(r"^[A-Za-z][\w.\-]*\s*==\s*", re.MULTILINE)
@@ -52,7 +53,7 @@ def check_requirements(root: Path, shape: Shape) -> list[Finding]:
             label = _rel_for_audit(root, path)
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     label,
                     "not-a-lockfile",
                     "committed requirements.txt must be a real pip-compile or pip-freeze output "

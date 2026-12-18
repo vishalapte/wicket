@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..shared._agent_docs import AGENT_DOC_NAMES
 from ._findings import Finding
+from ._severity import MINOR
 
 
 def check_optin(root: Path) -> list[Finding]:
@@ -23,7 +24,7 @@ def check_optin(root: Path) -> list[Finding]:
             return []
     return [
         Finding(
-            "Finding",
+            MINOR,
             present[0],
             "missing-racecar-optin",
             f"{present[0]} does not reference racecar — repo not portably opted in",

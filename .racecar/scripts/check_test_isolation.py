@@ -9,9 +9,12 @@ it. This reads test files for the handles that reach real state and reports each
 A use that is meant is marked with `racecar: real-state <reason>` in a comment on that line
 or the line above, and is then not reported. A mark with no reason is reported.
 
+Each finding is a Major smell (docs/lexicon/README.md): reaching real state is costly to undo,
+and a handle is only a sign of it. Confirm it and fix the test, or clear it with the mark.
+
 Exit codes:
-  - 0: nothing found; or findings, reported as warnings, when `RACECAR_STRICT` is not set.
-  - 1: findings, under `RACECAR_STRICT=true`, where they are errors.
+  - 0: nothing found.
+  - 1: a finding stands.
 
 Usage:
     python3 <path-to>/check_test_isolation.py [--root <path>] [--tests GLOB ...]
@@ -29,8 +32,7 @@ from pathlib import Path
 from lib.shared._files import repo_files
 from lib.shared._report import Findings, emit
 from lib.shared._root import find_repo_root
-from lib.shared._switches import strict
-from lib.shared._test_files import ALL_TEST_FILES, is_test
+from lib.shared._test_files import ALL_TEST_FILES, is_test, mark_reason
 
 PROG = "check_test_isolation"
 
@@ -55,18 +57,14 @@ def _pattern(symbol: str) -> re.Pattern[str]:
     return re.compile(r"(?<![\w.])" + re.escape(symbol) + tail)
 
 
-#: The mark that says a use is meant, and its reason, in a comment.
-MARK = re.compile(r"racecar:\s*real-state\b(?P<reason>.*)")
-
-
 def _marked(lines: list[str], index: int) -> tuple[bool, bool]:
     """(marked, has a reason) for the line at `index`: the mark on it or on the line above."""
     for at in (index, index - 1):
         if at < 0:
             continue
-        hit = MARK.search(lines[at])
-        if hit:
-            return True, bool(hit["reason"].strip(" :-—"))
+        reason = mark_reason(lines[at], "real-state")
+        if reason is not None:
+            return True, bool(reason)
     return False, False
 
 
@@ -113,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     globs = tuple(args.tests) if args.tests else ALL_TEST_FILES
     report = Findings()
     for message in findings(root, globs):
-        (report.error if strict() else report.warning)(message)
+        report.error(message)
     return emit(report, PROG)
 
 

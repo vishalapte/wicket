@@ -7,6 +7,9 @@ JUnit XML is the machine format every common runner can write: pytest `--junitxm
 The verdict is said in words, last, so output truncated from the top (`tail -1`) still
 shows it.
 
+`vacuous_tests` and `vacuous_files` answer check_red's question of a pre-fix run's records:
+which tests a change added or changed passed without it (ACCEPTANCE A3).
+
 `xml.etree` is not hardened against hostile XML; it reads only files a test run on this
 machine just wrote.
 
@@ -18,6 +21,8 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+
+from lib.shared._test_changes import record_key
 
 #: The outcomes a test case can have, in the order a failure listing reads them.
 FAILED, ERROR, SKIPPED, PASSED = "failed", "error", "skipped", "passed"
@@ -109,3 +114,50 @@ def verdict(results: list[TestResult], unreadable: list[str]) -> list[str]:
     else:
         lines.append(f"tests: all {len(ran)} passed{tail}")
     return lines
+
+
+def vacuous_files(tests: list[str], records: list[TestResult]) -> list[str]:
+    """Changed test files whose every recorded test PASSED in the pre-fix tree.
+
+    A file with no records is not called vacuous here; `verdict` asks whether it collected
+    anything.
+    """
+    out: list[str] = []
+    for rel in tests:
+        mine = [r for r in records if r.file == rel]
+        if mine and not any(r.outcome in (FAILED, ERROR) for r in mine):
+            out.append(rel)
+    return out
+
+
+def vacuous_tests(
+    graded: list[str],
+    records: list[TestResult],
+    changed: dict[str, tuple[set[str], bool] | None],
+    pins: dict[str, set[str]],
+) -> tuple[list[str], list[str]]:
+    """(tests added or changed that PASSED in the pre-fix tree, files to grade whole).
+
+    Each test the change adds or changes that is not pinned must fail without the change. A
+    file whose tests cannot be named, or whose code beside its tests changed, is also graded
+    whole, by `vacuous_files`: some test in it must fail.
+    """
+    passed: list[str] = []
+    whole: list[str] = []
+    for rel in graded:
+        found = changed.get(rel)
+        if found is None:
+            whole.append(rel)
+            continue
+        names, rest = found
+        if rest:
+            whole.append(rel)
+        for name in sorted(names - pins.get(rel, set())):
+            mine = [
+                r
+                for r in records
+                if r.file == rel and record_key(r.test, r.file) == name
+            ]
+            if mine and not any(r.outcome in (FAILED, ERROR) for r in mine):
+                passed.append(f"{rel}::{name}")
+    return passed, whole

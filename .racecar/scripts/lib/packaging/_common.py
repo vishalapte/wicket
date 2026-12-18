@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ._findings import Finding
+from ._severity import MAJOR
 
 
 def _toml_load(path: Path, label: str) -> tuple[dict[str, Any] | None, list[Finding]]:
@@ -16,13 +17,11 @@ def _toml_load(path: Path, label: str) -> tuple[dict[str, Any] | None, list[Find
     Return (data_or_None, findings). `label` is the audit-rendered filename.
     """
     if not path.exists():
-        return None, [
-            Finding("Blocker", label, "missing-file", "required file is missing")
-        ]
+        return None, [Finding(MAJOR, label, "missing-file", "required file is missing")]
     try:
         return tomllib.loads(path.read_text(encoding="utf-8")), []
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
-        return None, [Finding("Blocker", label, "parse-error", str(exc))]
+        return None, [Finding(MAJOR, label, "parse-error", str(exc))]
 
 
 def _rel_for_audit(root: Path, path: Path) -> str:

@@ -21,6 +21,7 @@ from ..shared._constants import (
 from ..shared._root import django_roots, package_dir
 from ._common import _dist_name, _is_type_stub, _rel_for_audit, _toml_load
 from ._findings import Finding
+from ._severity import MAJOR, MINOR
 
 
 def check_dev_pins(dev: list[Any], label: str) -> list[Finding]:
@@ -36,7 +37,7 @@ def check_dev_pins(dev: list[Any], label: str) -> list[Finding]:
         if d.replace(" ", "") != want.replace(" ", ""):
             out.append(
                 Finding(
-                    "Finding",
+                    MINOR,
                     label,
                     "[dependency-groups].dev",
                     f"`{d}`: racecar requires `{want}`; PACKAGING.md §6 says why",
@@ -61,7 +62,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     project = data.get("project")
     if not isinstance(project, dict):
         findings.append(
-            Finding("Blocker", label, "[project]", "required PEP 621 table is missing")
+            Finding(MAJOR, label, "[project]", "required PEP 621 table is missing")
         )
         return findings, data
 
@@ -76,14 +77,14 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     ):
         if key not in project:
             findings.append(
-                Finding("Blocker", label, f"[project].{key}", "required key is missing")
+                Finding(MAJOR, label, f"[project].{key}", "required key is missing")
             )
 
     version = project.get("version")
     if isinstance(version, str) and not SEMVER_RE.match(version):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[project].version",
                 f"not a semver string: {version!r}",
@@ -94,7 +95,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if rp is not None and rp != CANON_REQUIRES_PYTHON:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[project].requires-python",
                 f"must be exactly {CANON_REQUIRES_PYTHON!r}; got {rp!r}",
@@ -107,7 +108,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     ):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[project].dependencies",
                 "must be a list of strings (direct runtime deps only)",
@@ -120,7 +121,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if dev is None:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[dependency-groups].dev",
                 "required (PEP 735): must contain the canonical dev tools per PACKAGING.md §6",
@@ -129,7 +130,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     elif not isinstance(dev, list):
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[dependency-groups].dev",
                 "must be a list of strings (PEP 735)",
@@ -146,7 +147,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
         if missing:
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     label,
                     "[dependency-groups].dev",
                     f"missing canon tools: {sorted(missing)}",
@@ -155,7 +156,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
         if extra:
             findings.append(
                 Finding(
-                    "Finding",
+                    MINOR,
                     label,
                     "[dependency-groups].dev",
                     f"unexpected tools beyond canon: {sorted(extra)} -- propose a "
@@ -177,7 +178,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
         if missing_django:
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     label,
                     "[dependency-groups].django",
                     f"Django shape must include canon tools: {sorted(missing_django)} "
@@ -194,7 +195,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if old_opt is not None:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[project.optional-dependencies].dev",
                 "deprecated location; move to [dependency-groups].dev per "
@@ -207,7 +208,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if bs.get("requires") != CANON_BUILD_REQUIRES:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[build-system].requires",
                 f"must be {CANON_BUILD_REQUIRES}; got {bs.get('requires')!r}",
@@ -216,7 +217,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if bs.get("build-backend") != CANON_BUILD_BACKEND:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[build-system].build-backend",
                 f"must be {CANON_BUILD_BACKEND!r}; got {bs.get('build-backend')!r}",
@@ -229,7 +230,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
         if forbidden in tool:
             findings.append(
                 Finding(
-                    "Blocker",
+                    MAJOR,
                     label,
                     f"[tool.{forbidden}]",
                     "non-canon tool configuration; see PACKAGING.md §1 §2",
@@ -241,7 +242,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
             if sub in hatch:
                 findings.append(
                     Finding(
-                        "Blocker",
+                        MAJOR,
                         label,
                         f"[tool.hatch.{sub}.*]",
                         "hatch-as-project-manager is non-canon; see PACKAGING.md §2",
@@ -252,7 +253,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if black.get("target-version") != CANON_BLACK_TARGET:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.black].target-version",
                 f"must be {CANON_BLACK_TARGET}; got {black.get('target-version')!r}",
@@ -263,7 +264,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if isort.get("profile") != CANON_ISORT_PROFILE:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.isort].profile",
                 f"must be {CANON_ISORT_PROFILE!r}; got {isort.get('profile')!r}",
@@ -277,7 +278,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if expected_mypy_python is None:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.mypy].python_version",
                 "cannot derive expected value: [project].requires-python is missing or unparseable",
@@ -286,7 +287,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     elif mypy.get("python_version") != expected_mypy_python:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.mypy].python_version",
                 f"must match requires-python ({expected_mypy_python!r}); "
@@ -296,7 +297,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if mypy.get("strict") is not True:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.mypy].strict",
                 f"must be true; got {mypy.get('strict')!r}",
@@ -307,7 +308,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if "root_package" not in il and "root_packages" not in il:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.importlinter].root_package",
                 "required for arch checks",
@@ -318,7 +319,7 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
     if package is not None and named is not None and named != package.name:
         findings.append(
             Finding(
-                "Blocker",
+                MAJOR,
                 label,
                 "[tool.importlinter].root_package",
                 f"names {named!r}, but the repo's package is {package.name!r}; "
@@ -356,7 +357,7 @@ def check_pylint_plugin_canon(data: dict[str, Any], label: str) -> list[Finding]
     """Flag a globally loaded pylint plugin that racecar's own lint recipe cannot run.
 
     Loaded globally, the plugin meets the canonical lint's `-j 0`, and `make lint` fails
-    with a RecursionError on a correct file. A Blocker.
+    with a RecursionError on a correct file. A Major.
     """
     pylint_cfg = (data.get("tool", {}) or {}).get("pylint", {}) or {}
     findings: list[Finding] = []
@@ -374,7 +375,7 @@ def check_pylint_plugin_canon(data: dict[str, Any], label: str) -> list[Finding]
             if why:
                 findings.append(
                     Finding(
-                        "Blocker",
+                        MAJOR,
                         label,
                         f"[tool.pylint.{section}].load-plugins",
                         f"{name} {why}",

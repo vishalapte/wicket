@@ -13,16 +13,12 @@ from lib.lexicon._graph import Answer, Finding, Graph, undeclared
 from lib.lexicon._nodes import corpus_domain, root_noun
 from lib.shared import _spec
 
-#: The `group` a root command's line carries. A root command has no noun to be grouped
-#: under, and the spec names it `root.<verb>` (arch-python/SURFACES.md §19).
-ROOT_GROUP = "root"
-
 
 def _declared(g: Graph) -> set[tuple[str, str]]:
-    """`(noun, verb)` for every command the list names, the root as `ROOT_GROUP`."""
+    """`(noun, verb)` for every command the list names, the root as `_spec.ROOT_GROUP`."""
     root = root_noun(g.lexicon)
     return {
-        (ROOT_GROUP if row.noun == root else row.noun, row.verb)
+        (_spec.ROOT_GROUP if row.noun == root else row.noun, row.verb)
         for row in g.rows
         if row.verb is not None
     }
@@ -61,7 +57,7 @@ def undeclared_rows(g: Graph) -> list[Answer]:
         noun, _, verb = ident.rpartition(".")
         if not noun or (noun, verb) in declared:
             continue
-        lexicon_noun = root_noun(g.lexicon) if noun == ROOT_GROUP else noun
+        lexicon_noun = root_noun(g.lexicon) if noun == _spec.ROOT_GROUP else noun
         status = row.get("status") or "exists"
         out.append(
             Answer(

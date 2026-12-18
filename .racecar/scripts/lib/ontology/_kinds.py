@@ -99,6 +99,21 @@ class Proposal:
     total: int
 
 
+@dataclasses.dataclass(frozen=True)
+class Checked:
+    """The declared ontology graph at `meta`, and how the corpus at `data` fits it.
+
+    The `check` verb's record; it lives here beside `Fit` and `Proposal` so every record an
+    ontology verb returns is a name of this module.
+    """
+
+    ontology: dict[str, Any]
+    best: str | None
+    unmapped_fraction: float
+    total: int
+    by_kind: dict[str, int]
+
+
 def _from_topology(data: Path, limit: int) -> list[dict[str, Any]] | None:
     """The declared topology's node graph, reshaped to what `sample()` returns.
 

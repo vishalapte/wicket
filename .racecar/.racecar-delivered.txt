@@ -42,6 +42,7 @@
 .racecar/scripts/clean_files.sh
 .racecar/scripts/cli_launcher.sh
 .racecar/scripts/commit_preflight.sh
+.racecar/scripts/cron/snapshot.sh
 .racecar/scripts/docs_orchestrate.py
 .racecar/scripts/error.json
 .racecar/scripts/gate_orchestrate.py
@@ -116,6 +117,7 @@
 .racecar/scripts/lib/packaging/_requirements.py
 .racecar/scripts/lib/packaging/_root.py
 .racecar/scripts/lib/packaging/_server.py
+.racecar/scripts/lib/packaging/_severity.py
 .racecar/scripts/lib/packaging/_shape.py
 .racecar/scripts/lib/packaging/_version.py
 .racecar/scripts/lib/shared/__init__.py
@@ -132,12 +134,15 @@
 .racecar/scripts/lib/shared/_python.py
 .racecar/scripts/lib/shared/_readme_block.py
 .racecar/scripts/lib/shared/_report.py
+.racecar/scripts/lib/shared/_result_form.py
 .racecar/scripts/lib/shared/_results.py
+.racecar/scripts/lib/shared/_returns.py
 .racecar/scripts/lib/shared/_root.py
+.racecar/scripts/lib/shared/_severity.py
 .racecar/scripts/lib/shared/_slug.py
 .racecar/scripts/lib/shared/_spec.py
-.racecar/scripts/lib/shared/_switches.py
 .racecar/scripts/lib/shared/_templates.py
+.racecar/scripts/lib/shared/_test_changes.py
 .racecar/scripts/lib/shared/_test_files.py
 .racecar/scripts/lib/shared/error/__init__.py
 .racecar/scripts/lib/shared/error/_copy.py
@@ -157,6 +162,7 @@
 .racecar/scripts/lib/surface/_invocations.py
 .racecar/scripts/lib/surface/_list.py
 .racecar/scripts/lib/surface/_record.py
+.racecar/scripts/lib/surface/_result_probe.py
 .racecar/scripts/lib/surface/_transcript.py
 .racecar/scripts/lib/surface/_update.py
 .racecar/scripts/lib/surface/_upgrade.py
@@ -173,6 +179,7 @@
 .racecar/scripts/pii.py
 .racecar/scripts/rehearse_runbook.py
 .racecar/scripts/results.py
+.racecar/scripts/snapshot.py
 .racecar/scripts/surface.py
 .racecar/scripts/topology.py
 .racecar/templates/cli/noun-tests/test___NOUN_ID___cli.py

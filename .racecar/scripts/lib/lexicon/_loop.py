@@ -15,6 +15,7 @@ from lib.lexicon import _audit, _checks, _params, _shipped, _specified
 from lib.lexicon._graph import Answer, Finding, Graph, Row, row_order
 from lib.lexicon._scaffold import scaffold_words
 from lib.lexicon._terms import read_terms, retirements, scan
+from lib.shared._severity import FAIL, result
 
 
 class Method(NamedTuple):
@@ -332,6 +333,5 @@ def checked(g: Graph, *, apply: bool = False) -> Checked:
 
 
 def exit_code(findings: list[dict[str, str]], strict: bool) -> int:
-    """1 on any Major finding, and on a Minor one only under `strict`; else 0."""
-    counted = {"Major", "Minor"} if strict else {"Major"}
-    return 1 if any(f["severity"] in counted for f in findings) else 0
+    """1 when the findings fail the run (`lib.shared._severity.result`); else 0."""
+    return 1 if result((f["severity"] for f in findings), strict) == FAIL else 0

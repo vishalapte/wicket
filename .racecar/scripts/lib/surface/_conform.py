@@ -20,7 +20,9 @@ deciding between the lexicon and the code. `upgrade` leaves those for a person o
   conforms, both through `create`;
 - add a built noun's row to its parent's `commands()` when that is a literal.
 
-Everything is read from the code's structure, never from a mark left in it. `upgrade`
+Everything is read from the code's structure, never from a mark left in it, except what
+each verb's result declares (`result-form`), which is read by importing its `api` in the
+repo's own Python. `upgrade`
 re-plans after each pass and stops when a pass changes nothing; a mechanical change that
 survives its own application is reported rather than retried, so the loop cannot spin.
 """
@@ -32,6 +34,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from lib.shared import _result_form
 from lib.shared._root import package_root
 from lib.shared._templates import format_python
 
@@ -54,6 +57,7 @@ from ._form import (
     stale_copies,
 )
 from ._invocations import KEY, absent
+from ._result_probe import verb_results
 
 #: The package files `upgrade` may write, and the names whose presence elsewhere in the
 #: package means the file's job is already done somewhere and moving it is judgment.
@@ -136,6 +140,7 @@ ITEM_KINDS = frozenset(
         "row-add",
         "row-waits",
         "row-not-literal",
+        "result-form",
     }
 )
 
@@ -530,7 +535,8 @@ def plan(
         if noun is not None and name != noun:
             continue
         items += _noun_items(root, package, name, meta, verb, package_ok=package_ok)
-    return items + _invocation_items(root, noun, verb)
+    items += _invocation_items(root, noun, verb)
+    return items + _result_items(root, package, nouns, noun, verb)
 
 
 def _invocation_items(root: Path, noun: str | None, verb: str | None) -> list[Item]:
@@ -549,6 +555,47 @@ def _invocation_items(root: Path, noun: str | None, verb: str | None) -> list[It
         )
         for gap in absent(root, noun, verb)
     ]
+
+
+def _result_items(
+    root: Path,
+    package: str,
+    nouns: dict[str, dict[str, Any]],
+    noun: str | None,
+    verb: str | None,
+) -> list[Item]:
+    """A built verb whose declared result is not in the Stripe form (P-08 §5.1, I7).
+
+    Judgment, never a mechanical change: what kind a result names, and which fields it
+    keeps, are the author's. Doing it changes the verb's `--json` output, which is the
+    point; its text output stays as it was. Read by importing each noun's `api` in the
+    repo's own Python, the one thing the planner does not read from the code's structure.
+    """
+    apis: dict[str, str] = {}
+    for name in nouns:
+        n = noun_of(root, package, name)
+        if (noun is None or name == noun) and (n.dir / "api.py").is_file():
+            apis[f"{n.module}.api"] = name
+    items = []
+    for api, answer in verb_results(root, list(apis)).items():
+        name = apis[api]
+        if "error" in answer:
+            finding = f"noun {name}: its results were not read: {answer['error']}"
+            text = f"make {api} import ({answer['error']}), then run `update` again"
+            items.append(Item("result-form", finding, text, None))
+            continue
+        for v, result in sorted(answer["verbs"].items()):
+            found = _result_form.result_problems(result)[1]
+            if (verb is not None and v != verb) or not found:
+                continue
+            why = "; ".join(found)
+            finding = f"noun {name}: verb {v!r} returns a result not in the Stripe form"
+            text = (
+                f"put the result of {name} {v} in the Stripe form (P-08 §5.1): {why}; "
+                "keep its text output as it is"
+            )
+            items.append(Item("result-form", f"{finding}: {why}", text, None))
+    return items
 
 
 def check(

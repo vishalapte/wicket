@@ -45,7 +45,8 @@ def find_spec(root: Path) -> tuple[Path, str | None] | None:
     return spec, (package.name if package else None)
 
 
-#: The group a row of the root noun names: the package itself has no noun of its own.
+#: The group a row of the root noun names: the package itself has no noun of its own, so
+#: the spec names its commands `root.<verb>` (arch-python/SURFACES.md §19).
 ROOT_GROUP = "root"
 
 

@@ -11,9 +11,10 @@ runbook racecar writes must follow four rules:
   unguarded-apply         Every mutation before a commit sits inside an `if` or a `case`.
                           The idiom is skip / apply / refuse: already at NEW, skip; at OLD,
                           apply; neither, refuse and say so.
-  fallible-after-commit   After the last commit, the only command that may fail is the gate
-                          itself. Bookkeeping (moving a ref, writing a note, pruning a
-                          worktree) goes after the gate and non-fatal. Publishing an
+  fallible-after-commit   After the last commit, only the commands that grade it may fail:
+                          `make check-full` and the commit audit (`package.py audit`).
+                          Bookkeeping (moving a ref, writing a note, pruning a worktree)
+                          goes after the gate and non-fatal. Publishing an
                           already-graded tree is permitted after the gate, and only after
                           it: `git switch`, `git merge --ff-only`, `git merge-base`,
                           `git branch -D` and `git update-ref`.
@@ -46,6 +47,9 @@ _REV_PARSE_REF = re.compile(r"git\s+rev-parse\b(?![^\n]*--(show-|git-dir|is-))")
 # `pf_commit` is commit_preflight.sh's commit: in the worktree, every hook, to a fixpoint.
 _COMMIT = re.compile(r"\bgit\s+commit\b|^\s*pf_commit\b")
 _GATE = re.compile(r"\bmake\s+(-\S+\s+)*check(-full)?\b")
+# The commit audit grades the log the commits made; without --strict it fails only when it
+# cannot run, which must stop the runbook before the target moves (R-10).
+_AUDIT = re.compile(r"\bpackage(\.py)?\s+audit\b")
 
 _OPENS_BLOCK = re.compile(r"^\s*(if|case)\b")
 _CLOSES_BLOCK = re.compile(r"^\s*(fi|esac)\b")
@@ -266,6 +270,11 @@ def mutates(line: Line, temp_vars: frozenset[str] = frozenset()) -> str | None:
     return None
 
 
+def grades(code: str) -> bool:
+    """Whether `code` grades the commits: `make check-full`, or the commit audit."""
+    return bool(_GATE.search(code) or _AUDIT.search(code))
+
+
 def guarded(line: Line) -> bool:
     """True when a failure on this line cannot stop the script."""
     return not line.errexit or bool(_TOLERATED.search(line.code))
@@ -347,7 +356,7 @@ def check(text: str) -> list[Finding]:
             last_commit is not None
             and line.number > last_commit
             and not guarded(line)
-            and not _GATE.search(line.code)
+            and not grades(line.code)
             and not _STRUCTURAL.match(line.code)
             and not (_INERT.match(line.code) and not _CHAINED.search(bare(line.code)))
             and not _INERT_TEST.match(line.code)

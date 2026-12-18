@@ -1,4 +1,5 @@
 def print___VERB_ID__(result: __RESULT__) -> None:
-    """``__NOUN__ __VERB__`` as text, one ``key: value`` line per field."""
+    """``__NOUN__ __VERB__`` as text, one ``key: value`` line per field but ``object``."""
     for key, value in result.items():
-        print(f"{key}: {value}")
+        if key != "object":
+            print(f"{key}: {value}")

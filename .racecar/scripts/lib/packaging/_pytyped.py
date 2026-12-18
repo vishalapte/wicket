@@ -7,6 +7,7 @@ from typing import Any
 
 from ._common import _rel_for_audit
 from ._findings import Finding
+from ._severity import MINOR
 
 _MARKER = "py.typed"
 
@@ -92,7 +93,7 @@ def check_py_typed(
     for pkg in missing:
         findings.append(
             Finding(
-                "Finding",
+                MINOR,
                 _rel_for_audit(root, pkg / _MARKER),
                 "missing-py-typed",
                 "PEP 561: add an empty py.typed so this library's annotations are "
@@ -103,7 +104,7 @@ def check_py_typed(
     if len(missing) < len(packages) and not _ships_marker(lib_data):
         findings.append(
             Finding(
-                "Finding",
+                MINOR,
                 lib_label,
                 "py-typed-not-shipped",
                 "py.typed exists but nothing ships it; add [tool.setuptools.package-data] "

@@ -14,7 +14,7 @@ never a finding.
      A symlink is refused (Claude Code would load every file ``AGENTS.md`` imports
      twice), and so is any other content (P-02).
 
-Advisory (info, never an error, so a repo that has not opted in stays green):
+Advisory (info, never an error, so a repo that has not opted in still passes):
   - README frontmatter declares no ``content_blind`` policy. The docs
     orchestrator asks once and writes it (CONTENT_BLINDNESS.md, "Declaration").
 

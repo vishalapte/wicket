@@ -56,8 +56,8 @@ resolutions:
       "orphan":      bool,                          # registered by parent?
       "violations":  [str, ...],                    # messages at this node
       "advisories":  [str, ...],                    # usage-shape findings (B8, B9):
-                                                    # printed, fatal only under
-                                                    # RACECAR_STRICT=true
+                                                    # Minor: printed, never
+                                                    # fatal
       "children":    [<node>, ...],                 # registered + orphan kids
       "args":        [<arg>, ...] | null,           # parser() surface; null when
                                                     # no parser() is exposed. Set on
@@ -125,8 +125,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
 
+from lib.shared import _severity
 from lib.shared._root import package_dir
-from lib.shared._switches import STRICT_ENV, strict
 
 # Default thread-pool size for parallel subprocess probes. Each probe is a
 # cold `python -m <pkg> ...` spawn that spends most of its wall time blocked
@@ -1362,9 +1362,7 @@ def render(records: list[dict[str, Any]]) -> str:
     else:
         lines.append("\nAll checks passed.")
     if advisories:
-        lines.append(
-            f"\n--- advisories (usage shape; fatal only under {STRICT_ENV}=true) ---"
-        )
+        lines.append("\n--- advisories (usage shape; Minor, never fatal) ---")
         lines.extend(f"{pkg}: {msg}" for pkg, msg in advisories)
     return "\n".join(lines)
 
@@ -1534,6 +1532,9 @@ def main(argv: list[str]) -> int:
         "--json", action="store_true", help="Emit the audit tree as JSON."
     )
     parser.add_argument(
+        "--strict", action="store_true", help="exit 1 on an advisory (a Minor) too"
+    )
+    parser.add_argument(
         "--workers",
         type=int,
         default=None,
@@ -1549,8 +1550,8 @@ def main(argv: list[str]) -> int:
     # `--json` stdout is exactly one document, so what they print goes to stderr.
     with contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout):
         records = findings(args.roots, max_workers=args.workers)
-    all_violations = [v for record in records for v in record["violations"]]
-    advisories = [a for record in records for a in record["advisories"]]
+    graded = [_severity.MAJOR for record in records for _ in record["violations"]]
+    graded += [_severity.MINOR for record in records for _ in record["advisories"]]
 
     if args.json:
         trees = [record["tree"] for record in records]
@@ -1559,7 +1560,7 @@ def main(argv: list[str]) -> int:
     else:
         print(render(records))
 
-    return 1 if all_violations or (advisories and strict()) else 0
+    return 1 if _severity.result(graded, args.strict) == _severity.FAIL else 0
 
 
 if __name__ == "__main__":
