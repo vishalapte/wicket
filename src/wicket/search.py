@@ -309,22 +309,44 @@ def _escaped(text: str) -> bytes:
 
 
 def row_test(tree: Query) -> Callable[[Row], bool]:
-    """Whether a decoded row matches the query, field by field."""
+    """Whether a decoded row matches the query, field by field. Each address field of
+    the row is parsed once, however many terms read it."""
+    match = _compile(tree)
+    return lambda row: match(_Parsed(row))
+
+
+class _Parsed:
+    """One row, with each address field parsed the first time a term reads it."""
+
+    __slots__ = ("row", "_found")
+
+    def __init__(self, row: Row) -> None:
+        self.row = row
+        self._found: dict[str, list[str]] = {}
+
+    def addresses(self, field: str) -> list[str]:
+        """The field's addresses, parsed on the first call and kept for the row."""
+        if field not in self._found:
+            self._found[field] = addresses(self.row.get(field))
+        return self._found[field]
+
+
+def _compile(tree: Query) -> Callable[[_Parsed], bool]:
     if isinstance(tree, Term):
-        return lambda row: _matches(tree, row)
-    tests = [row_test(part) for part in tree.parts]
+        return lambda parsed: _matches(tree, parsed)
+    tests = [_compile(part) for part in tree.parts]
     if tree.op == "not":
-        return lambda row: not tests[0](row)
+        return lambda parsed: not tests[0](parsed)
     if tree.op == "and":
-        return lambda row: all(test(row) for test in tests)
-    return lambda row: any(test(row) for test in tests)
+        return lambda parsed: all(test(parsed) for test in tests)
+    return lambda parsed: any(test(parsed) for test in tests)
 
 
-def _matches(term: Term, row: Row) -> bool:
+def _matches(term: Term, parsed: _Parsed) -> bool:
     if term.field is None and term.kind == "text":
-        return any(term.value in text.lower() for text in _texts(row))
+        return any(term.value in text.lower() for text in _texts(parsed.row))
     fields = ADDRESS_FIELDS if term.field is None else (term.field,)
-    found = [a for f in fields for a in addresses(row.get(f))]
+    found = [a for f in fields for a in parsed.addresses(f)]
     if term.kind == "address":
         return term.value in found
     domains = [a.rpartition("@")[2] for a in found]

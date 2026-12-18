@@ -12,6 +12,7 @@ import re
 
 import pytest
 
+from wicket import message, search
 from wicket.records import Row
 from wicket.search import BadQuery, parse_query, row_test, shard_lines
 
@@ -206,3 +207,22 @@ def test_a_query_matches(query: str, row: Row, found: bool) -> None:
 def test_a_query_the_grammar_refuses(query: str, said: str) -> None:
     with pytest.raises(BadQuery, match=re.escape(said)):
         parse_query(query, ALIASES)
+
+
+def test_a_row_is_parsed_once_per_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A row's address fields are parsed once, however many terms read them: 60 terms
+    over the four address fields parse four times."""
+    calls: list[object] = []
+    real = message.addresses
+
+    def counting(value: object) -> list[str]:
+        calls.append(value)
+        return real(value)
+
+    monkeypatch.setattr(search, "addresses", counting)
+    query = " OR ".join(
+        f"{f}:@d{i}.example" for i in range(15) for f in ("from", "to", "cc", "bcc")
+    )
+    row = _row(**{"from": "a@other.example", "to": "b@other.example"})
+    assert row_test(parse_query(query, ALIASES))(row) is False
+    assert len(calls) == 4
