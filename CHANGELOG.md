@@ -10,6 +10,21 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.0 - 2026-12-19
+
+### Added
+
+- feat!: make each flag do what it says; add catalog --last and --delete (005581f)
+- feat!: report reads each store's summary.txt; cron jobs as meridian's (9b40714)
+
+### Changed
+
+- chore: sync racecar and run its snapshot job in place of wicket's (62bc6c9)
+
+### Fixed
+
+- perf(search): parse a row's address fields once for all terms (8123069)
+
 ## 0.24.0 - 2026-12-17
 
 ### Added
