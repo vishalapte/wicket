@@ -6,7 +6,8 @@ structures), not a derivation. `edge_findings` closes them against the tree. The
 backward, like every other edge in a racecar graph: a node says what it is checked
 against; the forward view is computed by walking.
 
-Complexity: O(E) in declared edges -- one stat per claimed implementation.
+Complexity: O(G + E) in declared graphs and edges -- one stat per claimed implementation,
+and one walk of the graph of graphs.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from pathlib import Path
 
 # The flat delivered checkers are siblings in `scripts/`, which `lib/__init__.py`
 # puts on the path before any module here is imported.
-from lib.graph._declared import declarations
+from lib.graph._declared import DECLARED_REL, declarations
+from lib.ontology._kinds import acyclic_kinds
 
 #: One declared correspondence: `(from, to, implementation, what it asserts)`.
 Correspondence = tuple[str, str, str, str]
@@ -40,9 +42,20 @@ def inter_edges(root: Path) -> list[Correspondence]:
 
 
 def edge_findings(root: Path) -> list[str]:
-    """Every declared inter-graph edge whose implementing file is missing."""
-    return [
+    """Every declared inter-graph edge whose implementing file is missing, and one finding
+    when the declared edges form a cycle (P-01): the graph of graphs is a graph too."""
+    edges = inter_edges(root)
+    findings = [
         f"{src} -> {dst}: {impl} does not exist"
-        for src, dst, impl, _why in inter_edges(root)
+        for src, dst, impl, _why in edges
         if not (root / impl).exists()
     ]
+    against: dict[str, dict[str, list[str]]] = {}
+    for src, dst, _impl, _why in edges:
+        against.setdefault(src, {"depends_on": []})
+        against.setdefault(dst, {"depends_on": []})["depends_on"].append(src)
+    if not acyclic_kinds(against):
+        findings.append(
+            f"{DECLARED_REL}: the declared `edges:` between graphs form a cycle"
+        )
+    return findings

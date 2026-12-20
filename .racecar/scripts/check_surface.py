@@ -156,7 +156,7 @@ def _params_finding(
     """Whether the row's `params` is the bound `fn`'s signature, as a finding or nothing.
 
     `params` is the api callable's parameter list, not one projection's flags; CLI flags
-    live on the verb's node under `docs/lexicon/`. Silent when `fn` names a module or the
+    live on the verb's node under `ontology/lexicon/`. Silent when `fn` names a module or the
     row is `proposed`.
     """
     if signature is None or status == "proposed":

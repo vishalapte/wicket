@@ -135,11 +135,13 @@ UNRELEASED_TITLE = "[Unreleased]"
 DELIVERY_DIR = ".racecar/scripts"
 DELIVERED_RECORD_REL = ".racecar-delivered.txt"
 
-# The boundary root, and the two provenance stamps sync writes at it, one per delivered
-# tree, each holding git's own tree object id for what racecar delivered.
+# The boundary root, and the provenance stamps sync writes at it, one per delivered tree,
+# each holding git's own tree object id for what racecar delivered: `.racecar/docs/lexicon`
+# (the kind and tier declarations), `.racecar/scripts` and `.racecar/ontology`.
 DELIVERY_ROOT = ".racecar"
 LEXICON_STAMP_REL = ".racecar-lexicon"
 SCRIPTS_STAMP_REL = ".racecar-scripts"
+ONTOLOGY_STAMP_REL = ".racecar-ontology"
 LEGACY_DELIVERY_DIRS = ("rc_scripts", "scripts")
 LEGACY_DELIVERY_DIR = LEGACY_DELIVERY_DIRS[0]
 LEGACY_DELIVERED_REL = "racecar-manifest.txt"

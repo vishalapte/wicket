@@ -19,5 +19,6 @@ This index declares no `discriminator`, `partition`, `base` or `kinds:` block: t
 statements about a corpus, and this directory is three nodes a corpus may join in. The
 joining corpus's own `ontology/README.md` carries them.
 
-So the fields a kind node here names — `name`, `kind`, `domain`, `summary`, `pnode`,
-`bearing` — are the joining corpus's `base`, not declared as required here.
+So the fields a kind node here names — `name`, `kind`, `summary`, `pnode`, `bearing` — are
+the joining corpus's `base`, not declared as required here. A lexicon node's domain is the
+root folder it sits under, so it owes no `domain:` line, even where `base` names one.

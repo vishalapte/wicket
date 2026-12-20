@@ -29,7 +29,7 @@ STATUSES = ("reserved", "retired")
 
 #: The statuses that must name a replacement. A retired string is gone, so a reader needs
 #: what replaced it; a reserved word is held, and reservation is excluded from the set that
-#: requires one (docs/lexicon/key/status.md).
+#: requires one (`docs/lexicon/key/status.md`, the vocabulary).
 NEEDS_INSTEAD = frozenset({"retired"})
 
 
@@ -114,6 +114,9 @@ def read_terms(lexicon: Lexicon) -> list[Term]:
         if raw_kind(path) in {"index", "schema"}:
             continue
         if path.name == "README.md" and not raw_kind(path):
+            continue
+        # A zero-byte param file names its shared node and declares nothing itself.
+        if path.stat().st_size == 0:
             continue
         # The nounspace shares this directory with the word trees and is told apart by
         # `kind:`. A `command` carries `command:` and no `name:`.

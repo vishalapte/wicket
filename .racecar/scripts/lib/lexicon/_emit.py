@@ -18,7 +18,7 @@ from lib.lexicon.renderer import text
 def emit(document: Any, destination: Path | None) -> None:
     """Write the JSON document to stdout, or to the single file `--output` names.
 
-    `-o`/`--output` names a single file (`docs/lexicon/param/output.md`); `--target` is
+    `-o`/`--output` names a single file (`ontology/lexicon/params/output.md`); `--target` is
     the directory form. The confirmation line goes to stderr, so stdout carries only the
     document.
     """

@@ -8,7 +8,7 @@ argument, which argparse answers without running anything. None of these runs a 
 has a side effect, and all of them come from `parser()` alone -- the CLI audit's tree. Read
 from the code being compared, a removed flag or verb then shows up as a difference.
 
-The run half is declared in the lexicon, beside the verb's `params:`, as `invocations:`:
+The run half is declared in the lexicon, on the verb's README, as `invocations:`:
 one entry per command line, the arguments after the verb and, optionally, the directory inside
 the tree it runs from. It is authored apart from the code it grades (P-07). Every declared
 line of a built verb runs, whatever its kind: `_transcript` runs each one in its own copy of
@@ -50,9 +50,9 @@ SEED = 'invocations: [""]'
 def seed(node: Path) -> bool:
     """Give a verb's lexicon node the bare-verb line when it declares none; True if written.
 
-    Only the frontmatter is touched, and only by adding one line after `params:`. A node that
-    already names `invocations:` is the author's and is left alone, so a second `create`
-    writes nothing.
+    Only the frontmatter is touched, and only by adding one line before `pnode:`. A node
+    that already names `invocations:` is the author's and is left alone, so a second
+    `create` writes nothing.
     """
     if not node.is_file():
         return False
@@ -60,8 +60,8 @@ def seed(node: Path) -> bool:
     if head is None or f"\n{KEY}:" in f"\n{head}":
         return False
     lines = head.split("\n")
-    at = next((i for i, line in enumerate(lines) if line.startswith("params:")), None)
-    lines.insert(len(lines) if at is None else at + 1, SEED)
+    at = next((i for i, line in enumerate(lines) if line.startswith("pnode:")), None)
+    lines.insert(len(lines) if at is None else at, SEED)
     node.write_text("---\n" + "\n".join(lines) + "\n---\n" + body, encoding="utf-8")
     return True
 

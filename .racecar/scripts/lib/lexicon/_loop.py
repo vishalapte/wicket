@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from lib.lexicon import _audit, _checks, _params, _shipped, _specified
+from lib.lexicon import _audit, _checks, _params, _specified
 from lib.lexicon._graph import Answer, Finding, Graph, Row, row_order
 from lib.lexicon._scaffold import scaffold_words
 from lib.lexicon._terms import read_terms, retirements, scan
@@ -84,14 +84,6 @@ METHODS: tuple[Method, ...] = (
         "flag-type", _checks.check_flag_type, _checks.check_undeclared_flags, "major"
     ),
     Method(
-        "domain",
-        _checks.check_domain,
-        NO_REVERSE(
-            "a domain is declared by nodes; the tree carries no domains to sweep"
-        ),
-        "major",
-    ),
-    Method(
         "implemented",
         _checks.check_implemented,
         _checks.check_undeclared_verbs,
@@ -104,17 +96,6 @@ METHODS: tuple[Method, ...] = (
         NO_REVERSE(
             "required fields are the ontology's claim about nodes; code has none"
         ),
-        "major",
-    ),
-    Method(
-        "shipped",
-        NO_FORWARD(
-            "a tuple is a command, and a command's nodes declare this repo's own domain by "
-            "construction -- so the per-tuple leg could only ever visit nodes the rule has "
-            "nothing to say about. The borrowed words sit in the kind buckets no tuple "
-            "reaches, which is the corpus, which is the reverse leg's subject"
-        ),
-        _shipped.shipped_findings,
         "major",
     ),
     Method(
@@ -309,13 +290,15 @@ def checked(g: Graph, *, apply: bool = False) -> Checked:
                 gap.what,
             )
         )
-    made = scaffold_words(g, list(g.selected)) if apply else []
+    made = scaffold_words(g) if apply else []
     extra: list[Finding] = []
     if g.kinds:
         extra += _checks.findings(g)
     # CHANGELOG.md is a record and is never rewritten.
     extra += _checks.command_prose_findings(g, exempt=("CHANGELOG.md",))
-    extra += _checks.check_index(g.lexicon, "param", "type", apply)
+    extra += _checks.shape_findings(g.lexicon)
+    extra += _checks.unresolved_findings(g.lexicon)
+    extra += _checks.check_index(g.lexicon, "params", "type", apply)
     extra += _checks.check_index(g.lexicon, "", "kind", apply)
     out += [record("Major", _short(f.where, g.root), f.method, f.what) for f in extra]
     out += [

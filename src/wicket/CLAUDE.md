@@ -176,7 +176,7 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
 - The import-linter contract is **source of truth**. Any package-structure
   change requires editing `[tool.importlinter]` in the **same change**, then
   `lint-imports` must report `Contracts: 1 kept, 0 broken.`
-- Adding a new verb ⇒ declare it in the lexicon (`docs/lexicon/<verb>.md`), give
+- Adding a new verb ⇒ declare it in the lexicon (`ontology/lexicon/wicket/<verb>/README.md`), give
   it a `p_<verb>` block bound to a `_cmd_<verb>` in the root `__main__.py` and an
   entry in its `subcommands()` list, a request function in `root/api.py`'s
   `VERBS`, a result type in `root/lib/results.py`, a `print_<verb>` in

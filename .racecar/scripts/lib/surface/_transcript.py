@@ -217,8 +217,17 @@ def reached(
     """The node modules an edit can reach: an import closure, a loaded script, or a node of
     the repo's own lexicon changed."""
     src = package_root(root)
-    own = _lexicon(root).lexicon_corpora(root).own.relative_to(root).as_posix()
-    nodes = {p[len(own) + 1 :] for p in changed if p.startswith(f"{own}/")}
+    lexicon = _lexicon(root)
+    corpora = lexicon.lexicon_corpora(root)
+    own = corpora.own.relative_to(root).as_posix()
+    # The nouns whose nodes changed, each as its chain: a verb's files belong to its noun.
+    owners = {
+        ".".join(chain)
+        for p in changed
+        if p.startswith(f"{own}/")
+        for chain in [lexicon.noun_at(corpora, p[len(own) + 1 :])]
+        if chain is not None
+    }
     scripts = any(p.startswith(SCRIPT_DIRS) for p in changed)
     out: set[str] = set()
     for module in modules:
@@ -227,12 +236,7 @@ def reached(
             out.add(module)
             continue
         noun = module[len(package) + 1 :] if module != package else ""
-        if noun:
-            # A noun's nodes sit in its own directory; the root's sit at the top level.
-            hit = any(p.startswith(f"{noun.replace('.', '/')}/") for p in nodes)
-        else:
-            hit = any("/" not in p for p in nodes)
-        if hit:
+        if noun in owners:
             out.add(module)
     return out
 

@@ -73,6 +73,9 @@ def _markdown_files() -> list[Path]:
             continue
         if any(pat.search(rel.as_posix()) for pat in IGNORE_PATTERNS):
             continue
+        # An empty file holds no text to place: a zero-byte lexicon param is a reference.
+        if p.is_file() and p.stat().st_size == 0:
+            continue
         out.append(p)
     return out
 

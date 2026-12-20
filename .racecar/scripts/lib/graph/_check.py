@@ -42,13 +42,12 @@ def _ontology_findings(
     """Check every node in `data` against `meta`'s own declared ontology.
 
     `topology_meta` locates the declared nodes (`lib.topology._walk.load`); `meta` holds
-    the ontology. No declared ontology returns no findings. A `depends_on` cycle returns
-    one error and checks no node.
+    the ontology. No declared ontology is the empty one: a node that names no kind claims
+    nothing, and a node that names one declares a kind the ontology does not define. A
+    `depends_on` cycle returns one error and checks no node.
     """
-    spec = load_ontology(meta)
-    if not spec or not spec.get("kinds"):
-        return []
-    kinds = spec["kinds"]
+    spec = load_ontology(meta) or {}
+    kinds = spec.get("kinds") or {}
     if not acyclic_kinds(kinds):
         return [
             f"{meta}: `kinds` has a cycle in `depends_on` — an ontology's own "
@@ -61,7 +60,8 @@ def _ontology_findings(
     for nid, node in sorted(declared.items()):
         kind = node.get("kind")
         if kind is None:
-            findings.append(f"{nid}: has no declared `kind`")
+            if kinds:
+                findings.append(f"{nid}: has no declared `kind`")
             continue
         spec_for_kind = kinds.get(kind)
         if spec_for_kind is None:

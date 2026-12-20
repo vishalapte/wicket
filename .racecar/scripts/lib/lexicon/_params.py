@@ -11,15 +11,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from lib.lexicon._graph import Answer, Finding, Graph, Row, answer
-from lib.lexicon._nodes import root_noun
+from lib.lexicon._graph import Answer, Finding, Graph, Row, answer, param_node
+from lib.lexicon._nodes import chain_of_noun
 
 
 def _argument(row: Row, g: Graph, flag: str) -> dict[str, Any] | None:
     """The argument argparse builds for `flag` in this tuple's verb, or None."""
     if g.pkg is None or row.verb is None:
         return None
-    chain = tuple(row.noun.split(".")) if row.noun != root_noun(g.lexicon) else ()
+    chain = chain_of_noun(g.lexicon, row.noun)
     module = ".".join((g.pkg.name, *chain))
     dest = flag.replace("-", "_")
     for arg in g.verb_args.get((module, row.verb), ()):
@@ -30,17 +30,18 @@ def _argument(row: Row, g: Graph, flag: str) -> dict[str, Any] | None:
 
 
 def check_param_use(row: Row, g: Graph) -> list[Answer]:
-    """Does each param's node say how this verb takes it: required, and flag or positional?
+    """Does each param's definition say how this verb takes it: required, and flag or
+    positional?
 
-    `required` and `position` are checked against what argparse builds, as `type:` is. One
-    node serves every verb that takes the word, so a word taken two ways (required here,
-    optional there) is reported.
+    `required` and `position` are checked against what argparse builds, as `type:` is. A
+    shared node carries neither, so it says "optional, as a flag"; a verb that takes the
+    word otherwise overloads it in its own directory, and the overload is graded.
     """
     out: list[Finding] = []
     agreed: list[str] = []
     verb_id = f"{row.noun}.{row.verb}"
     for flag in g.attrs[row].params:
-        node = g.flag_local.get(flag) or g.flag_canon.get(flag)
+        node = param_node(row, g, flag)
         arg = _argument(row, g, flag)
         if node is None or arg is None:
             continue
@@ -65,16 +66,16 @@ def check_param_use(row: Row, g: Graph) -> list[Answer]:
 
 
 def check_defined(row: Row, g: Graph) -> list[Answer]:
-    """Is every param this verb takes defined by a person, or still as a `create` wrote it?
+    """Is every param this verb takes defined by a person, or not yet defined?
 
-    A `create` cannot know a param's type, whether it is required or whether it is
-    positional, so it writes `defined: false` with a string type and the defaults, and the
-    code built from that is a stub. This is the list an author works from.
+    racecar cannot know a param's type, whether it is required or whether it is positional.
+    A node `create` or `move` wrote says `defined: false` (`move` writes no `type:` at all),
+    and the code built from it is a stub. This is the list an author works from.
     """
     out: list[Finding] = []
     agreed: list[str] = []
     for flag in g.attrs[row].params:
-        node = g.flag_local.get(flag) or g.flag_canon.get(flag)
+        node = param_node(row, g, flag)
         if node is None:
             continue
         if node.defined:
@@ -83,9 +84,9 @@ def check_defined(row: Row, g: Graph) -> list[Answer]:
         out.append(
             Finding(
                 node.where,
-                f"{flag}: `defined: false` -- written by `create`, so its type, whether it is "
-                "required and whether it is positional are guesses. Set them, then "
-                "`defined: true`.",
+                f"{flag}: not yet defined (`defined: false`) -- racecar wrote this node, "
+                "and what the word is belongs to this repo. Write its `type:`, whether it "
+                "is required and whether it is positional, then set `defined: true`.",
                 "defined",
             )
         )

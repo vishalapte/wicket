@@ -16,10 +16,12 @@ from typing import Any
 
 from lib import not_a_command
 from lib.lexicon._audit import has_cli
+from lib.lexicon._checks import overloads
 from lib.lexicon._corpora import Lexicon, LexiconError
 from lib.lexicon._emit import emit
 from lib.lexicon._graph import graph
 from lib.lexicon._loop import checked, exit_code
+from lib.lexicon._move import refusal
 from lib.lexicon._nodes import (
     FINDINGS,
     OK,
@@ -42,12 +44,27 @@ def run(
     """The check's record: the document `--json` prints, plus what the text view reads.
 
     `{domains, rows, nouns, findings, answers}` as `_status.document` builds it, and
-    `graded` (false when nothing is declared in any named domain, so there was nothing to
-    grade), `stubbed` (paths `apply` wrote), `shadowed` (`[kind, path]` for a kind two
-    corpora declare) and `not_graded` (the halves this run skipped, which OK does not cover).
-    Raises `LexiconError` when the check cannot run.
+    `graded` (false only when the repo's own lexicon holds no root, so there was nothing
+    to grade), `stubbed` (paths `apply` wrote), `shadowed` (`[kind, path]` for a kind two
+    corpora declare), `overloads` (`[param, path]` for a noun's or verb's own definition of
+    a param a shared node also defines) and `not_graded` (the halves this run skipped,
+    which OK does not cover).
+    Raises `LexiconError` when the check cannot run, which includes a repo whose command
+    lexicon is still at `docs/lexicon` (`_move.refusal`): it is read by nothing, so a pass
+    would check nothing; and a selection naming none of the repo's roots.
     """
-    if not set(selected) & set(declared_domains(lexicon)):
+    reason = refusal(root)
+    if reason is not None:
+        raise LexiconError(reason)
+    held = declared_domains(lexicon)
+    if held and not set(selected) & set(held):
+        # A repo with command entries is always graded: a selection that names none of its
+        # roots is a mistyped `--domain`, not an empty lexicon.
+        raise LexiconError(
+            f"--domain {', '.join(selected)} names no root of this lexicon; its domains "
+            f"are its root folders: {', '.join(held)}"
+        )
+    if not held:
         return {
             "domains": list(selected),
             "rows": [],
@@ -57,6 +74,7 @@ def run(
             "graded": False,
             "stubbed": [],
             "shadowed": [],
+            "overloads": [],
             "not_graded": [],
         }
     # The list, read once.
@@ -77,6 +95,9 @@ def run(
         "shadowed": [
             [kind, str(loser.relative_to(root))]
             for kind, loser in sorted(shadowed_kinds(lexicon).items())
+        ],
+        "overloads": [
+            [param, str(where.relative_to(root))] for param, where in overloads(lexicon)
         ],
         "not_graded": skipped,
     }

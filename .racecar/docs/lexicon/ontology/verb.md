@@ -2,35 +2,39 @@
 name: verb
 kind: schema
 domain: [racecar]
-summary: "a command: what it takes, and where its binding to code is written"
+summary: "a command: a directory whose files are its params, and where its binding to code is written"
 pnode: [README.md]
 bearing: contract
-required: [params]
+required: []
 ---
 
 # `kind: verb`
 
-A command — one word run against a [noun](noun.md), living at `<noun>/<verb>.md` because
-position is the address: `graph/topology/check.md` is
+A command — one word run against a [noun](noun.md), living at `<noun>/<verb>/README.md`
+because position is the address: `racecar/graph/topology/check/` is
 `python -m racecar.graph.topology check`.
 
-## `params:`, and why it is the one required field
+## Its params are the files beside its README
 
-A verb owes `params:`: the flags it declares, as spellings, in one list. `scripts/lexicon.py`
-compares the list against what argparse builds for that command, so a node that drifts from
+A verb owes no field of its own. What it takes is the files in its directory: each file
+other than `README.md` is one param, named by its filename. `scripts/lexicon.py` compares
+those names against what argparse builds for that command, so a directory that drifts from
 its code is a finding.
 
-The list is spellings only; what each spelling means is [`param`](param.md)'s job.
+A zero-byte file uses the shared param of its name, whole: the repo's own `params/<name>.md`
+first, then racecar's delivered one. A name that resolves nowhere fails. A file with any
+byte is the verb's own definition, and when a shared param of that name exists it overloads
+it; an overload is reported, never failed. What a param means is [`param`](param.md)'s job.
 
-A verb that ships nothing is exempt: the `status:`/`instead:` exemption suspends every kind's
-`required:`. `verb/lint.md` is reserved rather than implemented.
+A verb is a leaf: it holds no directory. A verb that ships nothing carries `status:` and
+`instead:`, which suspend every kind's `required:`.
 
 ## `invocations:`, optional: the command lines that exercise the verb
 
-A verb may declare the command lines a before-and-after comparison runs, beside its
-`params:`: one entry per line, the arguments after the verb as a string, or a mapping with
-`args`, `before` (the noun's own flags, which go ahead of the verb, such as `--root`) and
-`fixture` (a repo-relative directory inside the tree's copy that the line runs from).
+A verb may declare the command lines a before-and-after comparison runs: one entry per line,
+the arguments after the verb as a string, or a mapping with `args`, `before` (the noun's own
+flags, which go ahead of the verb, such as `--root`) and `fixture` (a repo-relative directory
+inside the tree's copy that the line runs from).
 
     invocations: ["", "--json", {before: "--root examples", args: ""}]
 

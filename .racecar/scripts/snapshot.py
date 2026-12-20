@@ -5,10 +5,14 @@ The settings are ``~/.config/<repo>/snapshot``, one ``key = value`` per line::
 
     schedule = 0 * * * *          (when `make cron` runs the snapshot job)
     location = ~/.data/<repo>     (a folder to snapshot; one line per folder)
+    location = ~/.data/entity/*   (a glob: every matching folder that holds .git)
 
 Each location must be the top of its own git repository. One that is absent, or sits inside
 another repository rather than at its top (a locked vault leaves an empty mount point), fails
-alone, and the others still run; the run then exits 1. A folder is never created.
+alone, and the others still run; the run then exits 1. A folder is never created. A
+location holding ``*``, ``?`` or ``[`` is a glob: each folder it matches that holds ``.git`` is
+snapshotted, and each that does not is skipped and named, so adding one is ``git init`` in it.
+A glob that matches no folder fails.
 
 For each location, a run stages every change (the repository's ignore rules, its
 ``.gitignore`` and ``.git/info/exclude``, keep files out) and commits it. When the branch's
@@ -38,6 +42,7 @@ Complexity: O(n) in the files changed per location.
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import shutil
 import subprocess
@@ -99,6 +104,19 @@ def settings(path: Path) -> tuple[str, list[Path]]:
     if not locations:
         raise Refused(f"{path} names no location")
     return schedule, locations
+
+
+def expand(location: Path) -> tuple[list[Path], list[Path]]:
+    """The folders a location names, and those a glob matched that hold no ``.git``."""
+    text = str(location)
+    if not any(char in text for char in "*?["):
+        return [location], []
+    matches = sorted(Path(m) for m in glob.glob(text) if Path(m).is_dir())
+    if not matches:
+        raise Refused(f"{location} matches no folder")
+    return [m for m in matches if (m / ".git").exists()], [
+        m for m in matches if not (m / ".git").exists()
+    ]
 
 
 def git(
@@ -259,9 +277,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"snapshot: {exc}")
         return 1
     status = 0
-    for root in locations:
+    for location in locations:
         try:
-            print(snapshot(root, today, args.apply))
+            roots, skipped = expand(location)
+        except Refused as exc:
+            print(f"snapshot: {exc}")
+            status = 1
+            continue
+        for folder in skipped:
+            print(f"snapshot: {folder}: skipped, no .git (git init it to snapshot it)")
+        status = max(status, run_each(roots, today, args.apply))
+    return status
+
+
+def run_each(roots: list[Path], today: date, apply: bool) -> int:
+    """Snapshot each folder; one that refuses or fails is reported, and the rest still run."""
+    status = 0
+    for root in roots:
+        try:
+            print(snapshot(root, today, apply))
         except Refused as exc:
             print(f"snapshot: {root}: {exc}")
             status = 1

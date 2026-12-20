@@ -1,17 +1,27 @@
 """The lexicon: one home for the union of every directory that holds one.
 
 A racecar script reads the lexicon as a `Lexicon`, never a folder. A repo's lexicon is the
-union of zero, one or more directories each holding a lexicon: its own `docs/lexicon`, the
-copy racecar delivered (`.racecar/docs/lexicon`, or `docs/rc_lexicon` in racecar, which
-authors it), any declared at `[tool.racecar.lexicon] corpora`, and an explicit `--canon`.
-`lexicon_corpora(root)` builds it once, where a command reads its arguments, and every
-reader is handed that value.
+union of zero, one or more directories each holding a lexicon: its own `ontology/lexicon`,
+the copy racecar delivered (`.racecar/ontology/lexicon`), any declared at
+`[tool.racecar.lexicon] corpora`, and an explicit `--canon`. `lexicon_corpora(root)` builds
+it once, where a command reads its arguments, and every reader is handed that value.
+
+A home's shape is fixed by position: `params/` holds the shared params, and every other
+child folder is a root noun, one per package entry point (`racecar/` is `python -m
+racecar`). Under a root, every directory is a noun or a verb whose README says which, and
+every other file in it is a param of that noun or verb (`lib.lexicon._nodes`).
 
 A `Lexicon` is a list of entries, one per file in every home, each
 `(directory relative to the repo, filename, kind, pnode, origin, position)`, with the
 repo root to open them from and the repo's own home for a writer to write into. `kind` and
 `pnode` are read from each node's frontmatter once, here. A file with no readable
-frontmatter is an entry with an empty kind and pnode; the check that grades nodes says so.
+frontmatter, a zero-byte param among them, is an entry with an empty kind and pnode.
+
+The kinds a node is graded against are not in a lexicon home. They are declared where they
+were before the lexicon moved, beside the vocabulary: `docs/lexicon/ontology/` in the repo
+and `.racecar/docs/lexicon/ontology/` from racecar (`docs/rc_lexicon/` where racecar
+authors it). `declaration_homes` joins those; `Lexicon.declarations` carries the join, and
+`home_directories` answers the ontology and topology readers from it.
 
 Complexity: O(F), F = files in every home (one frontmatter parse per node)
 """
@@ -28,11 +38,18 @@ from typing import NamedTuple
 from lib.shared import _constants, _frontmatter
 from lib.shared._root import same_repository
 
-# The two corpora that join, in resolution order. `docs/lexicon` is the repo's own words;
-# `.racecar/docs/lexicon` is the half racecar delivers. Each is ignored when it is not on
+# The two homes that join, in resolution order. `ontology/lexicon` is the repo's own;
+# `.racecar/ontology/lexicon` is the part racecar delivers. Each is ignored when it is not on
 # disk. Anything beyond the pair is declared at `[tool.racecar.lexicon] corpora` in
 # pyproject.toml.
-CORPUS_REL = Path("docs") / "lexicon"
+CORPUS_REL = Path("ontology") / "lexicon"
+
+#: The one reserved child of a home: the shared params. Every other child is a root noun.
+PARAMS_DIR = "params"
+
+#: Where the kind and tier declarations sit, beside the vocabulary: the repo's own
+#: `docs/lexicon`, joined with the copy racecar delivers there.
+DECLARATIONS_REL = Path("docs") / "lexicon"
 
 # The provenance stamps racecar writes at the boundary root: git's own tree object id for
 # each tree it delivered, one per tree. Each answers: are these still the bytes racecar
@@ -42,6 +59,7 @@ CORPUS_REL = Path("docs") / "lexicon"
 # Read from `lib.shared._constants`, the delivered mirror of `racecar.lib.delivery.record`.
 DELIVERY_ROOT = _constants.DELIVERY_ROOT
 LEXICON_STAMP_REL = _constants.LEXICON_STAMP_REL
+ONTOLOGY_STAMP_REL = _constants.ONTOLOGY_STAMP_REL
 SCRIPTS_STAMP_REL = _constants.SCRIPTS_STAMP_REL
 
 # Paths already reported as mismatched, so each is printed once.
@@ -54,8 +72,8 @@ class LexiconError(Exception):
 
 #: Where a home came from. The order of a `Lexicon`'s homes is the precedence: a declared
 #: home, then the repo's own, then an explicit `--canon`, then the copy racecar delivered.
-#: `AUTHORED` is that copy at the position racecar writes it (`docs/rc_lexicon`), `DELIVERED`
-#: at the position an adopter receives it (`.racecar/docs/lexicon`).
+#: `DELIVERED` is that copy where an adopter receives it. `AUTHORED` names only a
+#: declaration home: the kind and tier declarations racecar authors at `docs/rc_lexicon`.
 CUSTOM, OWN, CANON, AUTHORED, DELIVERED = (
     "custom",
     "own",
@@ -110,12 +128,19 @@ def _declared_corpora(home: Path) -> list[Path]:
     return out
 
 
-def _is_corpus_root(home: Path) -> bool:
-    """Whether `home` is a corpus root (`.../docs/lexicon`) rather than a node inside one.
+def _is_at(home: Path, rel: Path) -> bool:
+    """Whether `home` sits at the two-part position `rel` (`ontology/lexicon`,
+    `docs/lexicon`) rather than being a directory inside one."""
+    return home.name == rel.name and home.parent.name == rel.parent.name
 
-    Keeps the join from firing on a directory under a corpus, such as `docs/lexicon/graph/`.
+
+def _is_corpus_root(home: Path) -> bool:
+    """Whether `home` is a lexicon home (`.../ontology/lexicon`) rather than a node inside one.
+
+    Keeps the join from firing on a directory under a home, such as
+    `ontology/lexicon/racecar/graph/`.
     """
-    return home.name == CORPUS_REL.name and home.parent.name == CORPUS_REL.parent.name
+    return _is_at(home, CORPUS_REL)
 
 
 def _blob_sha(path: Path) -> bytes:
@@ -163,17 +188,22 @@ def tree_sha(root: Path) -> str:
     ).hexdigest()
 
 
-def _delivered_is_intact(delivery_root: Path, corpus: Path) -> bool:
+def _delivered_is_intact(
+    delivery_root: Path, corpus: Path, stamp_rel: str = LEXICON_STAMP_REL
+) -> bool:
     """Whether the delivered corpus still holds the bytes the stamp says racecar delivered.
 
     True when there is no stamp, when it is empty, and when it agrees. False drops the
-    delivered corpus from the join, with one line on stderr.
+    delivered corpus from the join, with one line on stderr. `.racecar-lexicon` is about
+    `.racecar/docs/lexicon` itself; `.racecar-ontology` is about the whole
+    `.racecar/ontology` tree, the lexicon's delivered home among it.
     """
-    stamp = delivery_root / LEXICON_STAMP_REL
+    stamp = delivery_root / stamp_rel
     if not stamp.is_file():
         return True
+    tree = corpus if stamp_rel == LEXICON_STAMP_REL else delivery_root / "ontology"
     recorded = stamp.read_text(encoding="utf-8").split()
-    if not recorded or recorded[0] == tree_sha(corpus):
+    if not recorded or recorded[0] == tree_sha(tree):
         return True
     key = str(corpus)
     if key not in _STAMP_REPORTED:
@@ -187,21 +217,35 @@ def _delivered_is_intact(delivery_root: Path, corpus: Path) -> bool:
     return False
 
 
-#: The delivered corpus has two positions: `docs/rc_lexicon`, where racecar authors it, and
-#: `.racecar/docs/lexicon`, where it lands. Both are read here, so racecar joins its own canon
-#: at the same precedence an adopter does. Authored is read first, so a synced copy never
-#: shadows the file racecar edits.
-DELIVERED_RELS = (Path("docs") / "rc_lexicon", Path(DELIVERY_ROOT) / CORPUS_REL)
+#: The delivered lexicon home: what an adopter receives at `.racecar/ontology/lexicon`.
+#: racecar authors it in its own `ontology/lexicon`, so it has no second position.
+DELIVERED_REL = Path(DELIVERY_ROOT) / CORPUS_REL
+
+#: The delivered declarations have two positions: `docs/rc_lexicon`, where racecar authors
+#: them, and `.racecar/docs/lexicon`, where they land. Authored is read first, so a synced copy
+#: never shadows the file racecar edits.
+DELIVERED_RELS = (Path("docs") / "rc_lexicon", Path(DELIVERY_ROOT) / DECLARATIONS_REL)
 
 
 def _delivered_corpus(own_home: Path) -> Corpus | None:
-    """The delivered copy beside the repo's own home, at either of its two positions, or None
-    when neither is there.
+    """The delivered lexicon beside the repo's own home, or None when it is not there.
 
-    Looked for in the repo that holds `own_home` (`own_home` is `<repo>/docs/lexicon`) and
-    nowhere above it. Authored first. A copy whose provenance stamp disagrees is dropped
-    (`_delivered_is_intact`).
+    Looked for in the repo that holds `own_home` (`<repo>/ontology/lexicon`) and nowhere
+    above it. A copy whose provenance stamp disagrees is dropped (`_delivered_is_intact`).
     """
+    repo = own_home.parent.parent
+    candidate = repo / DELIVERED_REL
+    if not candidate.is_dir():
+        return None
+    if not _delivered_is_intact(repo / DELIVERY_ROOT, candidate, ONTOLOGY_STAMP_REL):
+        return None
+    return Corpus(candidate, DELIVERED)
+
+
+def _delivered_declarations(own_home: Path) -> Corpus | None:
+    """The delivered declarations beside `<repo>/docs/lexicon`, at either of their two
+    positions, or None when neither is there. Authored first; a copy whose stamp disagrees
+    is dropped."""
     repo = own_home.parent.parent
     for rel in DELIVERED_RELS:
         candidate = repo / rel
@@ -227,11 +271,13 @@ class Entry(NamedTuple):
     origin: str
     """Which home the file came from: `OWN`, `DELIVERED`, `AUTHORED`, `CANON` or `CUSTOM`."""
     position: str
-    """The file's place within its home, posix: `param/json.md`, `README.md`."""
+    """The file's place within its home, posix: `params/json.md`,
+    `racecar/graph/check/README.md`."""
 
     @property
     def parts(self) -> tuple[str, ...]:
-        """The directories between the home and the file: a noun's chain."""
+        """The directories between the home and the file: `params`, or a root noun and the
+        nouns and verb below it."""
         return PurePosixPath(self.position).parent.parts
 
     @property
@@ -251,6 +297,9 @@ class Lexicon:
     """The directories that joined, in precedence order."""
     entries: tuple[Entry, ...]
     """Every file of every home, home by home in precedence order, path order within one."""
+    declarations: tuple[Corpus, ...] = ()
+    """The homes the kind declarations are read from (`declaration_homes`), in precedence
+    order."""
 
     def path(self, entry: Entry) -> Path:
         """Where `entry`'s file is on disk."""
@@ -265,7 +314,7 @@ class Lexicon:
     ) -> list[Entry]:
         """The markdown entries, kept by origin, by kind and by the directory they sit under.
 
-        `under` is a position prefix (`"param"`, `"graph/ontology"`); empty keeps every one.
+        `under` is a position prefix (`"params"`, `"racecar/graph"`); empty keeps every one.
         """
         prefix = f"{under.strip('/')}/" if under.strip("/") else ""
         return [
@@ -296,7 +345,7 @@ class Lexicon:
     def find(self, position: str) -> Path | None:
         """The file at `position` as the union resolves it: the first home that holds it.
 
-        `param/json.md` is the repo's own when it has one, the delivered copy otherwise.
+        `params/json.md` is the repo's own when it has one, the delivered copy otherwise.
         """
         entry = self.at(position)
         return None if entry is None else self.path(entry)
@@ -312,9 +361,9 @@ def _homes(root: Path, own: Path | None, canon: Path | None) -> list[Corpus]:
 
         custom  >  the repo's own  >  an explicit --canon  >  the delivered copy
 
-    A repo can narrow a delivered kind's `required:`; both kind readers print which copy
-    was shadowed. The delivered and declared homes join only when the repo's own home is
-    `docs/lexicon`: an own home named elsewhere (`--data`) is read alone.
+    A zero-byte param resolves in this order, so the repo's own `params/` answers before
+    racecar's delivered one. The delivered and declared homes join only when the repo's own
+    home is `ontology/lexicon`: an own home named elsewhere (`--data`) is read alone.
     """
     own_home = own if own is not None else root / CORPUS_REL
     ordered: list[Corpus] = []
@@ -328,6 +377,37 @@ def _homes(root: Path, own: Path | None, canon: Path | None) -> list[Corpus]:
         delivered = _delivered_corpus(own_home)
         if delivered is not None:
             ordered.append(delivered)
+    return _distinct(ordered)
+
+
+def declaration_homes(
+    root: Path, own: Path | None = None, canon: Path | None = None
+) -> list[Corpus]:
+    """The directories the kind and tier declarations are read from, in precedence order.
+
+        custom  >  the repo's own docs/lexicon  >  an explicit --canon  >  racecar's copy
+
+    racecar's copy is `docs/rc_lexicon` in racecar and `.racecar/docs/lexicon` in an
+    adopter. A repo can narrow a delivered kind's `required:`; both kind readers print which
+    copy was shadowed. An own directory named elsewhere is read alone.
+    """
+    own_home = own if own is not None else root / DECLARATIONS_REL
+    ordered: list[Corpus] = []
+    at_position = own is None or _is_at(own_home, DECLARATIONS_REL)
+    if at_position:
+        ordered += [Corpus(path, CUSTOM) for path in _declared_corpora(own_home)]
+    ordered.append(Corpus(own_home, OWN))
+    if canon is not None:
+        ordered.append(Corpus(canon / DECLARATIONS_REL, CANON))
+    if at_position:
+        delivered = _delivered_declarations(own_home)
+        if delivered is not None:
+            ordered.append(delivered)
+    return _distinct(ordered)
+
+
+def _distinct(ordered: list[Corpus]) -> list[Corpus]:
+    """Each home that exists, once, in the order given."""
     out: list[Corpus] = []
     seen: set[Path] = set()
     for candidate in ordered:
@@ -369,12 +449,18 @@ def _entries(root: Path, home: Corpus) -> list[Entry]:
     return out
 
 
+def home_of(root: Path) -> Path:
+    """Where the repo at `root` keeps its own lexicon, whether or not it is there yet: the
+    home a writer that starts one (`lexicon move`) writes into."""
+    return root / CORPUS_REL
+
+
 def lexicon_corpora(
     root: Path, own: Path | None = None, canon: Path | None = None
 ) -> Lexicon:
     """The one home of the lexicon: the union of every home `root` has, as one value.
 
-    `own` names the repo's own home where it is not `docs/lexicon` (the CLI's `--data`);
+    `own` names the repo's own home where it is not `ontology/lexicon` (the CLI's `--data`);
     `canon` is an explicit `--canon` repo, whose lexicon joins as a home tagged canon. A home
     that is not on disk is not joined, and a repo with none yields a `Lexicon` with no
     entries.
@@ -392,22 +478,28 @@ def lexicon_corpora(
     homes = _homes(root, own, canon)
     entries = [entry for home in homes for entry in _entries(root, home)]
     own_home = own if own is not None else root / CORPUS_REL
-    return Lexicon(root, own_home, tuple(homes), tuple(entries))
+    declarations = declaration_homes(
+        root,
+        canon=(
+            canon if canon is not None and (canon / DECLARATIONS_REL).is_dir() else None
+        ),
+    )
+    return Lexicon(root, own_home, tuple(homes), tuple(entries), tuple(declarations))
 
 
 def home_directories(directory: Path) -> list[Path]:
-    """The same directory in every home of the union, in precedence order, when `directory`
-    sits directly in a repo's own home (`docs/lexicon/ontology`); otherwise `directory` alone.
+    """The same directory in every declaration home, in precedence order, when `directory`
+    sits directly in a repo's `docs/lexicon` (`docs/lexicon/ontology`); otherwise
+    `directory` alone.
 
-    For the declaration readers (ontology, topology). One level only:
-    `docs/lexicon/graph/ontology` is a CLI noun inside the lexicon, not a declaration.
+    For the declaration readers (ontology, topology). One level only.
     """
-    if not _is_corpus_root(directory.parent):
+    if not _is_at(directory.parent, DECLARATIONS_REL):
         return [directory]
-    lexicon = lexicon_corpora(directory.parent.parent.parent, own=directory.parent)
+    homes = declaration_homes(directory.parent.parent.parent, own=directory.parent)
     found = [
         home.path / directory.name
-        for home in lexicon.homes
+        for home in homes
         if (home.path / directory.name).is_dir()
     ]
     return found or [directory]

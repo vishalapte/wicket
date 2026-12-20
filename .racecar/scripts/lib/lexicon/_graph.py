@@ -15,20 +15,23 @@ from lib.lexicon import _audit
 from lib.lexicon._audit import (
     Node,
 )
-from lib.lexicon._corpora import OWN, Lexicon
+from lib.lexicon._corpora import OWN, PARAMS_DIR, Lexicon
 from lib.lexicon._eligible import eligible_nouns, in_selection
 from lib.lexicon._nodes import (
-    DEFAULT_DOMAIN,
     OWN_ONLY,
     _is_command,
-    _params_of,
+    chain_domain,
+    chain_of,
+    corpus_domain,
     declared_domains,
     declared_kinds,
-    domains_of,
+    domain_of,
     graded_here,
+    noun_name,
     ontology_path,
+    param_definition,
+    params_of,
     partition_field,
-    root_noun,
     verb_node,
 )
 from lib.shared import _frontmatter
@@ -60,7 +63,7 @@ class Row(NamedTuple):
     """The tuple: `(domain, noun, verb, node)`. Unique across the first three.
 
     `node` is where the declaration lives, so a method never goes looking. Nodes that are
-    not commands (`key/pnode.md`, `param/force.md`) are not tuples.
+    not commands (`params/force.md`) are not tuples.
 
     `params` is an attribute of the key, not part of it: adding a flag does not make a
     different tuple.
@@ -88,8 +91,9 @@ def row_order(row: Row) -> tuple[str, str, str, str]:
 class Attrs(NamedTuple):
     """What hangs off one tuple. Never part of it.
 
-    `reaches` is what the node points at: the noun's README, the verb's meaning node where
-    the word cuts across, and a node per param. A method starts from it and never walks.
+    `params` are the files beside the node's README. `reaches` is what the node points at:
+    the noun's README and the definition each param resolves to (its own file when that
+    has a byte, else the shared node). A method starts from it and never walks.
     """
 
     params: tuple[str, ...]
@@ -112,10 +116,8 @@ class Graph(NamedTuple):
     cli: dict[str, set[str]]
     api: dict[str, frozenset[str]]
     addressable: frozenset[tuple[str, ...]]
-    partitioned: bool
     rows: tuple[Row, ...]
     attrs: dict[Row, Attrs]
-    verb_users: dict[str, frozenset[str]]
     param_users: dict[str, frozenset[str]]
     flag_types: dict[str, frozenset[str]]
     flag_canon: dict[str, Node]
@@ -172,11 +174,10 @@ class Word(NamedTuple):
     """One node of the lexicon, whatever kind it is. Not a tuple.
 
     A `Row` is a command; only a verb node under a noun becomes one. A `Word` covers every
-    node, including nouns, params and the verb nodes under a kind bucket.
+    node, including nouns, shared params and a verb's or noun's own param definitions.
 
-    - `noun` is None under a kind bucket, and a dotted chain where a noun nests
-      (`graph.ontology`). A node in the corpus root belongs to the root noun, which its
-      own node names.
+    - `noun` is None for a shared param, and otherwise the dotted chain of the nearest noun
+      the node sits in (`graph.ontology`); the primary root for its own direct children.
     - `fields` carries the keys this kind's `required:` names, read off the node: a verb's
       `params`, a param's `type`, nothing for kinds that require nothing. The ontology
       says which, so a new kind needs no code here.
@@ -193,20 +194,19 @@ class Word(NamedTuple):
 def _noun_chain(
     parts: tuple[str, ...], lexicon: Lexicon, origin: str = OWN
 ) -> str | None:
-    """The dotted noun a node hangs under, or None when no noun does.
+    """The dotted noun a node's directory parts sit in, or None outside every noun.
 
-    Every directory between the node and the corpus root must declare `kind: noun`; one that
-    does not (`param/`, an `index`) puts the node in a kind bucket. The whole chain is
-    tested, because `graph/ontology/check.md` is two nouns deep.
-
-    A node directly in the corpus root belongs to the root noun, named by its node, as in
-    `tuples()`. None means only that the node is in a kind bucket.
+    The nearest directory whose README declares `kind: noun` names it, so a verb's README
+    and a verb's own param files both answer with the verb's noun. `params/` and a home's
+    own README sit in no noun.
     """
+    if not parts or parts[0] == PARAMS_DIR:
+        return None
     for depth in range(len(parts), 0, -1):
         readme = lexicon.at("/".join((*parts[:depth], "README.md")), origin)
-        if readme is None or readme.kind != "noun":
-            return None
-    return ".".join(parts) if parts else root_noun(lexicon)
+        if readme is not None and readme.kind == "noun":
+            return noun_name(lexicon, chain_of(lexicon, parts[:depth]))
+    return None
 
 
 def words(
@@ -229,22 +229,21 @@ def words(
         meta = _frontmatter.load(node)
         spec = required.get(declares) or {}
         keys = spec.get("required") or [] if isinstance(spec, dict) else []
-        declared = domains_of(node)
-        for domain in declared or [DEFAULT_DOMAIN]:
-            # As in `tuples()`: a node declaring no domain stays whatever was selected,
-            # so the missing declaration is reported.
-            if not in_selection(declared, selected, domain):
-                continue
-            found.append(
-                Word(
-                    domain=domain,
-                    kind=declares,
-                    name=str(meta.get("name") or node.stem).strip('"'),
-                    noun=_noun_chain(entry.parts, lexicon),
-                    node=node,
-                    fields={k: meta[k] for k in keys if k in meta},
-                )
+        # A node's domain is its root folder; a shared param sits in none and is labelled
+        # with the corpus's own.
+        domain = domain_of(entry)
+        if not in_selection(selected, domain):
+            continue
+        found.append(
+            Word(
+                domain=domain or corpus_domain(lexicon),
+                kind=declares,
+                name=str(meta.get("name") or node.stem).strip('"'),
+                noun=_noun_chain(entry.parts, lexicon),
+                node=node,
+                fields={k: meta[k] for k in keys if k in meta},
             )
+        )
     return [
         {
             "domain": w.domain,
@@ -264,54 +263,54 @@ def tuples(lexicon: Lexicon, selected: list[str]) -> dict[Row, Attrs]:
     One walk of the corpus; every caller that wants the tuples reads this.
     """
     found: dict[Row, Attrs] = {}
-    root = root_noun(lexicon)
     # The list starts from the eligible nouns in every domain; domains are applied per row
     # below. A reserved noun, and every verb under it, is left out.
     eligible = eligible_nouns(lexicon, declared_domains(lexicon))
     # The repo's own commands: racecar delivers none, so its delivered copy adds no row.
     for entry in lexicon.nodes(origins=OWN_ONLY, kind="verb"):
-        if entry.filename == "README.md" or not _is_command(entry, lexicon):
+        if not _is_command(entry, lexicon):
             continue
         node = lexicon.path(entry)
-        chain = entry.parts
+        chain = chain_of(lexicon, entry.parts[:-1])
         if chain not in eligible:
             continue
-        noun = ".".join(chain) if chain else root
-        verb = str(_frontmatter.load(node).get("name") or node.stem).strip('"')
-        params = tuple(_params_of(node))
+        noun = noun_name(lexicon, chain)
+        # Position is the address: the directory names the verb.
+        verb = entry.parts[-1]
+        params = tuple(params_of(node))
         # The nodes this command uses, as the union resolves them. Every reader of `reaches`
-        # (`footprint`) is a check that GRADES the node, so a node in racecar's domain is left
+        # (`footprint`) is a check that GRADES the node, so a node racecar delivered is left
         # out: racecar grades its own words where it writes them (`graded_here`).
-        positions = (
-            "/".join((*chain, "README.md")),
-            f"verb/{verb}.md",
-            *(f"param/{flag}.md" for flag in params),
-        )
-        reaches = tuple(
-            path
-            for path in (lexicon.find(position) for position in positions)
-            if path is not None and path != node and graded_here(path, lexicon)
-        )
-        declared = domains_of(node)
-        for domain in declared or [DEFAULT_DOMAIN]:
-            # A node declaring no domain stays in the list whatever was selected, so the
-            # missing declaration is reported in every projection.
-            if not in_selection(declared, selected, domain):
-                continue
+        reaches = _reaches(lexicon, node, eligible[chain], params)
+        # The row's domain is the root folder the verb sits under.
+        domain = chain_domain(lexicon, chain)
+        if in_selection(selected, domain):
             found[Row(domain, noun, verb, node)] = Attrs(params, reaches)
     # Every noun, as its own row with no verb. Placed by `_noun_chain`, the rule `words()`
     # uses, so a README declaring `kind: noun` inside a kind bucket is not a command noun here
     # either.
     for chain, node in eligible.items():
-        noun_name = _noun_chain(chain, lexicon)
-        if noun_name is None:
-            continue
-        declared = domains_of(node)
-        for domain in declared or [DEFAULT_DOMAIN]:
-            if not in_selection(declared, selected, domain):
-                continue
-            found[Row(domain, noun_name, None, node)] = Attrs((), ())
+        params = tuple(params_of(node))
+        attrs = Attrs(params, _reaches(lexicon, node, None, params))
+        domain = chain_domain(lexicon, chain)
+        if in_selection(selected, domain):
+            found[Row(domain, noun_name(lexicon, chain), None, node)] = attrs
     return dict(sorted(found.items(), key=lambda item: row_order(item[0])))
+
+
+def _reaches(
+    lexicon: Lexicon, node: Path, noun: Path | None, params: tuple[str, ...]
+) -> tuple[Path, ...]:
+    """What a noun's or verb's node points at: its noun's README (a verb only) and the
+    definition each of its params resolves to, less what racecar delivered."""
+    candidates = [noun] + [param_definition(lexicon, node.parent, p) for p in params]
+    return tuple(
+        dict.fromkeys(
+            path
+            for path in candidates
+            if path is not None and path != node and graded_here(path, lexicon)
+        )
+    )
 
 
 def addressable(root: Path) -> frozenset[tuple[str, ...]]:
@@ -343,16 +342,14 @@ def api_surface(root: Path) -> dict[str, frozenset[str]]:
 def graph(root: Path, lexicon: Lexicon, selected: list[str]) -> Graph:
     """Read the list and the tree once, into the value every method is graded against."""
     listed = tuples(lexicon, selected)
-    # Both counts come FROM the list. A word cuts across when more than one tuple uses it,
+    # The count comes FROM the list. A param cuts across when more than one tuple takes it,
     # which is a fact about the list.
-    verb_users: dict[str, set[str]] = {}
     param_users: dict[str, set[str]] = {}
     for row, attrs in listed.items():
-        if row.verb is None:
-            continue
-        verb_users.setdefault(row.verb, set()).add(row.noun)
         for flag in attrs.params:
-            param_users.setdefault(flag, set()).add(f"{row.noun} {row.verb}")
+            param_users.setdefault(flag, set()).add(
+                f"{row.noun} {row.verb or ''}".strip()
+            )
     # Every spelling the code declares, from both routes, merged once. `collision` asks
     # whether one spelling carries two meanings and `flag-type` asks whether a node agrees
     # with the code.
@@ -362,8 +359,9 @@ def graph(root: Path, lexicon: Lexicon, selected: list[str]) -> Graph:
             types.setdefault(flag, set()).update(kinds)
     for flag, kinds in _audit.script_flag_types(root).items():
         types.setdefault(flag, set()).update(kinds)
-    # Keyed by the node's file stem, not its declared `name`: a param references a node by
-    # spelling, and the declared `name` is itself checked for stray dashes.
+    # The shared params, keyed by the node's file stem, not its declared `name`: a param file
+    # names its shared node by spelling, and the declared `name` is itself checked for stray
+    # dashes. A verb's own definition is read per row (`param_node`).
     canonical: dict[str, Node] = {}
     local: dict[str, Node] = {}
     for flag_node in _audit.flag_nodes(lexicon):
@@ -376,19 +374,12 @@ def graph(root: Path, lexicon: Lexicon, selected: list[str]) -> Graph:
         selected=tuple(selected),
         pkg=package_dir(root),
         kinds=declared_kinds(lexicon),
-        base=tuple(
-            (_frontmatter.load(ontology_path(lexicon)).get("base") or {}).get(
-                "required"
-            )
-            or []
-        ),
+        base=_base(lexicon),
         cli=_audit.cli_verbs(root) if _audit.has_cli(root) else {},
         api=api_surface(root),
         addressable=addressable(root),
-        partitioned=partition_field(lexicon) is not None,
         rows=tuple(listed),
         attrs=listed,
-        verb_users={word: frozenset(who) for word, who in verb_users.items()},
         param_users={word: frozenset(who) for word, who in param_users.items()},
         flag_types={flag: frozenset(kinds) for flag, kinds in types.items()},
         flag_canon=canonical,
@@ -397,22 +388,41 @@ def graph(root: Path, lexicon: Lexicon, selected: list[str]) -> Graph:
     )
 
 
-def word_node(g: Graph, bucket: str, word: str) -> str | None:
-    """Where the node fixing `word` in `bucket` (`verb` or `param`) is, or None.
+def _base(lexicon: Lexicon) -> tuple[str, ...]:
+    """The fields the declared ontology's `base` demands of every lexicon node, less the
+    field it partitions on (`domain`): a lexicon node's root folder states its domain, so it
+    carries no such line."""
+    declared = _frontmatter.load(ontology_path(lexicon)).get("base") or {}
+    partition = partition_field(lexicon)
+    return tuple(f for f in declared.get("required") or [] if f != partition)
+
+
+def word_node(g: Graph, word: str) -> str | None:
+    """Where the shared node fixing the param `word` is, or None.
 
     The one test of whether a word is fixed, for the check that reports a word with no node
-    and for `--apply`, which writes the frame for one. A param's node may be in any corpus
-    the lexicon joins, the delivered one included; the graph holds every one it found.
+    and for `--apply`, which writes the frame for one. A shared node may be in any home the
+    lexicon joins, the delivered one included; the graph holds every one it found.
     """
-    node = g.lexicon.find(f"{bucket}/{word}.md")
+    node = g.lexicon.find(f"{PARAMS_DIR}/{word}.md")
     if node is not None:
         return str(node)
-    known = (
-        (g.flag_canon.get(word) or g.flag_local.get(word))
-        if bucket == "param"
-        else None
-    )
+    known = g.flag_canon.get(word) or g.flag_local.get(word)
     return None if known is None else known.where
+
+
+def param_node(row: Row, g: Graph, flag: str) -> Node | None:
+    """The definition `flag` resolves to for this row's noun or verb, as a `Node`.
+
+    Its own file when that has a byte, else the shared node (`g.flag_local` before
+    `g.flag_canon`, the precedence `flag_nodes` keeps). None when it resolves nowhere.
+    """
+    defined = param_definition(g.lexicon, row.node.parent, flag)
+    if defined is None:
+        return None
+    if defined.parent == row.node.parent:
+        return _audit.node_of(g.lexicon, defined)
+    return g.flag_local.get(flag) or g.flag_canon.get(flag)
 
 
 def answer(row: Row, implemented: list[str], found: list[Finding]) -> list[Answer]:

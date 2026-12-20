@@ -12,8 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from lib.lexicon._corpora import (
+    DECLARATIONS_REL,
     DELIVERED,
     OWN,
+    PARAMS_DIR,
     Corpus,
     Entry,
     Lexicon,
@@ -21,7 +23,7 @@ from lib.lexicon._corpora import (
     lexicon_corpora,
 )
 from lib.shared import _frontmatter, _markdown
-from lib.shared._root import find_repo_root
+from lib.shared._root import find_repo_root, package_dir, project_name
 
 # The three exit codes, beside the error. A check decides which one a run earns.
 OK, FINDINGS, UNMET = 0, 1, 2
@@ -36,27 +38,44 @@ OWN_ONLY = frozenset({OWN})
 ONTOLOGY_REL = Path("ontology") / "README.md"
 
 
-def _own_ontology(home: Corpus) -> Path:
-    """ONE home's own ontology declaration: the first `ontology:` entry of its root node that
-    exists, or the conventional location when it declares none."""
-    declared = _frontmatter.load(home.path / "README.md").get("ontology") or []
+def _declared_ontology(home: Path) -> Path | None:
+    """The first `ontology:` entry a home's README declares that exists, or None."""
+    declared = _frontmatter.load(home / "README.md").get("ontology") or []
     for entry in declared if isinstance(declared, list) else [declared]:
         # Normalized, not resolved: keeps a `..` readable in findings and the path relative.
-        candidate = Path(os.path.normpath(home.path / str(entry).rstrip("/")))
+        candidate = Path(os.path.normpath(home / str(entry).rstrip("/")))
         if candidate.is_dir():
             return candidate / "README.md"
         if candidate.is_file():
             return candidate
-    return home.path / ONTOLOGY_REL
+    return None
+
+
+def _own_ontology(home: Corpus) -> Path:
+    """ONE declaration home's ontology: the first `ontology:` entry of its README that
+    exists, or the conventional location when it declares none."""
+    return _declared_ontology(home.path) or home.path / ONTOLOGY_REL
 
 
 def ontology_paths(lexicon: Lexicon) -> list[Path]:
-    """Step two for the ontology. One declaration per home of the union, in precedence
+    """Step two for the ontology. One declaration per declaration home, in precedence
     order, skipping a home that has none -- or the repo's own conventional location when
     no home has one, so a caller always has a path to name in a finding.
+
+    A lexicon home's README may name its ontology (`ontology: [...]`); that one leads. The
+    rest are read where the kinds are declared (`Lexicon.declarations`): a lexicon home has
+    no `ontology/` of its own, since each of its child folders is a root noun.
     """
-    found = [_own_ontology(home) for home in lexicon.homes]
-    return [path for path in found if path.is_file()] or [lexicon.own / ONTOLOGY_REL]
+    named = [
+        path
+        for home in lexicon.homes
+        if home.origin == OWN
+        for path in [_declared_ontology(home.path)]
+        if path is not None
+    ]
+    found = named + [_own_ontology(home) for home in lexicon.declarations]
+    unique = list(dict.fromkeys(path for path in found if path.is_file()))
+    return unique or [lexicon.root / DECLARATIONS_REL / ONTOLOGY_REL]
 
 
 def ontology_path(lexicon: Lexicon) -> Path:
@@ -115,8 +134,8 @@ def is_graph(meta: Path, declaration: Path) -> bool:
     """Whether `meta` is the graph shape: a directory named `ontology`, indexed by its own
     `README.md`, holding at least one kind node.
 
-    Both conditions are needed: `docs/lexicon/graph/ontology/` is named `ontology` and
-    holds a CLI noun's verb nodes.
+    Both conditions are needed: `ontology/lexicon/racecar/graph/ontology/` is named
+    `ontology` and holds a CLI noun's verb directories.
     """
     return (
         meta.is_dir()
@@ -292,25 +311,181 @@ def shadowed_kinds(lexicon: Lexicon) -> dict[str, Path]:
     return out
 
 
-def declared_nouns(lexicon: Lexicon) -> dict[tuple[str, ...], Path]:
-    """Every node declaring `kind: noun`, keyed by its chain, in every domain.
+# ---------------------------------------------------------------------------------------------
+# The shape: roots, nouns, verbs and params, read off position (the settled lexicon rules).
+#
+#   <home>/params/<name>.md           a shared param, defined once, applying to nothing alone
+#   <home>/<root>/README.md           a root noun: `python -m <root>`
+#   <home>/<root>/.../<dir>/README.md a noun or a verb, as its `kind:` says
+#   <home>/<root>/.../<dir>/<p>.md    a param of that noun or verb: zero bytes uses the shared
+#                                     param of that name; any byte is a local definition
+#
+# A noun's CHAIN is its module path with the repo's primary root elided, so a repo with one
+# root reads `graph.ontology` for `python -m racecar.graph.ontology` and `()` for the root.
+# A second root keeps its own name: `acme.store` for `python -m acme.store`.
+# ---------------------------------------------------------------------------------------------
 
-    The chain is the node's directory path. The empty chain is the root package:
-    `docs/lexicon/README.md` mirrors `python -m <pkg>`. Which of them a run acts on is
-    `eligible_nouns`'s question.
+
+def roots(lexicon: Lexicon, origins: frozenset[str] = OWN_ONLY) -> list[str]:
+    """The root nouns the homes of `origins` hold: every child folder but `params/`."""
+    return sorted(
+        {
+            entry.parts[0]
+            for entry in lexicon.entries
+            if entry.origin in origins and entry.parts and entry.parts[0] != PARAMS_DIR
+        }
+    )
+
+
+def package_name(root: Path) -> str | None:
+    """What the repo's root noun is named for: the one package under `src/`, else
+    `[project].name`, or None when the repo names neither. Never the checkout's directory.
+    """
+    package = package_dir(root)
+    return package.name if package is not None else project_name(root)
+
+
+def primary_root(lexicon: Lexicon) -> str:
+    """The root a bare chain belongs to: the one named for the repo's package, else the first.
+
+    With no root on disk yet, the name a writer gives the first one: `package_name`, else the
+    home's own directory name.
+    """
+    held = roots(lexicon)
+    package = package_dir(lexicon.root)
+    if package is not None and package.name in held:
+        return package.name
+    if held:
+        return held[0]
+    return package_name(lexicon.root) or lexicon.own.name
+
+
+def chain_of(lexicon: Lexicon, parts: tuple[str, ...]) -> tuple[str, ...]:
+    """A noun's chain from its directory parts under a home: the primary root elided."""
+    if parts and parts[0] == primary_root(lexicon):
+        return parts[1:]
+    return parts
+
+
+def dirs_of(lexicon: Lexicon, chain: tuple[str, ...]) -> tuple[str, ...]:
+    """The directory parts under a home that hold the noun at `chain`: `chain_of` reversed."""
+    primary = primary_root(lexicon)
+    if chain and chain[0] != primary and chain[0] in roots(lexicon):
+        return chain
+    return (primary, *chain)
+
+
+def noun_name(lexicon: Lexicon, chain: tuple[str, ...]) -> str:
+    """The dotted noun a chain spells; the primary root for the empty chain."""
+    return ".".join(chain) if chain else primary_root(lexicon)
+
+
+def chain_of_noun(lexicon: Lexicon, noun: str) -> tuple[str, ...]:
+    """The chain a dotted noun names: `noun_name` reversed."""
+    return () if noun == primary_root(lexicon) else tuple(noun.split("."))
+
+
+def is_param_entry(entry: Entry) -> bool:
+    """Whether `entry` is a param file of a noun or verb: not a README, not hidden (an OS
+    artefact such as `.DS_Store`), under a root."""
+    return (
+        entry.filename != "README.md"
+        and not entry.filename.startswith(".")
+        and bool(entry.parts)
+        and entry.parts[0] != PARAMS_DIR
+    )
+
+
+def param_name(filename: str) -> str:
+    """The param a file names: its filename less a `.md`."""
+    return filename[: -len(".md")] if filename.endswith(".md") else filename
+
+
+def params_of(node: Path) -> list[str]:
+    """The params a noun or verb takes: every file beside its README, by name, sorted.
+
+    A hidden file is an OS artefact (`.DS_Store`), never a param.
+    """
+    holder = node.parent
+    if not holder.is_dir():
+        return []
+    return sorted(
+        param_name(path.name)
+        for path in holder.iterdir()
+        if path.is_file() and path.name != "README.md" and not path.name.startswith(".")
+    )
+
+
+def shared_param(lexicon: Lexicon, name: str) -> Path | None:
+    """The shared definition `name` resolves to: `params/<name>.md` in the first home that
+    holds it (the repo's own before racecar's delivered one), or None."""
+    return lexicon.find(f"{PARAMS_DIR}/{name}.md")
+
+
+def _param_file(holder: Path, name: str) -> Path:
+    named = holder / f"{name}.md"
+    return named if named.exists() else holder / name
+
+
+def param_definition(lexicon: Lexicon, holder: Path, name: str) -> Path | None:
+    """Where the param `name` of the noun or verb directory `holder` is defined, or None.
+
+    A zero-byte file uses the shared param of that name, whole; any byte makes the file its
+    own definition. None when a zero-byte file resolves nowhere.
+    """
+    local = _param_file(holder, name)
+    if local.is_file() and local.stat().st_size > 0:
+        return local
+    return shared_param(lexicon, name)
+
+
+def is_overload(lexicon: Lexicon, holder: Path, name: str) -> bool:
+    """Whether the param file is a local definition of a name a shared param also defines."""
+    local = _param_file(holder, name)
+    return (
+        local.is_file()
+        and local.stat().st_size > 0
+        and shared_param(lexicon, name) is not None
+    )
+
+
+def noun_at(lexicon: Lexicon, position: str) -> tuple[str, ...] | None:
+    """The chain of the noun a file at `position` in the repo's own home belongs to: the
+    nearest directory above it whose README declares `kind: noun`. None outside every noun
+    (`params/`, the home's own README)."""
+    parts = Path(position).parent.parts
+    if not parts or parts[0] == PARAMS_DIR:
+        return None
+    for depth in range(len(parts), 0, -1):
+        readme = lexicon.own.joinpath(*parts[:depth], "README.md")
+        if readme.is_file() and kind_of(readme) == "noun":
+            return chain_of(lexicon, parts[:depth])
+    return None
+
+
+def declared_nouns(lexicon: Lexicon) -> dict[tuple[str, ...], Path]:
+    """Every README declaring `kind: noun` under a root, keyed by its chain, in every domain.
+
+    The empty chain is the primary root: `ontology/lexicon/racecar/README.md` mirrors
+    `python -m racecar`. Which of them a run acts on is `eligible_nouns`'s question.
     """
     return {
-        entry.parts: lexicon.path(entry)
+        chain_of(lexicon, entry.parts): lexicon.path(entry)
         for entry in lexicon.nodes(origins=OWN_ONLY, kind="noun")
+        if entry.filename == "README.md"
+        and entry.parts
+        and entry.parts[0] != PARAMS_DIR
     }
 
 
 def declared_verbs(lexicon: Lexicon, chain: tuple[str, ...]) -> set[str]:
-    """The verbs a noun answers to: the `kind: verb` nodes sitting beside its README."""
+    """The verbs a noun answers to: the directories beside its README whose own README
+    declares `kind: verb`."""
+    holder = dirs_of(lexicon, chain)
     return {
-        entry.stem
+        entry.parts[-1]
         for entry in lexicon.nodes(origins=OWN_ONLY, kind="verb")
-        if entry.parts == chain and entry.filename != "README.md"
+        if entry.filename == "README.md" and entry.parts[:-1] == holder
     }
 
 
@@ -362,49 +537,47 @@ DEFAULT_DOMAIN = "racecar"
 
 def noun_count(lexicon: Lexicon) -> int:
     """How many nouns this repo's own lexicon declares."""
-    return len(lexicon.nodes(origins=OWN_ONLY, kind="noun"))
+    return len(declared_nouns(lexicon))
 
 
 def partition_field(lexicon: Lexicon) -> str | None:
-    """The field this lexicon partitions on, or None when it declares none.
+    """The field the declared ontology partitions on, or None when it declares none.
 
-    Opt-in per corpus: a lexicon that declares no `partition:` has no domains.
+    A lexicon node never carries it: its root folder is its domain (`domain_of`).
     """
     declared = _frontmatter.load(ontology_path(lexicon))
     value = declared.get("partition")
     return str(value) if value else None
 
 
-def domains_of(node: Path) -> list[str]:
-    """The domains a node declares. Absent is not "every domain"; it is a finding here."""
-    raw = _frontmatter.load(node).get("domain")
-    if isinstance(raw, str):
-        return [raw.strip()]
-    return [str(d).strip() for d in raw] if isinstance(raw, list) else []
+def domain_of(entry: Entry) -> str | None:
+    """The domain a node belongs to: its root folder, the command's tool. None for a shared
+    param or a home's own README, which sit in no root. Position states it, so no node
+    carries a `domain:` line."""
+    if not entry.parts or entry.parts[0] == PARAMS_DIR:
+        return None
+    return entry.parts[0]
+
+
+def chain_domain(lexicon: Lexicon, chain: tuple[str, ...]) -> str:
+    """The domain of the noun at `chain`: the root folder it sits under (`dirs_of`)."""
+    return dirs_of(lexicon, chain)[0]
 
 
 def declared_domains(lexicon: Lexicon) -> list[str]:
-    """Every domain any of the repo's own nodes claims: the set `--domain` is validated
-    against."""
-    seen: set[str] = set()
-    for entry in lexicon.nodes(origins=OWN_ONLY):
-        seen.update(domains_of(lexicon.path(entry)))
-    return sorted(seen)
+    """Every domain the repo's own lexicon holds: its root folders, the set `--domain` is
+    validated against."""
+    return roots(lexicon)
 
 
 def graded_here(node: Path, lexicon: Lexicon) -> bool:
     """Whether this repo's checks grade `node`: every node except one racecar delivered.
 
-    The delivered copy (`.racecar/docs/lexicon`) is racecar's to fix and the next sync
+    The delivered copy (`.racecar/ontology/lexicon`) is racecar's to fix and the next sync
     overwrites it. racecar's own canon is authored in place, so racecar grades it.
     """
     entry = lexicon.entry_of(node)
     return entry is None or entry.origin != DELIVERED
-
-
-def _sections(node: Path) -> set[str]:
-    """The `## <name>` headings a node carries, lowercased."""
-    return {h.title.strip().lower() for h in _markdown.read(node).headings(2)}
 
 
 def _has_prose(node: Path) -> bool:
@@ -416,66 +589,57 @@ def _has_prose(node: Path) -> bool:
 
 
 def _is_command(entry: Entry, lexicon: Lexicon) -> bool:
-    """A verb node is a command when it sits under a noun; under a kind bucket it is a meaning.
+    """A verb README is a command when the directory above it is a noun.
 
-    `graph/check.md` is `racecar.graph check`; `verb/check.md` addresses nothing. The test
-    is the neighbour: a noun directory carries a `README.md` declaring `kind: noun`.
+    `racecar/graph/check/README.md` is `racecar.graph check`. The test is the neighbour:
+    the directory above carries a `README.md` declaring `kind: noun`.
     """
-    if not entry.parts:
-        return True
-    parent = lexicon.at("/".join((*entry.parts, "README.md")), entry.origin)
+    if entry.filename != "README.md" or len(entry.parts) < 2:
+        return False
+    if entry.parts[0] == PARAMS_DIR:
+        return False
+    parent = lexicon.at("/".join((*entry.parts[:-1], "README.md")), entry.origin)
     return parent is not None and parent.kind == "noun"
 
 
-def _params_of(node: Path) -> list[str]:
-    raw = _frontmatter.load(node).get("params")
-    return [str(p) for p in raw] if isinstance(raw, list) else []
-
-
-def _declared_name(lexicon: Lexicon) -> str | None:
-    """The `name:` a corpus's root node declares, or None when it declares none.
-
-    Shared by `root_noun` and `corpus_domain`, which differ in their fallbacks.
-    """
-    # The repo's own root node, so a name `declare` has just written is read back.
-    declared = _frontmatter.load(lexicon.own / "README.md").get("name")
-    return str(declared).strip('"') if declared else None
-
-
 def root_noun(lexicon: Lexicon) -> str:
-    """What the root package is called, read from the root node's `name:`.
-
-    The empty chain is the root. Falls back to the package directory's name.
-    """
-    return _declared_name(lexicon) or lexicon.own.name
+    """What the primary root package is called: its directory under the home, which is its
+    module path (`primary_root`)."""
+    return primary_root(lexicon)
 
 
 def corpus_domain(lexicon: Lexicon) -> str:
     """The domain a run acts on when `--domain` names none: the corpus's own.
 
-    Read from the root node's `name:`, which every node below claims in `domain:`.
-    `DEFAULT_DOMAIN` is the answer for a corpus with no root node to ask.
+    The primary root folder (`primary_root`). With no root on disk, the name the repo's root
+    would take (`package_name`), so a repo that is not racecar is never told about racecar;
+    `DEFAULT_DOMAIN` only when the repo names nothing.
     """
-    return _declared_name(lexicon) or DEFAULT_DOMAIN
+    if roots(lexicon):
+        return primary_root(lexicon)
+    return package_name(lexicon.root) or DEFAULT_DOMAIN
+
+
+def noun_dir(lexicon: Lexicon, noun: str) -> Path:
+    """The directory of a dotted noun in the repo's own home."""
+    return lexicon.own.joinpath(*dirs_of(lexicon, chain_of_noun(lexicon, noun)))
 
 
 def verb_node(lexicon: Lexicon, noun: str, verb: str | None) -> Path:
-    """Where one tuple's node lives, in the repo's own home. A dotted noun is the
-    directories it nests in.
+    """Where one tuple's node lives, in the repo's own home: `<root>/<chain>/<verb>/README.md`.
 
-    The inverse of the chain `tuples()` walks. The root noun is the empty chain: its verbs
-    sit directly under the lexicon. A tuple with no verb is the noun itself, and its node
-    is the noun's README.
+    The inverse of the chain `tuples()` walks. A tuple with no verb is the noun itself, and
+    its node is the noun's README.
     """
-    chain = () if noun == root_noun(lexicon) else tuple(noun.split("."))
-    leaf = "README.md" if verb is None else f"{verb}.md"
-    return lexicon.own.joinpath(*chain, leaf)
+    holder = noun_dir(lexicon, noun)
+    return (holder if verb is None else holder / verb) / "README.md"
 
 
 #: The param fields a node may omit, and what omitting one means (`param.md` in the ontology).
 #: `required`: the verb refuses to run without it. `defined`: a person has written what it is;
 #: a node a `create` wrote is not, and says so. `position`: the verbs, as `<noun>.<verb>`, that
-#: take it by position rather than as a `--flag`.
+#: take it by position rather than as a `--flag`. `required` and `position` are per-verb facts:
+#: a shared param carries neither, and a verb that needs them overloads the param locally.
 PARAM_DEFAULTS: dict[str, Any] = {"required": False, "defined": False, "position": []}
 
 
@@ -500,7 +664,7 @@ def describe(lexicon: Lexicon, noun: str, verb: str | None = None) -> dict[str, 
     readme = verb_node(lexicon, noun, None)
     if not readme.is_file():
         raise LexiconError(f"{noun}: not declared ({readme} does not exist)")
-    chain = () if noun == root_noun(lexicon) else tuple(noun.split("."))
+    chain = chain_of_noun(lexicon, noun)
     wanted = sorted(declared_verbs(lexicon, chain)) if verb is None else [verb]
     verbs: dict[str, Any] = {}
     for name in wanted:
@@ -508,10 +672,10 @@ def describe(lexicon: Lexicon, noun: str, verb: str | None = None) -> dict[str, 
         if not node.is_file():
             raise LexiconError(f"{noun} {name}: not declared ({node} does not exist)")
         params = []
-        for param in _params_of(node):
-            # The param's node as the union resolves it: a word racecar delivers is
-            # described from the delivered node when the repo holds none of its own.
-            found = lexicon.find(f"param/{param}.md")
+        for param in params_of(node):
+            # The param's definition as the verb resolves it: its own file when that has a
+            # byte, else the shared node, the repo's own before racecar's delivered one.
+            found = param_definition(lexicon, node.parent, param)
             meta = _frontmatter.load(found) if found is not None else {}
             params.append(
                 {

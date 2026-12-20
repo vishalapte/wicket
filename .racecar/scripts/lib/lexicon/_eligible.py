@@ -10,34 +10,36 @@ from pathlib import Path
 
 from lib.lexicon._corpora import DELIVERED, Lexicon
 from lib.lexicon._nodes import (
+    chain_domain,
     corpus_domain,
     declared_domains,
     declared_nouns,
-    domains_of,
 )
 from lib.shared import _frontmatter
 
 
-def in_selection(declared: list[str], selected: list[str], domain: str) -> bool:
-    """Whether a node declaring `declared` domains is in this run's selection as `domain`.
+def in_selection(selected: list[str], domain: str | None) -> bool:
+    """Whether a node of `domain` (its root folder) is in this run's selection.
 
-    A node declaring no domain is in every selection, so it can be reported.
+    A node in no root (a shared param) is in every selection, and so is every node when
+    nothing is selected.
     """
-    return not (declared and selected and domain not in selected)
+    return not (domain and selected and domain not in selected)
 
 
 def reserved_nouns(lexicon: Lexicon) -> frozenset[str]:
-    """The nouns the delivered lexicon reserves: `kind: noun` with `status: reserved`.
+    """The nouns the delivered lexicon reserves: a root's direct `kind: noun` with
+    `status: reserved` (`racecar/api/README.md`).
 
-    A reserved noun is not eligible and no repo may declare it. It binds a repo that
-    receives the delivered lexicon (`.racecar/docs/lexicon/`), not racecar, which
-    authors it (`docs/rc_lexicon/`).
+    A reserved noun is not eligible and no repo may declare it under any root. It binds a
+    repo that receives the delivered lexicon (`.racecar/ontology/lexicon/`), not racecar,
+    which authors it in its own `ontology/lexicon/`.
     """
     return frozenset(
         str(_frontmatter.load(lexicon.path(entry)).get("name")).strip('"')
         for entry in lexicon.nodes(origins=frozenset({DELIVERED}), kind="noun")
         if entry.filename == "README.md"
-        and len(entry.parts) == 1
+        and len(entry.parts) == 2
         and _frontmatter.load(lexicon.path(entry)).get("status") == "reserved"
     )
 
@@ -48,16 +50,15 @@ def eligible_nouns(
     """The nouns a run acts on: `declared_nouns` in the `selected` domains, less the reserved.
 
     `selected` is required, so no reader grades another domain's projection by
-    forgetting to filter; `eligible_domains` supplies it. A noun declaring no domain is
-    in every selection (`in_selection`).
+    forgetting to filter; `eligible_domains` supplies it. A noun's domain is its root
+    folder (`chain_domain`).
     """
     reserved = reserved_nouns(lexicon)
     found: dict[tuple[str, ...], Path] = {}
     for chain, node in declared_nouns(lexicon).items():
         if chain and chain[0] in reserved:
             continue
-        declared = domains_of(node)
-        if any(in_selection(declared, selected, domain) for domain in declared or [""]):
+        if in_selection(selected, chain_domain(lexicon, chain)):
             found[chain] = node
     return found
 
@@ -67,8 +68,9 @@ def eligible_domains(
 ) -> list[str]:
     """The domains a run acts on: all (`every`), `requested`, or the corpus's own.
 
-    A requested domain with no entries is not an error; it holds nothing. The default is
-    the corpus's own domain, read from its root node, never the literal `racecar`.
+    A requested domain is a root folder; `check` refuses one that names no root of a repo
+    that has roots. The default is the corpus's own domain, its primary root, never the
+    literal `racecar`.
     """
     if every:
         return declared_domains(lexicon)

@@ -19,7 +19,7 @@ from types import ModuleType
 from typing import Any
 
 from lib import SCRIPTS, load_file
-from lib.lexicon._corpora import Lexicon, LexiconError
+from lib.lexicon._corpora import PARAMS_DIR, Lexicon, LexiconError
 from lib.lexicon._nodes import (
     SKIP_DIRS,
     VocabularyError,
@@ -193,28 +193,34 @@ def _fields(meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def flag_nodes(lexicon: Lexicon) -> list[Node]:
-    """Every param node of the union, in precedence order, each marked canon or not.
+    """Every shared param node of the union, in precedence order, each marked canon or not.
 
-    Each node appears once, under its real path: the repo's own `param/` nodes, then an
-    explicit `--canon`'s, then the delivered copy's. A node is canon when racecar wrote it,
-    or a caller named its home as canon (`Lexicon.is_canon`). A word in two homes is
-    returned twice, the local node and the canon one.
+    Each node appears once, under its real path: the repo's own `params/` nodes, then an
+    explicit `--canon`'s, then the delivered copy's. A node is canon when racecar delivered
+    it, or a caller named its home as canon (`Lexicon.is_canon`). A word in two homes is
+    returned twice, the local node and the canon one. A verb's own definition is not here:
+    `node_of` reads one.
     """
     found: list[Node] = []
-    for entry in lexicon.nodes(under="param"):
+    for entry in lexicon.nodes(under=PARAMS_DIR):
         if entry.filename == "README.md":
             continue
-        meta = _frontmatter.load(lexicon.path(entry))
-        found.append(
-            Node(
-                where=f"{entry.directory}/{entry.filename}",
-                name=meta.get("name", ""),
-                kind=meta.get("type", ""),
-                canon=lexicon.is_canon(entry),
-                **_fields(meta),
-            )
-        )
+        found.append(node_of(lexicon, lexicon.path(entry)))
     return found
+
+
+def node_of(lexicon: Lexicon, path: Path) -> Node:
+    """One param definition as a `Node`: a shared node, or a noun's or verb's own file."""
+    entry = lexicon.entry_of(path)
+    meta = _frontmatter.load(path)
+    where = str(path) if entry is None else f"{entry.directory}/{entry.filename}"
+    return Node(
+        where=where,
+        name=meta.get("name", ""),
+        kind=meta.get("type", ""),
+        canon=entry is not None and lexicon.is_canon(entry),
+        **_fields(meta),
+    )
 
 
 def flag_clashes(lexicon: Lexicon) -> list[tuple[str, str]]:
@@ -226,11 +232,12 @@ def flag_clashes(lexicon: Lexicon) -> list[tuple[str, str]]:
     - the repo's own against canon: a local node may extend the vocabulary and may not
       redefine it, though it may narrow it (`_NARROWS`).
 
-    Reported; a run fails on these only under `--strict`.
+    Reported; a run fails on these only under `--strict`. A node with no `type:` yet (not
+    yet defined) says nothing to disagree with.
     """
     first: dict[tuple[bool, str], Node] = {}
     out: list[tuple[str, str]] = []
-    nodes = flag_nodes(lexicon)
+    nodes = [node for node in flag_nodes(lexicon) if node.kind]
     for node in nodes:
         seen = first.setdefault((node.canon, Path(node.where).stem), node)
         if seen is not node and seen.kind != node.kind:

@@ -1,30 +1,27 @@
 #!/usr/bin/env python3
-"""The lexicon: racecar's graph of named artifacts, and the one tool that grades it.
+"""The lexicon: a repo's graph of commands, and the one tool that grades it.
 
-`docs/lexicon/` holds every named thing racecar ships or borrows: nouns, verbs, params,
-nodes, keys, artifacts, facts. `architecture/` holds the ideas. A name belongs in the
-lexicon when an authority fixes it: Ansible could rename `playbook`, so `playbook` is a
-lexicon word.
+`ontology/lexicon/` holds every noun, verb and param the repo's commands take, filed so
+that a path is its command: `params/` holds the shared params, and every other folder is a
+root noun, one per package entry point. Nouns and verbs are directories whose README
+declares `kind: noun` or `kind: verb`; every other file in one is a param of it, and a
+zero-byte param file uses the shared param of its name.
 
-The lexicon is many graphs in one, demarcated by `domain:`. `--domain` projects a subgraph
-out; a word two domains use is the single vertex where they meet.
-
-`domain:` records who fixes a word, not who mentions it. A borrowed word racecar ships on
-its own surface carries both domains, and its node owes a section for each.
-
-A node's kind is its frontmatter declaration, never its directory: flag nodes carry
-`kind: param`.
+A command's domain is the root folder it sits under, the tool that runs it: `racecar/` is
+`python -m racecar`. No node carries a `domain:` line. `--domain` names a root; a shared
+param in `params/` belongs to no root, and is where two roots meet.
 
     lexicon check    grade the lexicon against itself and against src/<pkg>
     lexicon list     one row per noun and verb: domain, noun, verb, node, params
     lexicon create   declare a noun, verb or param, or put one reported tuple into canon
     lexicon derive   the entries the cli implements and the lexicon lacks, as create commands
+    lexicon move     move a command lexicon still at docs/lexicon to ontology/lexicon
 
 Delivered to adopters, so it imports no `racecar` package.
 
 The implementation is `lib/lexicon/`, one module per verb (`_check`, `_list`, `_create`,
-`_derive`), each with a `main` over the values this file's parser produced. This file is
-only the command line over them, as `graph.py` and `surface.py` are.
+`_derive`, `_move`), each with a `main` over the values this file's parser produced. This
+file is only the command line over them, as `graph.py` and `surface.py` are.
 
 Complexity: O(P log P + F*D + T*L), P = lexicon nodes (one frontmatter parse each, memoized
 by (base, subdir)), F*D = flag spellings x declaration sites from one cached CLI audit,
@@ -35,7 +32,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from lib.lexicon import _check, _create, _derive, _list
+from lib.lexicon import _check, _create, _derive, _list, _move
 from lib.lexicon._corpora import Lexicon, LexiconError, lexicon_corpora
 from lib.lexicon._eligible import eligible_domains
 from lib.lexicon._nodes import (
@@ -212,7 +209,7 @@ def parser(prog: str = "lexicon.py") -> argparse.ArgumentParser:
         "--root", type=Path, default=None, help="repo to act on (default: .git walk-up)"
     )
     derive_verb.add_argument(
-        "--data", type=Path, default=None, help="the graph (default: docs/lexicon)"
+        "--data", type=Path, default=None, help="the graph (default: ontology/lexicon)"
     )
     derive_verb.add_argument(
         "--apply",
@@ -220,6 +217,21 @@ def parser(prog: str = "lexicon.py") -> argparse.ArgumentParser:
         help="do the work for real — run each create; default prints them only",
     )
     derive_verb.add_argument("--json", action="store_true", help="the records, as JSON")
+
+    move = phases.add_parser(
+        "move",
+        help="Move a command lexicon still at docs/lexicon to ontology/lexicon",
+    )
+    # Not `_add_common`: a move reads no projection and no corpus but docs/lexicon.
+    move.add_argument(
+        "--root", type=Path, default=None, help="repo to act on (default: .git walk-up)"
+    )
+    move.add_argument(
+        "--apply",
+        action="store_true",
+        help="do the work for real — make the moves; default prints them only",
+    )
+    move.add_argument("--json", action="store_true", help="the record, as JSON")
     _cli.mark_subparsers(phases)
     return built
 
@@ -233,13 +245,22 @@ def main(argv: list[str] | None = None, prog: str = "lexicon.py") -> int:
         return OK
 
     try:
+        if args.phase == "move":
+            # Before the lexicon is read: what it moves is not in any home yet.
+            root = args.root.resolve() if args.root else find_root()
+            return _move.main(root, apply=args.apply, as_json=args.json)
         root, lexicon, selected = _resolve(args)
     except LexiconError as err:
         print(text.cannot_run(err), file=sys.stderr)
         return UNMET
 
-    # `create` is what makes a lexicon, so a repo without one is where it starts.
-    if not lexicon.entries and args.phase != "create":
+    # `create` is what makes a lexicon, so a repo without one is where it starts. A repo
+    # whose lexicon is still at docs/lexicon has one: `check` goes on, and refuses it.
+    if (
+        not lexicon.entries
+        and args.phase != "create"
+        and not (args.phase == "check" and _move.legacy(root))
+    ):
         as_json = getattr(args, "json", False)
         print(
             text.no_lexicon(root),

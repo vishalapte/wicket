@@ -91,9 +91,12 @@ def in_scope(path: Path, root: Path) -> bool:
     """A tracked Markdown doc that participates in the graph.
 
     An agent-instruction file (`AGENT_DOC_NAMES`) and SKILL.md files are exempt (a
-    SKILL.md may still be a pnode target).
+    SKILL.md may still be a pnode target). So is an empty file: it holds no text to place,
+    and a zero-byte lexicon param is a reference to the shared param of its name.
     """
     if path.name in AGENT_DOC_NAMES or path.name == "SKILL.md":
+        return False
+    if path.is_file() and path.stat().st_size == 0:
         return False
     rel = path.relative_to(root)
     if is_hidden_path(rel):

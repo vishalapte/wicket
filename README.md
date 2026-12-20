@@ -32,7 +32,7 @@ other tools read it.
 - **A safe way to touch your mailbox.** Every operation is read-only; the worst it
   can do is download.
 
-## Getting started
+## Getting Started
 
 ```bash
 # install (Python 3.12+)
@@ -728,7 +728,7 @@ provider to select. `wicket ingest` is the offline path instead: drag-export the
 messages to `.eml` from a desktop client and ingest them into the same manifest +
 archive, no server round-trip.
 
-## Why it exists
+## When, where, and why
 
 The mail layer started inside `factotum` (a personal kitchen-sink repo) but is
 general-purpose: more than one project wants to fetch and archive mail. wicket is

@@ -121,7 +121,8 @@ def _classify(
 
 
 def _backup(dest: Path) -> Path | None:
-    """A durable backup of `dest`'s current content, taken before any write below.
+    """A durable backup of `dest`'s current content, taken before the first write that
+    changes it (`_Writer`).
 
     Written beside `dest`, not under `/tmp` (`GRAPH.md` §Disciplines). `None` when there
     is nothing yet to protect.
@@ -133,6 +134,30 @@ def _backup(dest: Path) -> Path | None:
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(dest, arcname=dest.name)
     return archive
+
+
+class _Writer:
+    """Every write `build()` makes under `dest`. A file that already holds the bytes is left
+    alone, and `_backup(dest)` runs once, before the first write that changes `dest`, so a
+    rebuild from unchanged sources writes nothing and archives nothing (P-05)."""
+
+    def __init__(self, dest: Path) -> None:
+        self._dest = dest
+        self._changed = False
+        self.backup: Path | None = None
+
+    def write(self, path: Path, content: bytes, like: Path | None = None) -> None:
+        """Write `content` at `path` unless it is already there; `like` gives the file
+        `like`'s timestamps, as `shutil.copy2` does."""
+        if path.is_file() and path.read_bytes() == content:
+            return
+        if not self._changed:
+            self.backup = _backup(self._dest)
+            self._changed = True
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        if like is not None:
+            shutil.copystat(like, path)
 
 
 class _ExclusiveLock:
@@ -212,6 +237,7 @@ def _write_node(
     dest: Path,
     ontology: dict[str, Any] | None,
     *,
+    writer: _Writer,
     seen_paths: dict[str, list[Path]],
     collisions: list[Collision],
 ) -> dict[str, Any]:
@@ -232,17 +258,15 @@ def _write_node(
     prior.append(source)
 
     cat_dir = dest / category
-    files_dir = cat_dir / "files"
     doc_dir = cat_dir / name
-    files_dir.mkdir(parents=True, exist_ok=True)
-    doc_dir.mkdir(parents=True, exist_ok=True)
     cat_readme = cat_dir / "README.md"
     if not cat_readme.exists():
-        cat_readme.write_text(
-            f"---\npnode: [../README.md]\n---\n\n# {category}\n", encoding="utf-8"
+        writer.write(
+            cat_readme,
+            f"---\npnode: [../README.md]\n---\n\n# {category}\n".encode(),
         )
 
-    shutil.copy2(source, files_dir / source.name)
+    writer.write(cat_dir / "files" / source.name, source.read_bytes(), like=source)
 
     refdate = time.strftime("%Y%m%d", time.gmtime(source.stat().st_mtime))
     status = "draft" if kind else "unknown"
@@ -253,12 +277,14 @@ def _write_node(
         "source": f"files/{source.name}",
     }
     rendering_path = doc_dir / f"{name}_{refdate}.md"
-    rendering_path.write_text(
-        "---\n"
-        + yaml.safe_dump(rendering_fm, sort_keys=False)
-        + "---\n\n"
-        + _rendering_body(name, source, kind, body),
-        encoding="utf-8",
+    writer.write(
+        rendering_path,
+        (
+            "---\n"
+            + yaml.safe_dump(rendering_fm, sort_keys=False)
+            + "---\n\n"
+            + _rendering_body(name, source, kind, body)
+        ).encode(),
     )
 
     return {
@@ -273,19 +299,21 @@ def _write_node(
     }
 
 
-def _write_root(dest: Path, ontology: _Ontology) -> None:
-    (dest / "README.md").write_text(
-        "---\n"
-        + yaml.safe_dump(
-            {
-                "pnode": [],
-                "graph": True,
-                "ontology": {"name": ontology.name, "version": ontology.version},
-            },
-            sort_keys=False,
-        )
-        + "---\n\n# graph\n",
-        encoding="utf-8",
+def _write_root(dest: Path, ontology: _Ontology, writer: _Writer) -> None:
+    writer.write(
+        dest / "README.md",
+        (
+            "---\n"
+            + yaml.safe_dump(
+                {
+                    "pnode": [],
+                    "graph": True,
+                    "ontology": {"name": ontology.name, "version": ontology.version},
+                },
+                sort_keys=False,
+            )
+            + "---\n\n# graph\n"
+        ).encode(),
     )
 
 
@@ -303,8 +331,7 @@ def build(data: Path, dest: Path, meta: Path | None = None) -> BuildResult:
     dest.mkdir(parents=True, exist_ok=True)
 
     with _ExclusiveLock(dest):
-        backup = _backup(dest)
-
+        writer = _Writer(dest)
         sources = _walk_sources(data)
         by_kind: dict[str, int] = {}
         collisions: list[Collision] = []
@@ -315,6 +342,7 @@ def build(data: Path, dest: Path, meta: Path | None = None) -> BuildResult:
                 data,
                 dest,
                 resolved.declared,
+                writer=writer,
                 seen_paths=seen_paths,
                 collisions=collisions,
             )
@@ -323,13 +351,11 @@ def build(data: Path, dest: Path, meta: Path | None = None) -> BuildResult:
         for row in manifest_rows:
             by_kind[row["kind"]] = by_kind.get(row["kind"], 0) + 1
 
-        _write_root(dest, resolved)
+        _write_root(dest, resolved, writer)
 
         manifest_path = dest / "manifest.jsonl"
-        with manifest_path.open("w", encoding="utf-8") as handle:
-            for row in manifest_rows:
-                handle.write(json.dumps(row, sort_keys=True))
-                handle.write("\n")
+        rows = "".join(json.dumps(row, sort_keys=True) + "\n" for row in manifest_rows)
+        writer.write(manifest_path, rows.encode())
 
     total = len(sources)
     unclassified = by_kind.get(_DOCUMENT_KIND, 0)
@@ -343,7 +369,7 @@ def build(data: Path, dest: Path, meta: Path | None = None) -> BuildResult:
         unmapped_fraction=unmapped_fraction,
         by_kind=by_kind,
         collisions=tuple(collisions),
-        backup=backup,
+        backup=writer.backup,
     )
 
 

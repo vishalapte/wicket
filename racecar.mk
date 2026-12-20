@@ -155,7 +155,7 @@ endif
 endif
 
 # RACECAR_STRICT is retired: a checker's own `--strict` now makes a Minor fail its run
-# (docs/lexicon/param/strict.md). A switch that is set and silently does nothing is refused.
+# (ontology/lexicon/params/strict.md). A switch that is set and silently does nothing is refused.
 ifneq ($(RACECAR_STRICT),)
 $(error RACECAR_STRICT is retired; unset it, and pass --strict to the checker whose Minors should fail the run)
 endif
@@ -1164,7 +1164,7 @@ check-overrides: ## Assert the repo has not overridden racecar (pyproject + race
 # racecar checkout on the machine there is no canon to check against, so they are skipped
 # with a printed reason rather than run against nothing — a checker that reports OK
 # because it found nothing to read is the failure these two exist to prevent. A repo
-# carrying its own docs/lexicon/param/ has something to check either way, so it still runs.
+# carrying its own ontology/lexicon/params/ has something to check either way, so it still runs.
 #
 # The last step is the generated projections, CHECKED rather than merely generatable. A
 # projection with no gate goes stale silently, and this repo proved it: the CLI-docs

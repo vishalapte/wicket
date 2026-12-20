@@ -56,8 +56,8 @@ def _tests(body: list[ast.stmt], cls: str = "") -> Iterator[tuple[str, _Test]]:
                 yield (f"{cls}::{node.name}" if cls else node.name), node
 
 
-def _bodies(source: str) -> tuple[dict[str, str], str] | None:
-    """Each test's body, without its name or docstring, and the module without its tests.
+def _bodies(source: str) -> tuple[dict[str, str], Counter[str]] | None:
+    """Each test's body, without its name or docstring, and the module's other statements.
 
     None when `source` will not parse.
     """
@@ -70,7 +70,7 @@ def _bodies(source: str) -> tuple[dict[str, str], str] | None:
         node.name = "test"
         out[key] = executable(ast.unparse(node)) or ""
     _drop_tests(tree.body)
-    return out, executable(ast.unparse(tree)) or ""
+    return out, _statements(tree.body)
 
 
 def _drop_tests(body: list[ast.stmt]) -> None:
@@ -112,7 +112,7 @@ def changed_tests(
         new = {name for name in names if not _word(name).search(was_text)}
         return new, bool(was_text) and was_text != now_text
     now = _bodies(now_text)
-    was = _bodies(was_text) if was_text else ({}, "")
+    was = _bodies(was_text) if was_text else ({}, Counter())
     if now is None or was is None:
         return None
     left = Counter(was[0].values())
@@ -127,7 +127,34 @@ def changed_tests(
         if left[now[0][key]] > 0:
             left[now[0][key]] -= 1
             changed.discard(key)
-    return changed, bool(was_text) and was[1] != now[1]
+    return changed, bool(was_text) and bool(now[1] - was[1])
+
+
+def _statements(body: list[ast.stmt]) -> Counter[str]:
+    """Each statement beside the tests, docstrings stripped, each import split into one per name.
+
+    The change beside the tests is graded only when it gains or changes a statement. One that
+    only removes, such as an import or a helper a deleted test read, gives no test anything
+    to fail on.
+    """
+    out: Counter[str] = Counter()
+    for node in body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            parts: list[ast.stmt] = [
+                (
+                    ast.ImportFrom(node.module, [alias], node.level)
+                    if isinstance(node, ast.ImportFrom)
+                    else ast.Import([alias])
+                )
+                for alias in node.names
+            ]
+        else:
+            parts = [node]
+        for part in parts:
+            dumped = executable(ast.unparse(part))
+            if dumped and dumped != executable(""):
+                out[dumped] += 1
+    return out
 
 
 def _python_heads(text: str) -> list[tuple[str, int]]:

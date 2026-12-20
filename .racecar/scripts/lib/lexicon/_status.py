@@ -16,11 +16,10 @@ from lib.lexicon._eligible import eligible_nouns
 from lib.lexicon._graph import Graph
 from lib.lexicon._loop import Checked, matrix
 from lib.lexicon._nodes import (
-    DEFAULT_DOMAIN,
-    _params_of,
+    chain_domain,
     corpus_domain,
     declared_verbs,
-    domains_of,
+    params_of,
     root_noun,
     verb_node,
 )
@@ -65,15 +64,14 @@ def status_rows(
     # an empty one.
     offered = _audit.cli_verbs(root) if _audit.has_cli(root) else {}
     declared_flags = _audit.flag_sites(root) if _audit.has_cli(root) else {}
-    wanted = set(selected)
 
     rows_out: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
-    for chain, node in sorted(eligible_nouns(lexicon, selected).items()):
-        # `eligible_nouns` already filtered by `selected`; this picks which of the
-        # node's domains labels the row.
-        doms = domains_of(node) or [DEFAULT_DOMAIN]
+    for chain in sorted(eligible_nouns(lexicon, selected)):
+        # `eligible_nouns` already filtered by `selected`. The row's domain is the root
+        # folder the noun sits under, and every verb under it shares it.
+        domain = chain_domain(lexicon, chain)
         # The empty chain is the root package, named for the package.
         noun = ".".join(chain) or root_noun(lexicon)
         dotted = ".".join((pkg.name, *chain)) if pkg else noun
@@ -86,19 +84,13 @@ def status_rows(
             seen.add((noun, verb))
             # `verb_node` is the one home for the path, root noun included.
             node_for = verb_node(lexicon, noun, verb)
-            declared_params = set(_params_of(node_for)) if node_for.exists() else set()
+            declared_params = set(params_of(node_for)) if node_for.exists() else set()
             live_params = long_flags_at(
                 declared_flags, site_noun(chain, pkg, noun), verb
             ) | from_script.get(verb, set())
-            # The row's domain is the verb's, not the noun's: a borrowed noun (`host` is
-            # `[ansible, racecar]`) can carry a racecar-only verb.
-            verb_doms = domains_of(node_for) if node_for.exists() else []
-            label = sorted(set(verb_doms or doms) & wanted) or sorted(
-                set(doms) & wanted
-            )
             rows_out.append(
                 {
-                    "domain": label[0],
+                    "domain": domain,
                     "noun": noun,
                     "verb": verb,
                     "params": sorted(declared_params | live_params),
@@ -169,7 +161,7 @@ def reach(lexicon: Lexicon, root: Path, selected: list[str]) -> list[Reach]:
         declared = declared_verbs(lexicon, chain)
         want_params: set[str] = set()
         for verb in declared:
-            want_params |= set(_params_of(verb_node(lexicon, noun, verb)))
+            want_params |= set(params_of(verb_node(lexicon, noun, verb)))
 
         script = _audit.script_surface(root, noun) if len(chain) == 1 else {}
         has_bin = bool(script) or (root / "scripts" / f"{noun}.py").is_file()

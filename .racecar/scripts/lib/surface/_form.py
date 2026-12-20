@@ -261,9 +261,9 @@ def noun_of(root: Path, package: str, noun: str) -> Noun:
     """The `Noun` a lexicon noun names: the root flavour when it is the corpus's root noun."""
     lexicon = _lexicon(root)
     corpora = lexicon.lexicon_corpora(root)
-    is_root = corpora.at("README.md", "own") is not None and noun == lexicon.root_noun(
-        corpora
-    )
+    is_root = corpora.at(
+        f"{lexicon.root_noun(corpora)}/README.md", "own"
+    ) is not None and noun == lexicon.root_noun(corpora)
     return Noun(root, package, noun, is_root=is_root)
 
 

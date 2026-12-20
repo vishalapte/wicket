@@ -10,12 +10,14 @@ One verb, one module, each with a `main` that `scripts/lexicon.py` dispatches to
   `_list`    one row per noun and verb, or the words of one kind
   `_create`  declare a noun, verb or param, or put one reported tuple into canon
   `_derive`  the entries the cli implements and the lexicon lacks, as create commands
+  `_move`    move a command lexicon still at docs/lexicon to ontology/lexicon; also what
+             `check` refuses while one is there
 
 and `_emit`, the one JSON document `check` and `list` write.
 
 The layers beneath them, bottom up — each imports only from the ones above it in this list:
 
-  `_nodes`     what a node declares, and where declarations live
+  `_nodes`     what a node declares, where declarations live, and how a path is a command
   `_audit`     what the CLI offers and the code declares; where canon is
   `_terms`     the term scan: a retired word still cited somewhere
   `_graph`     the list, `(domain, noun, verb, node)`, and the reads a run makes once
@@ -45,6 +47,7 @@ from lib.lexicon._audit import (
     flag_nodes,
     flag_sites,
     has_cli,
+    node_of,
     script_flag_sites,
     script_flag_types,
     script_surface,
@@ -55,7 +58,6 @@ from lib.lexicon._checks import (
     ROW,
     address_table,
     check_cuts_across,
-    check_domain,
     check_flag_collision,
     check_flag_type,
     check_implemented,
@@ -72,6 +74,9 @@ from lib.lexicon._checks import (
     index_rows,
     noun_reaches_code,
     nouns_of,
+    overloads,
+    shape_findings,
+    unresolved_findings,
 )
 from lib.lexicon._corpora import (
     AUTHORED,
@@ -79,9 +84,11 @@ from lib.lexicon._corpora import (
     CUSTOM,
     DELIVERED,
     OWN,
+    PARAMS_DIR,
     Entry,
     Lexicon,
     LexiconError,
+    declaration_homes,
     is_bytecode,
     lexicon_corpora,
     tree_sha,
@@ -106,6 +113,7 @@ from lib.lexicon._graph import (
     footprint,
     graph,
     listing,
+    param_node,
     tuples,
     undeclared,
     words,
@@ -141,23 +149,38 @@ from lib.lexicon._nodes import (
     NomenclatureError,
     NounspaceError,
     VocabularyError,
+    chain_domain,
+    chain_of,
+    chain_of_noun,
     corpus_domain,
     declared_domains,
     declared_kinds,
     declared_nouns,
     declared_verbs,
     describe,
-    domains_of,
+    dirs_of,
+    domain_of,
     find_root,
     has_nounspace,
+    is_overload,
+    is_param_entry,
     kind_of,
+    noun_at,
     noun_count,
+    noun_dir,
+    noun_name,
     ontology_path,
     ontology_paths,
+    param_definition,
+    param_name,
+    params_of,
     partition_field,
+    primary_root,
     render,
     root_noun,
+    roots,
     shadowed_kinds,
+    shared_param,
     term_nodes,
     verb_node,
 )
@@ -169,10 +192,6 @@ from lib.lexicon._scaffold import (
     plan_tuple,
     scaffold_words,
     write_tuple,
-)
-from lib.lexicon._shipped import (
-    shipped_findings,
-    shipped_words,
 )
 from lib.lexicon._status import (
     Reach,
@@ -249,7 +268,6 @@ __all__ = [
     "by_severity",
     "check_cuts_across",
     "check_defined",
-    "check_domain",
     "check_flag_collision",
     "check_flag_type",
     "check_implemented",
@@ -257,9 +275,7 @@ __all__ = [
     "check_indexed",
     "check_param_use",
     "check_required",
-    "shipped_findings",
     "shadowed_kinds",
-    "shipped_words",
     "check_stub",
     "check_undeclared_flags",
     "check_undeclared_verbs",
@@ -285,7 +301,8 @@ __all__ = [
     "eligible_domains",
     "eligible_nouns",
     "declared_verbs",
-    "domains_of",
+    "chain_domain",
+    "domain_of",
     "find_root",
     "findings",
     "flag_nodes",
@@ -331,4 +348,25 @@ __all__ = [
     "verb_gap",
     "verb_node",
     "write_tuple",
+    "PARAMS_DIR",
+    "chain_of",
+    "chain_of_noun",
+    "declaration_homes",
+    "dirs_of",
+    "is_overload",
+    "is_param_entry",
+    "node_of",
+    "noun_at",
+    "noun_dir",
+    "noun_name",
+    "overloads",
+    "param_definition",
+    "param_name",
+    "param_node",
+    "params_of",
+    "primary_root",
+    "roots",
+    "shape_findings",
+    "shared_param",
+    "unresolved_findings",
 ]

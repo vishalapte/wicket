@@ -131,6 +131,10 @@ def check_notes(record: dict[str, Any], *, answers: bool = False) -> str:
         "shadowed by the first joined corpus (info, not a finding)"
         for kind, loser in record["shadowed"]
     ]
+    lines += [
+        f"lexicon: {where} overloads the shared param `{param}` (info, not a finding)"
+        for param, where in record.get("overloads", [])
+    ]
     return "\n".join(lines)
 
 
@@ -194,6 +198,39 @@ def derive(record: dict[str, list[str]], *, apply: bool = False) -> str:
         else "lexicon derive: the lexicon declares everything the cli implements"
     )
     return "\n".join(lines)
+
+
+def move(record: dict[str, Any]) -> str:
+    """`move`: each move, param file, deletion, rewritten link and leftover, then the count."""
+    lines = [f"  move      {src} -> {dst}" for src, dst in record["moves"]]
+    lines += [f"  empty     {path}" for path in record["empty"]]
+    lines += [f"  write     {path}" for path in record["written"]]
+    lines += [f"  delete    {path}" for path in record["deleted"]]
+    lines += [f"  relink    {path}" for path in record["relinked"]]
+    lines += [f"  leftover  {path}" for path in record["leftovers"]]
+    changes = sum(
+        len(record[key]) for key in ("moves", "empty", "written", "deleted", "relinked")
+    )
+    if not changes:
+        lines.append("lexicon move: nothing to move")
+        return "\n".join(lines)
+    lines.append(
+        f"lexicon move: {len(record['moves'])} moved, {len(record['empty'])} zero-byte "
+        f"param file(s), {len(record['written'])} written, {len(record['deleted'])} "
+        f"deleted, {len(record['relinked'])} relinked, {len(record['leftovers'])} "
+        "leftover(s)"
+        + ("" if record["applied"] else " — nothing written; --apply makes them")
+    )
+    return "\n".join(lines)
+
+
+def legacy_lexicon(where: str, held: int, command: str) -> str:
+    """Why `check` cannot run in a repo whose command lexicon has not moved yet."""
+    return (
+        f"{where} holds {held} command lexicon file(s) in the layout before "
+        "ontology/lexicon, and this repo has no ontology/lexicon, so the check would read "
+        f"nothing. Run `{command}` to see the move, then `{command} --apply`"
+    )
 
 
 def refusal(label: str, err: object) -> str:

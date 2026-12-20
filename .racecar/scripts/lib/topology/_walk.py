@@ -106,7 +106,7 @@ def _is_tier_node(path: Path) -> bool:
     """Whether `path` declares a tier: it carries both `name:` and `carrier:`.
 
     `name:` alone does not suffice: every node carries it, including racecar's own
-    `docs/lexicon/graph/topology/`, which is a corpus node rather than a meta.
+    `ontology/lexicon/racecar/graph/topology/`, which is a lexicon noun rather than a meta.
     """
     if path.name == "README.md":
         return False

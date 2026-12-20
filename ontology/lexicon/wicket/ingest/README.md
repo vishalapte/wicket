@@ -1,0 +1,12 @@
+---
+name: ingest
+kind: verb
+invocations: ["--staged", "--staged --dry-run --mail-account you@example.com", "--src does-not-exist", "--src docs --dry-run", "--src docs --dry-run --no-delete --tag a --tag b --mail-account you@example.com", "--src docs --dry-run --json"]
+summary: "Additively file what fetch staged, or a local .eml folder, into the manifest and archive."
+pnode: [../README.md]
+bearing: draft
+---
+
+# ingest
+
+Additively file what fetch staged, or a local .eml folder, into the manifest and archive.

@@ -24,8 +24,8 @@ A test file under a directory starting `.` is not one: pytest's `norecursedirs` 
 
 A changed test file is one that adds or changes a test, or code beside its tests (a constant,
 a fixture, a helper, an import). A Python file whose only edit is a docstring, a comment, a
-reformat or a renamed test is declined. A file unparseable on either side, or absent from the
-base, is graded; a file in any other language is graded when its text changed.
+reformat, a renamed test or a deletion is declined. A file unparseable on either side, or
+absent from the base, is graded; a file in any other language is graded when its text changed.
 
 A changed test file that pytest cannot even collect in the pre-fix tree, because it
 imports a name or module the change adds, is red: it cannot load without the change.

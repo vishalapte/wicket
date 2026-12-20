@@ -17,7 +17,7 @@ repos:
       # at hook time, consistent with every other hook here. It reads the git index itself
       # (--staged), so no filenames are passed and it always runs. --redact keeps any hit
       # out of the terminal. Shipped by default but not in check_packaging's required set
-      # (like djhtml): its absence surfaces as advisory config drift on upgrade, not a Blocker,
+      # (like djhtml): its absence surfaces as advisory config drift on upgrade, not a Major,
       # because it depends on a non-pip binary a consumer may not have.
       - id: gitleaks
         name: gitleaks — no hardcoded secrets in the staged diff
@@ -55,9 +55,12 @@ repos:
         additional_dependencies: [djhtml]
         types: [html]
 
+      # racecar.mk's `arch-imports` is the one place lint-imports runs: it finds the venv's
+      # binary and the config, and puts this checkout's package first on the path, so a
+      # commit in a worktree grades its own code (arch-python/MAKEFILE.md §5).
       - id: import-linter
         name: import-linter
-        entry: bash -c 'B=$(make -s print-RC_BIN); export PATH="${B:+$B:}$PATH"; CONF=$(make -s print-LIB_PYPROJECT); RC_DJANGO=$(make -s print-RC_DJANGO); export PYTHONPATH="${RC_DJANGO:+$RC_DJANGO:}$PYTHONPATH"; lint-imports --config "$CONF"'
+        entry: make -s arch-imports
         language: system
         pass_filenames: false
         always_run: true
@@ -108,7 +111,7 @@ repos:
       # deliberately NOT in check_packaging's required-hook set (like gitleaks and
       # content-blind): a repo that predates this hook picks the checker up through
       # `make docs` on its next sync either way, and adding it here as well is an upgrade
-      # decision its owner makes, not a Blocker racecar hands them for a file they have
+      # decision its owner makes, not a Major racecar hands them for a file they have
       # not touched.
       - id: changelog-headings
         name: shared/COMMITS.md — changelog headings parse; the newest matches the version home

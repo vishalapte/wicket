@@ -20,7 +20,7 @@ from lib.lexicon._audit import (
     _well_formed,
     verb_gap,
 )
-from lib.lexicon._corpora import OWN, Lexicon
+from lib.lexicon._corpora import OWN, PARAMS_DIR, Lexicon, is_bytecode
 from lib.lexicon._graph import (
     Answer,
     Finding,
@@ -28,6 +28,7 @@ from lib.lexicon._graph import (
     Row,
     answer,
     footprint,
+    param_node,
     undeclared,
     word_node,
 )
@@ -37,10 +38,15 @@ from lib.lexicon._nodes import (
     ONTOLOGY_REL,
     OWN_ONLY,
     _has_prose,
-    _sections,
-    domains_of,
+    chain_of_noun,
+    is_overload,
+    is_param_entry,
+    noun_dir,
     ontology_path,
+    param_name,
     root_noun,
+    shared_param,
+    verb_node,
 )
 from lib.lexicon._terms import instead_disagrees
 from lib.shared import _frontmatter, _markdown
@@ -176,7 +182,6 @@ def check_undeclared_verbs(g: Graph) -> list[Answer]:
         offered = g.cli.get(module)
         if not offered:
             continue
-        where = g.lexicon.own.joinpath(*parts)
         out += [
             Answer(
                 "",
@@ -184,7 +189,7 @@ def check_undeclared_verbs(g: Graph) -> list[Answer]:
                 (f"python -m {module} {verb}",),
                 (
                     Finding(
-                        f"{where}/{verb}.md",
+                        str(verb_node(g.lexicon, chain or root, verb)),
                         f"`python -m {module} {verb}` is offered and has no node. Either "
                         "the command should not exist, or the lexicon should name it — "
                         f"`lexicon create --tuple {domain}/{chain or root}/{verb}`.",
@@ -247,7 +252,7 @@ def check_undeclared_flags(g: Graph) -> list[Answer]:
                         f"--{flag[2:]}",
                         f"accepted by {len(sites)} commands ({where}) and no node fixes "
                         "what it means. A word two commands share can drift between them; "
-                        f"add docs/lexicon/param/{flag[2:]}.md.",
+                        f"add ontology/lexicon/params/{flag[2:]}.md.",
                         "",
                     ),
                 ),
@@ -416,8 +421,8 @@ def command_prose_findings(g: Graph, exempt: tuple[str, ...] = ()) -> list[Findi
 def check_stub(row: Row, g: Graph) -> list[Answer]:
     """Is any node this tuple reaches still a stub: frontmatter, headings, no prose?
 
-    `--apply` scaffolds `verb/<word>.md` and `param/<word>.md`, so this reaches those
-    nodes. The test is content, not a marker such as `bearing: draft`.
+    `--apply` scaffolds `params/<word>.md`, so this reaches those nodes. The test is
+    content, not a marker such as `bearing: draft`.
     """
     written = [str(p) for p in footprint(row, g) if _has_prose(p)]
     empty = [
@@ -431,69 +436,6 @@ def check_stub(row: Row, g: Graph) -> list[Answer]:
         if not _has_prose(node)
     ]
     return answer(row, written, empty)
-
-
-def check_domain(row: Row, g: Graph) -> list[Answer]:
-    """Does every node this tuple reaches declare who fixes its word, and section it per domain?
-
-    A node's domains must be a subset of its parent's, so each projection stays a rooted
-    DAG. Only a leaf owes a `## <domain>` section per domain; a container spans domains
-    because its children do.
-    """
-    if not g.partitioned:
-        return answer(row, [], [])
-    out: list[Finding] = []
-    for node in footprint(row, g):
-        rel = str(node)
-        mine = domains_of(node)
-        if not mine:
-            out.append(
-                Finding(
-                    rel,
-                    "no `domain:`. Every lexicon node declares who fixes the word.",
-                    "domain",
-                )
-            )
-            continue
-        container = node.name == "README.md"
-        if len(mine) > 1 and not container:
-            have = _sections(node)
-            out += [
-                Finding(
-                    rel,
-                    f"declares `domain: {mine}` but has no `## {dom}` section. "
-                    "One file per named thing, one section per domain.",
-                    "domain",
-                )
-                for dom in mine
-                if dom not in have
-            ]
-        parent = (
-            node.parent / "README.md"
-            if node.name != "README.md"
-            else node.parent.parent / "README.md"
-        )
-        if parent.exists() and parent != node:
-            up = domains_of(parent)
-            if up and not set(mine) <= set(up):
-                out.append(
-                    Finding(
-                        rel,
-                        f"domain {mine} is not a subset of its parent "
-                        f"{_position(parent, g)} {up} — that leaves a projection "
-                        "rootless.",
-                        "domain",
-                    )
-                )
-    faulted = {f.where for f in out}
-    kept = [str(p) for p in footprint(row, g) if str(p) not in faulted]
-    return answer(row, kept, out)
-
-
-def _position(node: Path, g: Graph) -> str:
-    """A node's place within its home, for a message; its path when it is no entry."""
-    entry = g.lexicon.entry_of(node)
-    return str(node) if entry is None else entry.position
 
 
 def check_required(row: Row, g: Graph) -> list[Answer]:
@@ -532,11 +474,10 @@ def check_required(row: Row, g: Graph) -> list[Answer]:
                     )
                 )
             continue
-        missing = [
-            field
-            for field in (*g.base, *(spec.get("required") or []))
-            if field not in meta
-        ]
+        # A node not yet defined (`defined: false`, a param racecar stubbed) owes its kind's
+        # own fields once a person defines it; `defined` reports it meanwhile.
+        owed = [] if meta.get("defined") is False else spec.get("required") or []
+        missing = [field for field in (*g.base, *owed) if field not in meta]
         if missing:
             where = node.relative_to(above) if above in node.parents else node
             out.append(
@@ -571,7 +512,9 @@ def noun_reaches_code(chain: tuple[str, ...], g: Graph) -> list[Finding]:
     vertical = (module / "__init__.py").is_file()
     # A delivered script is addressed `<noun>`, flat, so it routes only a top-level noun.
     scripted = len(chain) == 1 and (g.root / "scripts" / f"{chain[0]}.py").is_file()
-    node = (g.lexicon.own.joinpath(*chain) / "README.md").relative_to(g.root)
+    node = (
+        noun_dir(g.lexicon, ".".join(chain) or root_noun(g.lexicon)) / "README.md"
+    ).relative_to(g.root)
 
     if not vertical and not scripted:
         return [
@@ -613,7 +556,7 @@ def check_implemented(row: Row, g: Graph) -> list[Answer]:
         return answer(row, [], [])
     if g.pkg is None:
         return answer(row, [], [])
-    chain = tuple(row.noun.split(".")) if row.noun != root_noun(g.lexicon) else ()
+    chain = chain_of_noun(g.lexicon, row.noun)
     module_path = ".".join((g.pkg.name, *chain))
 
     # Several tuples share a noun, so the same finding arrives several times; `grade` keeps one.
@@ -646,27 +589,21 @@ def check_implemented(row: Row, g: Graph) -> list[Answer]:
 
 
 def check_cuts_across(row: Row, g: Graph) -> list[Answer]:
-    """Does a word this tuple uses cut across more than one thing and still have no node?
+    """Does a param this tuple takes cut across more than one command and have no shared node?
 
-    A verb's users are the nouns whose tuples carry it; a param's are the `noun verb` pairs
-    that declare it. Reports only.
+    A param's users are the `noun verb` pairs whose directories hold it. A verb's name is
+    not a word that cuts across: the same name under two nouns is two verbs. Reports only.
     """
-    verb = row.verb
-    if verb is None:  # a noun's own row uses no word; `grade` never passes one
-        return answer(row, [], [])
     out: list[Finding] = []
     fixed: list[str] = []
-    for bucket, word, users, over in (
-        ("verb", verb, g.verb_users.get(verb, frozenset()), "nouns"),
-        *(
-            ("param", flag, g.param_users.get(flag, frozenset()), "verbs")
-            for flag in g.attrs[row].params
-        ),
+    for word, users, over in (
+        (flag, g.param_users.get(flag, frozenset()), "verbs")
+        for flag in g.attrs[row].params
     ):
         if len(users) < 2:
             continue
-        node = g.lexicon.own / bucket / f"{word}.md"
-        where = word_node(g, bucket, word)
+        node = g.lexicon.own / PARAMS_DIR / f"{word}.md"
+        where = word_node(g, word)
         if where is not None:
             fixed.append(where)
             continue
@@ -689,9 +626,11 @@ def check_flag_type(row: Row, g: Graph) -> list[Answer]:
     out: list[Finding] = []
     agreed: list[str] = []
     for flag in g.attrs[row].params:
-        node = g.flag_local.get(flag) or g.flag_canon.get(flag)
+        node = param_node(row, g, flag)
         if node is None:
-            continue  # no node yet; `cuts-across` is what asks for one
+            continue  # resolves nowhere: the `resolved` finding says so
+        if not node.kind and not node.defined:
+            continue  # not yet defined, so no type to compare: `defined` reports it
         malformed = _well_formed(node)
         if malformed:
             where, _, what = malformed.partition(": ")
@@ -783,7 +722,7 @@ def check_unindexed(g: Graph) -> list[Answer]:
     """Does any index table carry a row for a node that is not there?"""
     out: list[Answer] = []
     domain = (g.selected or (DEFAULT_DOMAIN,))[0]
-    for under in ("", "param"):
+    for under in ("", PARAMS_DIR):
         index = g.lexicon.at(f"{under}/README.md".lstrip("/"), OWN)
         listed = None if index is None else index_rows(g.lexicon.path(index))
         if index is None or listed is None:
@@ -826,3 +765,117 @@ def index_rows(readme: Path) -> set[str] | None:
         return None
     block = text.split(start, 1)[1].split(end, 1)[0]
     return {link.target for link in _markdown.parse(block, frontmatter=False).links()}
+
+
+#: The kinds a directory under a root may declare in its README.
+_DIR_KINDS = frozenset({"noun", "verb"})
+
+
+def shape_findings(lexicon: Lexicon) -> list[Finding]:
+    """Is the repo's own home in the shape position gives it?
+
+    `params/` holds files only, each with a byte; every other child folder is a root noun;
+    under a root every directory has a README declaring `kind: noun` or `kind: verb`, a root's
+    declares `noun`, and a verb has no subdirectory. Asked of the repo's own home only: the
+    delivered copy is racecar's to fix.
+    """
+    home = lexicon.own
+    if not home.is_dir():
+        return []
+    out: list[Finding] = []
+
+    def flag(path: Path, what: str) -> None:
+        out.append(Finding(str(path.relative_to(lexicon.root)), what, "shape"))
+
+    for child in sorted(home.iterdir()):
+        if child.is_file():
+            if child.name != "README.md":
+                flag(
+                    child,
+                    "a file beside `params/` and the roots is neither; a param belongs "
+                    "in `params/` or in the noun or verb that takes it.",
+                )
+            continue
+        if child.name == PARAMS_DIR:
+            for item in sorted(child.iterdir()):
+                if item.is_dir():
+                    flag(
+                        item, "`params/` holds files only; a shared param is one file."
+                    )
+                elif item.name != "README.md" and item.stat().st_size == 0:
+                    flag(
+                        item,
+                        "a shared param with no bytes defines nothing; a zero-byte file "
+                        "belongs in the noun or verb that takes the param.",
+                    )
+            continue
+        for directory in sorted([child, *(d for d in child.rglob("*") if d.is_dir())]):
+            if any(is_bytecode(part) for part in directory.parts):
+                continue
+            readme = directory / "README.md"
+            kind = (
+                str(_frontmatter.load(readme).get("kind") or "")
+                if readme.is_file()
+                else ""
+            )
+            if kind not in _DIR_KINDS:
+                flag(
+                    directory,
+                    "a directory under a root is a noun or a verb, and says which: it "
+                    f"needs a README.md declaring `kind: noun` or `kind: verb` (found "
+                    f"{('`kind: ' + kind + '`') if kind else 'none'}).",
+                )
+                continue
+            if directory == child and kind != "noun":
+                flag(
+                    directory,
+                    f"a root is a noun (`python -m {child.name}`); its README "
+                    f"declares `kind: {kind}`.",
+                )
+            if kind == "verb" and any(
+                d.is_dir() for d in directory.iterdir() if not is_bytecode(d.name)
+            ):
+                flag(
+                    directory, "a verb has no subdirectory; a command group is a noun."
+                )
+    return out
+
+
+def unresolved_findings(lexicon: Lexicon) -> list[Finding]:
+    """Does every zero-byte param of the repo's own nouns and verbs resolve to a shared one?
+
+    A zero-byte file uses the shared param of its name: the repo's own `params/` first, then
+    racecar's delivered one. A name that resolves nowhere is a param nothing defines.
+    """
+    out: list[Finding] = []
+    for entry in lexicon.entries:
+        if entry.origin != OWN or not is_param_entry(entry):
+            continue
+        path = lexicon.path(entry)
+        name = param_name(entry.filename)
+        if path.stat().st_size == 0 and shared_param(lexicon, name) is None:
+            out.append(
+                Finding(
+                    str(path.relative_to(lexicon.root)),
+                    f"`{name}` has no bytes, so it uses the shared param of that name, and "
+                    f"none resolves: no `{PARAMS_DIR}/{name}.md` in this repo's lexicon or "
+                    "racecar's delivered one. Write the shared param, or give this file a "
+                    "definition of its own.",
+                    "resolved",
+                )
+            )
+    return out
+
+
+def overloads(lexicon: Lexicon) -> list[tuple[str, Path]]:
+    """`(param, file)` for each own param file that overloads a shared param of its name.
+
+    Reported, never a finding: a local definition is how a verb takes a word its own way.
+    """
+    return [
+        (param_name(entry.filename), lexicon.path(entry))
+        for entry in lexicon.entries
+        if entry.origin == OWN
+        and is_param_entry(entry)
+        and is_overload(lexicon, lexicon.path(entry).parent, param_name(entry.filename))
+    ]

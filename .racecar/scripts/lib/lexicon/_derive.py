@@ -8,7 +8,7 @@ that would declare it. With `apply`, each command runs through `declare`
 It writes only the lexicon: it never edits the code or deletes an entry the code lacks.
 Each new entry's summary is a TODO and its bearing `draft`. A param is a verb's long
 flag without dashes, or a positional's name, never `--json` or `-h`; it is listed on the
-verb, and a shared `param/` node is `check --apply`'s to write.
+verb, and a shared `params/` node is `check --apply`'s to write.
 
 Complexity: O(N + V + P) over the audited nodes, verbs and params, plus one CLI audit
 """
@@ -24,7 +24,7 @@ from lib.lexicon._corpora import OWN, Lexicon, LexiconError
 from lib.lexicon._emit import emit
 from lib.lexicon._nodes import (
     OK,
-    _params_of,
+    params_of,
     root_noun,
     verb_node,
 )
@@ -106,10 +106,10 @@ def derive(root: Path, lexicon: Lexicon) -> list[Derived]:
     entry, a verb with no entry (with all its params), or a declared verb missing some
     params (with only those). The package root's verbs sit under the lexicon's root noun.
     """
-    if lexicon.at("README.md", OWN) is None:
+    if lexicon.at(f"{root_noun(lexicon)}/README.md", OWN) is None:
         raise LexiconError(
-            f"{lexicon.own}: no lexicon root (README.md); a derived entry needs a corpus "
-            "to join"
+            f"{lexicon.own}: no root noun ({root_noun(lexicon)}/README.md); a derived entry "
+            "needs a corpus to join"
         )
     out: list[Derived] = []
     for noun, verbs in implemented(root).items():
@@ -118,7 +118,7 @@ def derive(root: Path, lexicon: Lexicon) -> list[Derived]:
             out.append(Derived(name, None, ()))
         for verb, params in verbs.items():
             node = verb_node(lexicon, name, verb)
-            listed = set(_params_of(node)) if node.is_file() else set()
+            listed = set(params_of(node)) if node.is_file() else set()
             missing = tuple(p for p in params if p not in listed)
             if not node.is_file():
                 out.append(Derived(name, verb, tuple(params)))
