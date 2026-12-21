@@ -1,12 +1,13 @@
 """CLI entry: python -m wicket
 
 Portable, read-only mail tooling over IMAP: catalog a mailbox, fetch matching .eml,
-report over the manifest, or ingest a local export.
+report over the manifest, ingest a local export, or resolve a Message-ID to its stored
+file.
 
 The package's own command line: it lists the nouns this package composes in ``commands()``
-and runs the verbs declared on the package itself, ``catalog``, ``fetch``, ``report`` and
-``ingest`` (`python -m wicket <verb> ...`). Their code is ``wicket.root``, so a root verb
-is addressed like any other noun's, from ``api`` to its renderer.
+and runs the verbs declared on the package itself, ``catalog``, ``fetch``, ``report``,
+``ingest`` and ``resolve`` (`python -m wicket <verb> ...`). Their code is ``wicket.root``,
+so a root verb is addressed like any other noun's, from ``api`` to its renderer.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
 and hands its result to a renderer. It decides nothing and prints nothing itself. Every
@@ -15,10 +16,12 @@ the text view.
 
 The owner-authored maps are nouns, each its own node: `python -m wicket.alias`
 (domain-aliases.json), `python -m wicket.store` (domain-routes.json and
-account-aliases.json) and `python -m wicket.exclude` (excluded-lists.json). So is the
-HALT, `python -m wicket.halt`, the one door that sets and clears it (each logged), and
-the account, `python -m wicket.account`, a folder in ~/.config/wicket/accounts holding an
-imap.json link. This node lists the five in `commands()` beside its verbs; a bare
+account-aliases.json) and `python -m wicket.exclude` (excluded-lists.json). So are the
+HALT, `python -m wicket.halt`, the one door that sets and clears it (each logged), the
+account, `python -m wicket.account`, a folder in ~/.config/wicket/accounts holding an
+imap.json link, each store's summary, `python -m wicket.summary`, and the pin,
+`python -m wicket.pin`, which locks a stored file against deletion. This node lists the
+nouns in `commands()` beside its verbs; a bare
 `python -m wicket` prints them, runnable as printed.
 ``main()`` is ``lib.cli.run``: an ``ApiError`` the api raises is printed on stderr and its
 ``exit_code`` returned.
@@ -88,6 +91,13 @@ def commands() -> list[tuple[str, str]]:
                 "`wicket report` reads."
             ),
         ),
+        (
+            "pin",
+            (
+                "Lock a stored message's file against deletion (the macOS "
+                "user-immutable flag), unlock it, or check it, by Message-ID."
+            ),
+        ),
     ]
 
 
@@ -141,6 +151,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
         addresses=args.addresses,
         bucket=args.bucket,
         by_year=args.by_year,
+        subjects=args.subjects,
     )
     return json_renderer.show(args, result, plaintext.print_report)
 
@@ -157,12 +168,19 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     return json_renderer.show(args, result, plaintext.print_ingest)
 
 
+def _cmd_resolve(args: argparse.Namespace) -> int:
+    result = api.resolve_root(ids=args.id)
+    dangling = any(ref["file"] is None for ref in result["data"])
+    return json_renderer.show(args, result, plaintext.print_resolve, found=dangling)
+
+
 def subcommands() -> list[tuple[str, str]]:
     return [
         ("catalog", "Observe the mailbox into the year-sharded manifest"),
         ("fetch", "Get .eml for matching messages into the store's staging/"),
         ("report", "Read-only reports over the manifest (senders, addresses)"),
         ("ingest", "Additively file .eml into the manifest + messages/"),
+        ("resolve", "Each Message-ID's normalized form and its stored file"),
     ]
 
 
@@ -176,7 +194,7 @@ def _non_interactive(verb: argparse.ArgumentParser) -> None:
     )
 
 
-def parser() -> argparse.ArgumentParser:
+def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
     """Build the parser without parsing: the audit and --help both read this."""
     p = NounParser(
         module="wicket",
@@ -386,6 +404,13 @@ def parser() -> argparse.ArgumentParser:
         "list) is in neither count, nor is a message deleted before it was downloaded. "
         "With --mail-account, exits 2.",
     )
+    view.add_argument(
+        "--subjects",
+        action="store_true",
+        help="Every file report keeps (not excluded), with its row's subject "
+        "(tab-separated `file<TAB>subject`): the store --mail-account names, else "
+        "every store.",
+    )
     p_report.add_argument(
         "--mail-account",
         default=None,
@@ -459,6 +484,22 @@ def parser() -> argparse.ArgumentParser:
         "its file, and nothing is ever unlinked: the Trash is the undo.",
     )
     p_ingest.set_defaults(func=_cmd_ingest)
+
+    p_resolve = sub.add_parser(
+        "resolve",
+        description=(
+            "Each Message-ID's normalized form and its stored file, read from every "
+            "store's manifest (no IMAP). Exits 1 when an ID has no stored file; every "
+            "line is printed first."
+        ),
+    )
+    p_resolve.add_argument(
+        "id",
+        nargs="+",
+        metavar="ID",
+        help="A Message-ID, with or without <>; after -- when one starts with -.",
+    )
+    p_resolve.set_defaults(func=_cmd_resolve)
 
     for verb_parser in sub.choices.values():
         json_renderer.add_flag(verb_parser)

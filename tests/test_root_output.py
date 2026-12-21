@@ -1,4 +1,5 @@
-"""What the four root verbs print: stdout, stderr and the exit code, pinned whole.
+"""What the root verbs catalog, fetch, ingest and report print: stdout, stderr and the
+exit code, pinned whole.
 
 One test, or one table row, per render and refusal branch of ``catalog``, ``fetch``,
 ``ingest`` and ``report``, run through ``wicket.__main__.main`` with ``sys.argv`` set, as

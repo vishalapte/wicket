@@ -16,6 +16,7 @@ from wicket.message import (
     message_id_of,
     message_key,
     normalize_message_id,
+    row_key,
     sent_date,
 )
 
@@ -103,6 +104,21 @@ def test_sent_date(header: str | None, expected: datetime | None) -> None:
 )
 def test_message_id_of_reads_the_header_whole(header: bytes, expected: str) -> None:
     assert message_id_of(header + b"\r\n\r\nbody") == expected
+
+
+@pytest.mark.parametrize(
+    ("row_id", "key"),
+    [
+        ("a@x", "a@x"),
+        ("a@x|gmail:1234", "a@x"),
+        ("a@x|fastmail:M5f", "a@x"),
+        ("a|b@x", "a|b@x"),  # a bare key whose Message-ID holds `|` is kept whole
+        ("a|b@x|gmail:9", "a|b@x"),
+        ("a@x|outlook:1", "a@x|outlook:1"),  # no provider by that name
+    ],
+)
+def test_row_key_reads_back_mailbox_keys_format(row_id: str, key: str) -> None:
+    assert row_key(row_id) == key
 
 
 # --- one row per Gmail message (mailbox_key) ------------------------------

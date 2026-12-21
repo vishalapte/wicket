@@ -12,18 +12,25 @@ import json
 import logging
 import os
 import re
+import stat
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from wicket import env, log
+from wicket.manifest import read_shard, shard_path, write_shard
+from wicket.records import Row
 
 Main = Callable[[list[str] | None], int]
 
 ME = "you@gmail.com"
+
+#: Whether this platform has file flags (macOS): a test that locks a file needs them.
+HAS_FLAGS = hasattr(os, "chflags") and hasattr(stat, "UF_IMMUTABLE")
 
 
 def eml(folder: Path, name: str, *, frm: str, to: str, cc: str = "") -> Path:
@@ -40,6 +47,39 @@ def eml(folder: Path, name: str, *, frm: str, to: str, cc: str = "") -> Path:
     if cc:
         headers.insert(3, f"Cc: {cc}")
     path.write_text("\n".join(headers) + "\n\nbody\n", encoding="utf-8")
+    return path
+
+
+def stored(  # pylint: disable=too-many-arguments
+    mail: Path,
+    store: str,
+    row_id: str,
+    *,
+    stem: str,
+    month: str = "07",
+    held: bool = True,
+    **fields: object,
+) -> Path:
+    """Record ``row_id`` in ``store``'s 2026 shard and, when ``held``, write its file under
+    ``messages/2026/<month>/``: a stored message on a scratch store. Returns the file's
+    path, written or not. ``fields`` go on the row (``subject``, ``list_id``, ...)."""
+    path = mail / store / "messages" / "2026" / month / f"{stem}.eml"
+    if held:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"Subject: s\n\nbody\n")
+    shard = shard_path(mail / store / "manifest", 2026)
+    rows = read_shard(shard)
+    row = {
+        "id": row_id,
+        "date": f"2026-{month}-06T09:00:00+00:00",
+        "downloaded": held,
+        "stem": stem,
+        "from": "them@acme.com",
+        "to": [ME],
+        **fields,
+    }
+    rows[row_id] = cast(Row, row)
+    write_shard(shard, rows)
     return path
 
 
@@ -84,6 +124,19 @@ def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     mail = mail_root(tmp_path, monkeypatch, ME)
     link_account(tmp_path, ME)
     return mail
+
+
+@pytest.fixture(name="unlock")
+def _unlock(tmp_path: Path) -> Iterator[None]:
+    """Clear every ``uchg`` under the test's dir afterwards, so it can be removed."""
+    yield
+    if not HAS_FLAGS:
+        return
+    for folder, _, names in os.walk(tmp_path):
+        for name in names:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path) and os.lstat(path).st_flags & stat.UF_IMMUTABLE:
+                os.chflags(path, 0)
 
 
 @pytest.fixture(name="run_cli")

@@ -9,9 +9,6 @@ from __future__ import annotations
 import email
 import email.policy
 import hashlib
-import os
-import stat
-from collections.abc import Iterator
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,7 +26,9 @@ from wicket.root.lib.catalog import _attachments, _fetch_rows_batch
 from wicket.root.lib.ingest import Target, ingest_folder
 
 DATE = "Mon, 06 Jul 2026 09:00:00 +0000"
-HAS_FLAGS = hasattr(os, "chflags") and hasattr(stat, "UF_IMMUTABLE")
+
+# A test that locks a file leaves it locked; `unlock` clears it so tmp_path can go.
+pytestmark = pytest.mark.usefixtures("unlock")
 
 
 def _raw(
@@ -50,19 +49,6 @@ def _raw(
 
 def _sha(text: str) -> str:
     return hashlib.sha1(text.encode()).hexdigest()[:16]
-
-
-@pytest.fixture(autouse=True)
-def _unlock(tmp_path: Path) -> Iterator[None]:
-    """Clear every ``uchg`` under the test's dir afterwards, so it can be removed."""
-    yield
-    if not HAS_FLAGS:
-        return
-    for folder, _, names in os.walk(tmp_path):
-        for name in names:
-            path = os.path.join(folder, name)
-            if not os.path.islink(path) and os.lstat(path).st_flags & stat.UF_IMMUTABLE:
-                os.chflags(path, 0)
 
 
 # --- the stem and the month ------------------------------------------------

@@ -13,6 +13,7 @@ from typing import Any, get_type_hints
 import pytest
 
 import wicket.schema
+from tests.conftest import stored
 from wicket import env
 from wicket.root import api
 from wicket.root.lib import catalog as catalog_lib
@@ -26,6 +27,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "fetch": {"mail_account": ME},
     "ingest": {"mail_account": ME, "staged": True},
     "report": {},
+    "resolve": {"ids": ["a@x", "nobody@x"]},
 }
 
 
@@ -66,6 +68,7 @@ def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
+    stored(tmp_path / "mail", ME, "a@x", stem="1" * 16)  # resolve's sample finds it
     monkeypatch.setattr(api, "load_credentials", lambda *_a, **_k: (ME, "pw"))
     monkeypatch.setattr(api, "sweep", _sweep)
     monkeypatch.setattr(api, "download_years", _download_years)

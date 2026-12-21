@@ -1,29 +1,32 @@
 ---
-summary: The package's own orientation: the four verbs and six nouns, the layering contract, and how the modules divide the work.
+summary: The package's own orientation: the root verbs and the nouns, the layering contract, and how the modules divide the work.
 pnode: [../../README.md]
 bearing: record
 ---
 
 # wicket
 
-Personal mail tooling, no runtime dependencies (stdlib only). Four verbs: two
+Personal mail tooling, no runtime dependencies (stdlib only). The root verbs: two
 read a mailbox over **IMAP with an app password** (no OAuth, no provider cloud
-project); the other two never touch a mailbox at all. Six nouns, each its own module:
+project); the others never touch a mailbox at all. The nouns, each its own module:
 three edit the four maps the nouns write, one operates the HALT, one an account's
-folder, and one rewrites each store's summary.txt:
+folder, one rewrites each store's summary.txt, and one pins a stored file:
 
 - **`wicket catalog`**: observe the mailbox (headers only, never bodies) into
   a year-sharded manifest, recording what exists.
 - **`wicket fetch`**: get full `.eml` for matching messages into the store's
   `staging/`. It files nothing.
 - **`wicket report`**: read-only summaries over the manifest (top senders, all
-  addresses ever seen, a bucket across every store); no IMAP, no credentials.
+  addresses ever seen, a bucket across every store, each kept file's subject); no
+  IMAP, no credentials.
 - **`wicket ingest`**: the only verb that files. `--staged` files what fetch got;
   `--src` files local `.eml` (a folder, such as a desktop-client drag-export, or a
   single message), routing each thread to the store it belongs to, for a mailbox
   IMAP cannot reach. Each message is written once to
   `<store>/messages/YYYY/MM/<stem>.eml`. Additive: an archived message is never
   deleted.
+- **`wicket resolve ID...`**: each Message-ID's normalized form and its stored file,
+  from every store's manifest (`wicket.lookup`); no IMAP.
 - **`python -m wicket.alias <list|create|update|delete>`**: edit
   `domain-aliases.json`, which domains are really another; no IMAP.
 - **`python -m wicket.store <list|create|delete>`**: edit which store mail goes
@@ -37,6 +40,9 @@ folder, and one rewrites each store's summary.txt:
 - **`python -m wicket.halt <list|set|clear>`**: list, set or clear an account's
   HALT (`$XDG_STATE_HOME/wicket/halt/<account>`), each set and clear logged in
   `log/<account>.log`; no IMAP.
+- **`python -m wicket.pin <set|clear|check> ID...`**: lock each Message-ID's stored
+  file against deletion (the macOS user-immutable flag), unlock it, or check it,
+  keeping the file's other flags; no IMAP.
 
 The two IMAP verbs are **read-only on the mailbox by design**: they `SELECT` it
 read-only and never send, delete, or modify mail. `ingest` reads no mailbox; what it
@@ -56,28 +62,29 @@ key-by-key divergence table.
 
 ```
 src/wicket/
-  __main__.py        python -m wicket <verb>  (the root noun's command line: four
-                      verbs, --json on each; lists the six nouns)
-  alias/ store/ exclude/ halt/ account/ summary/
-                     the six nouns, each __main__.py face -> api.py -> lib/
+  __main__.py        python -m wicket <verb>  (the root noun's command line: its
+                      verbs, --json on each; lists the nouns)
+  alias/ store/ exclude/ halt/ account/ summary/ pin/
+                     the nouns, each __main__.py face -> api.py -> lib/
   auth.py            IMAP login + SELECT (app password), the HALT
   env.py             account / credential / store path resolution, IMAP host
   provider.py        what differs between Gmail and Fastmail
   domains.py         sender-domain alias canonicalization
   message.py         provider-neutral key + field ownership
-  manifest.py        the year-sharded store (read / write / merge shards, write_eml)
+  manifest.py        the year-sharded store (read / write / merge shards, write_eml, row_file)
   records.py         the manifest row's one declaration (Row)
   filing.py          which store a thread belongs in (the router)
+  lookup.py          a Message-ID to its stored file (the resolve rule; resolve and pin)
   reconcile.py       offline reconcile of `downloaded` against messages/
   exclusions.py      the excluded lists and senders, and the one row rule
   maps.py            the owner-authored maps on disk: read, pure edits, whole-file write
   errors.py          refusals (error-codes.jsonl) and the request wrapper
   log.py             the one log formatter and the declared events (EVENTS)
   schema.py, lib/    shared CLI and schema helpers
-  root/              the four verbs' code, lib -> api -> face (the face is __main__.py):
+  root/              the root verbs' code, lib -> api -> face (the face is __main__.py):
     api.py           orchestration, and one request function per verb (VERBS)
     options.py       each verb's run options
-    lib/<verb>.py    the worker (engine): catalog, fetch, ingest, staged, report,
+    lib/<verb>.py    the worker (engine): catalog, fetch, ingest, staged, report, resolve,
                       with fetch_imap and events; the face reaches it only through api
     lib/results.py   each verb's result type
     lib/renderer/plaintext.py   every line the verbs print

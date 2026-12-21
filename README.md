@@ -1,5 +1,5 @@
 ---
-summary: The human storefront: what wicket is, the four verbs, where the mail root lives, and the full CLI reference.
+summary: The human storefront: what wicket is, the root verbs and the nouns, where the mail root lives, and the full CLI reference.
 pnode: []
 bearing: orientation
 content_blind: true                 # public repo (github.com/vishalapte/wicket):
@@ -91,9 +91,10 @@ wicket report --bucket travel
 
 ## Commands
 
-Four verbs over one year-sharded manifest: two that speak to the mailbox over
-IMAP (`catalog`, `fetch`), `report` that reads the manifest, and `ingest` that
-files offline what `fetch` staged or a local export. These are subcommands of
+The root verbs work over one year-sharded manifest: two speak to the mailbox over
+IMAP (`catalog`, `fetch`), `report` reads the manifest, `ingest` files offline
+what `fetch` staged or a local export, and `resolve` names a Message-ID's stored
+file. These are subcommands of
 one CLI, not separate dotted modules: the `wicket` console script and `python
 -m wicket` are the same dispatcher (`wicket <verb> ...` == `python -m wicket
 <verb> ...`); bare `python -m wicket` (or `wicket` with no args) prints this
@@ -104,19 +105,23 @@ each its own module: `python -m wicket.alias <list|create|update|delete>`,
 `python -m wicket.halt <list|set|clear>`, operates the HALT (below), a fifth,
 `python -m wicket.account <list|create|delete>`, an account's folder in
 `~/.config/wicket/accounts`, and a sixth, `python -m wicket.summary refresh`, rewrites
-each account's `summary.txt`, which a plain `wicket report` reads.
+each account's `summary.txt`, which a plain `wicket report` reads. A seventh,
+`python -m wicket.pin <set|clear|check> ID...`, locks a stored message's file against
+deletion (the macOS user-immutable flag), unlocks it, or checks it.
 
 | Verb | What it does |
 |---|---|
 | `wicket catalog` | Observe the mailbox (headers only) into the manifest, recording **what exists**. |
 | `wicket fetch` | Get full `.eml` for matching messages into the store's `staging/`, **filing nothing**; `wicket ingest --staged` files them. |
-| `wicket report` | Read-only summaries over the manifest (every account's counts, one account's summary, top senders, every address, a bucket across every store, every account by year). No IMAP. |
+| `wicket report` | Read-only summaries over the manifest (every account's counts, one account's summary, top senders, every address, a bucket across every store, every account by year, each kept file with its row's subject). No IMAP. |
 | `wicket ingest` | The only verb that files. `--staged` files what `fetch` got; `--src` files local `.eml` — a folder (a desktop-client drag-export) or a single message — routing each thread to the account it belongs to, for mailboxes wicket can't reach over IMAP. **Additive**; never deletes an archived message. |
+| `wicket resolve ID...` | Each Message-ID's normalized form and its stored file, from every store's manifest: the bare row first, then later copies; the first store in sorted order wins. Exits 1 when an ID has no stored file, after printing every line. No IMAP. |
 | `python -m wicket.alias` | Edit `domain-aliases.json`: which domains are really another (`us.icapenergy.com` is `icapenergy.com`). No IMAP. |
 | `python -m wicket.store` | Edit which store mail goes to: a sender domain (`--from`, `domain-routes.json`) or one of your addresses (`--to`, `account-aliases.json`). No IMAP. |
 | `python -m wicket.exclude` | Edit `excluded-lists.json`: the mailing lists never fetched or filed. No IMAP. |
 | `python -m wicket.halt` | List, set or clear an account's HALT, each set and clear logged. No IMAP. |
 | `python -m wicket.account` | List, create or delete an account: a folder `~/.config/wicket/accounts/<name>/` holding an `imap.json` link. No IMAP, no mail root. |
+| `python -m wicket.pin` | `set`, `clear` or `check` the user-immutable flag (`chflags uchg`) on each Message-ID's stored file, as `wicket resolve` finds it. set and clear act at once and keep the file's other flags; check writes nothing. Each exits 1 when an ID has no stored file or its flag is not what the verb asks. No IMAP. |
 | `python -m wicket.summary refresh` | Rewrite each account's `summary.txt` whole, from its manifest and `messages/`: the counts and the newest message file. No IMAP; never creates a store. |
 
 Each message's state is on its manifest row: two booleans, `deleted` and
@@ -640,7 +645,7 @@ store can be reconstructed from mailbox + disk by re-running the verbs (ADR
 
 ## Using wicket as a library
 
-wicket is meant to be depended on, not copied. The four verbs are the root noun's:
+wicket is meant to be depended on, not copied. The root verbs are the root noun's:
 each verb's library (`wicket.root.lib.<verb>`) does the work over IMAP and the
 manifest, `wicket.root.api` owns orchestration (resolve the account, its paths, and
 credentials, then dispatch), and each face is a thin wrapper on `api` (the CLI
@@ -785,9 +790,14 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.exclude list   [subcommand] OK
   python -m wicket.summary   [Pattern 3 (leaf)] OK
     python -m wicket.summary refresh   [subcommand] OK
+  python -m wicket.pin   [Pattern 3 (leaf)] OK
+    python -m wicket.pin set   [subcommand] OK
+    python -m wicket.pin clear   [subcommand] OK
+    python -m wicket.pin check   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK
   python -m wicket ingest   [subcommand] OK
+  python -m wicket resolve   [subcommand] OK
 ```
 <!-- END cli-tree -->

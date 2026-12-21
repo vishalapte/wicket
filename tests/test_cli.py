@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
+import stat
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -18,6 +20,7 @@ from types import ModuleType
 import pytest
 
 import wicket.__main__ as root
+from tests.conftest import HAS_FLAGS, ME, mail_root, stored
 
 Run = Callable[..., tuple[int, str, str]]
 
@@ -154,11 +157,26 @@ def test_an_unknown_argument_is_reported_under_its_verb(
     )
 
 
+# racecar: pins-existing every read verb already exited 0 with JSON; resolve and pin check join them
+@pytest.mark.usefixtures("unlock")
 @pytest.mark.parametrize(("module", "verb"), READS, ids=[f"{m} {v}" for m, v in READS])
 def test_every_command_runs_and_prints_json(
-    module: str, verb: str, run_cli: Run
+    module: str,
+    verb: str,
+    run_cli: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each command that only reads, given what it needs, prints one JSON object."""
+    """Each command that only reads, given what it needs, prints one JSON object and exits 0.
+
+    The scratch store holds the message ``x``, the value each required argument is given,
+    locked: ``resolve`` finds it stored and ``pin check`` finds it pinned.
+    """
+    if module == "wicket.pin" and not HAS_FLAGS:
+        pytest.skip("pin check needs file flags (macOS)")
+    path = stored(mail_root(tmp_path, monkeypatch, ME), ME, "x", stem="1" * 16)
+    if HAS_FLAGS:
+        os.chflags(path, os.stat(path).st_flags | stat.UF_IMMUTABLE)
     node = importlib.import_module(f"{module}.__main__")
     argv = [verb, *_needed(_verbs(node)[verb]), "--json"]
     code, out, err = run_cli(node.main, argv)

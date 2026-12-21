@@ -1,6 +1,6 @@
 """wicket: portable, read-only mail tooling over a year-sharded manifest.
 
-A namespace, not an API surface. The four verbs are the root noun's: their api is
+A namespace, not an API surface. The root verbs are the root noun's: their api is
 ``wicket.root.api`` and each verb's worker ``wicket.root.lib.<verb>``; import from
 the true home, never from here (this file holds no code):
 

@@ -10,21 +10,24 @@ speculatively.
 
 ## Orientation
 
-wicket is a standalone, stdlib-only library providing **four verbs** over one
+wicket is a standalone, stdlib-only library whose root verbs work over one
 year-sharded manifest: `catalog` (observe the mailbox into the manifest) and
 `fetch` (get `.eml` into the store's `staging/`; it files nothing), both read-only
 on the mailbox over IMAP; `report` (manifest summaries and bucket views, no IMAP);
 and `ingest`, the only verb that files (`--staged`: what fetch got; `--src`: a local
 `.eml` export, routed per thread, for a mailbox IMAP cannot reach), writing each
-message once to `<store>/messages/YYYY/MM/<stem>.eml`. Every filing rule lives in
-`wicket.filing`. Six nouns: `python -m wicket.alias` and
+message once to `<store>/messages/YYYY/MM/<stem>.eml`; and `resolve`, a Message-ID's
+stored file (no IMAP). Every filing rule lives in `wicket.filing`, and the resolve rule in
+`wicket.lookup`. The nouns: `python -m wicket.alias` and
 `python -m wicket.store` edit three of the owner-authored maps,
 `python -m wicket.exclude` the fourth (mailing lists never fetched or filed),
 `python -m wicket.halt` lists, sets and clears an account's HALT (each logged), and
 `python -m wicket.account` lists, creates and deletes an account's folder in
 `~/.config/wicket/accounts` (it holds an `imap.json` link), and
 `python -m wicket.summary refresh` rewrites each store's `summary.txt`, which a plain
-`report` reads. The cron jobs are `scripts/cron/*.sh`, scheduled by `make cron`.
+`report` reads, and `python -m wicket.pin` sets, clears and checks the user-immutable
+flag on a Message-ID's stored file (the one write wicket makes to a stored file, its
+flags, never its bytes). The cron jobs are `scripts/cron/*.sh`, scheduled by `make cron`.
 It was
 lifted out of `factotum`; its consumers (factotum, meridian) depend on it. Two
 providers, Gmail and Fastmail (`wicket.provider`), chosen by where an account's

@@ -244,6 +244,18 @@ def year_files(messages_dir: Path) -> Callable[[int, str, str], Path | None]:
     return find
 
 
+def row_file(
+    find: Callable[[int, str, str], Path | None], year: int, row: Row
+) -> Path | None:
+    """A row's ``.eml``: the one home of how a row's file is found, or None.
+
+    ``find`` is a `year_files` finder and ``year`` the row's shard year; the row's own
+    month (``MM`` of its UTC ``date``) is looked in first.
+    """
+    month = str(row.get("date") or "")[5:7]  # UTC ISO-8601: YYYY-MM-...
+    return find(year, str(row.get("stem") or ""), month)
+
+
 def read_shards(store_dir: Path) -> dict[int, Shard]:
     """Every year shard of a store by its UTC year, oldest first; empty if none."""
     return {int(path.stem): read_shard(path) for path in store_shards(store_dir)}

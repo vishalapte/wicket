@@ -1,22 +1,21 @@
 ---
-summary: Decision (shared with delphi): a single mail store in which a referenced message is immutable-locked rather than copied into a second store.
+summary: Decision: a single mail store in which a referenced message is immutable-locked rather than copied into a second store.
 pnode: [../../README.md]
 bearing: doctrine
 ---
 
 # ADR-MAIL: Single-store mail — referenced messages are immutable-locked
 
-- Status: Accepted; implemented in delphi (`mail pin`), moved 2026-11-01 to the claude
-  repo's `/enine-mail` tool, with delphi listing the references (`delphi refs`). Store
+- Status: Accepted; implemented in delphi (`mail pin`), moved 2026-11-01 to gantry's
+  mail tool, with delphi listing the references (`delphi refs`). Store
   moved to `$WICKET_DATA_DIR` 2026-11-03; delphi's private root renamed from
   `$DELPHI_ROOT` to `$DELPHI_DATA_DIR` 2026-11-08. Amended 2026-11-14: a message's file
   lives under `messages/` and never moves; a folder is a query over the manifest.
+  Amended 2026-12-21: wicket provides `wicket pin` and `wicket resolve`, the home of
+  this decision; delphi lists the references, and delphi's hook and gantry's mail tool
+  switch to wicket's verbs in their own repos.
 - Date: 2026-07-15 (supersedes the 2026-07-12 two-store symlink/immutable-lock draft)
 - Deciders: Vishal
-- **Shared ADR.** This file is mirrored in both repos — `delphi/docs/adr/ADR-MAIL.md`
-  and `wicket/docs/adr/ADR-MAIL.md`. It is the contract between them; edits must be
-  applied to both copies. (This revision is applied to both copies, in sync as of
-  2026-11-14.)
 
 > **Amended 2026-11-14 (`messages/`).** Filing moved files: every refile, dedup and
 > delete rehomed `.eml` under `archive/<folder>/`, and each pass left a backup tree
@@ -111,19 +110,19 @@ referenced anywhere must not be deletable.**
 A message in `$WICKET_DATA_DIR` is undeletable **iff** something references it.
 Enforcement is the macOS user-immutable flag (`chflags uchg`) set **on the file
 itself** under `messages/` — no second store. `delphi refs` lists every `mail:`
-reference in the corpus; `/enine-mail pin` resolves each to its file and locks it.
+reference in the corpus; `wicket pin set` resolves each to its file and locks it.
 
-- **Referenced ⇒ locked.** `pin` sets `UF_IMMUTABLE` on every `.eml` a `mail:` entry
+- **Referenced ⇒ locked.** `wicket pin set` adds `UF_IMMUTABLE` on every `.eml` a `mail:` entry
   (in `people/`, `events/`, any entity markdown under `DATA_ROOT`) resolves to.
   Idempotent.
 - **Add-only.** Removing a reference does **not** auto-unlock. Unlock is explicit and
-  separate: `pin --unpin MSGID` (`chflags nouchg`). Locked-once stays locked until a
+  separate: `wicket pin clear MSGID` (`chflags nouchg`). Locked-once stays locked until a
   human clears it.
 - **Dangling is a hard failure.** A `mail:` msgid that resolves to no file cannot be
-  protected; `pin --check` exits nonzero on it (and on any referenced-but-unlocked
-  file). `--check` writes nothing; it is the gate.
+  protected; `wicket pin check` exits nonzero on it (and on any referenced-but-unlocked
+  file). `wicket pin check` writes nothing; it is the gate.
 - **The flag is the whole cross-tool signal.** `chflags uchg` means any deleter —
-  wicket's prune, a stray `rm` — gets `EPERM`. No manifest bit, no write-contract, no
+  a stray `rm` — gets `EPERM`. No manifest bit, no write-contract, no
   coordination.
 
 ### Principles
@@ -134,36 +133,36 @@ reference in the corpus; `/enine-mail pin` resolves each to its file and locks i
    referenced file makes deletion fail at the OS. Verified on APFS: `rm` of a `uchg`
    file returns "Operation not permitted."
 3. **Durability is decoupled from reference churn.** `pin` only ever adds locks;
-   releasing is a deliberate `--unpin`. A reference removed by mistake never silently
+   releasing is a deliberate `wicket pin clear`. A reference removed by mistake never silently
    unprotects its mail.
 
 ## Mechanics
 
-**pin (`delphi refs` | `/enine-mail pin`):**
+**pin (`delphi refs` | `wicket pin set`):**
 1. `delphi refs` scans `DATA_ROOT/**/*.md` frontmatter for `mail:` msgids — the reference set.
 2. `resolve` each (manifest row → `stem` → file under `messages/`) → file or miss.
-3. **Hit:** `chflags uchg` (idempotent). **Miss:** record as dangling.
-4. `--check`: no writes; nonzero if any hit is unlocked or any reference is dangling.
-   `--dry-run`: preview. `--unpin MSGID`: `chflags nouchg` the given id(s) — the only
-   unlock path.
+3. **Hit:** `chflags uchg`, keeping the file's other flags (idempotent). **Miss:** record
+   as dangling. Either way the verb exits nonzero on a miss or a flag that did not take.
+4. `wicket pin check`: no writes; nonzero if any hit is unlocked or any reference is
+   dangling, and it is the preview: set and clear act at once, as `wicket halt` does
+   (owner, 2026-12-21: no `--dry-run`). `wicket pin clear MSGID`: `chflags nouchg` the
+   given id(s) — the only unlock path.
 
-**resolve(msgid):** normalizes the `Message-ID`, finds its manifest row (the row `id`;
-a reused one is `<key>|<provider>:<native-id>`), and returns the file named by the row's
-`stem` under `messages/` (amended 2026-11-14).
+**resolve(msgid)** (`wicket resolve`): normalizes the `Message-ID`, finds its manifest
+row (the row `id`; a reused one is `<key>|<provider>:<native-id>`), and returns the file
+named by the row's `stem` under `messages/` (amended 2026-11-14). The bare row comes
+first, then copies in id order; the first stored row wins (amended 2026-12-21).
 
-**wicket side:** before deleting a candidate, prune must `lstat` it and **skip any file
-with `UF_IMMUTABLE` set** (`st_flags & stat.UF_IMMUTABLE`). Without it the OS still
-blocks deletion (`EPERM`), but prune errors per file; the guard makes it skip cleanly.
-wicket writes `.eml` write-once, so a locked file never blocks a legitimate rewrite.
-Prune deletes the file under `messages/`.
+**wicket side:** wicket writes `.eml` write-once, so a locked file never blocks a
+legitimate rewrite.
 
 ## Cryptomator / filesystem-capability caveat
 
 Cryptomator serves an unlocked vault through a userspace backend (FUSE-T or WebDAV),
 not APFS; BSD file flags are not implemented there, so `chflags uchg` errors or silently
 no-ops (the pin does not take). In the single-store model there is no "owned copy"
-fallback to substitute — instead the failure is **surfaced, not hidden**: `pin` re-reads
-the flag and `pin --check` reports the file as UNLOCKED, so a vault that can't hold the
+fallback to substitute — instead the failure is **surfaced, not hidden**: `wicket pin`
+re-reads the flag and `wicket pin check` reports the file as unlocked, so a vault that can't hold the
 lock shows up as a gate failure rather than a false guarantee. On plain APFS (the store
 at `$WICKET_DATA_DIR`) the lock is real; a vault substitutes encryption-at-rest for the
 OS lock.
@@ -182,17 +181,20 @@ OS lock.
 ## Cross-repo touchpoints
 
 - **delphi** (`delphi refs`): walks the corpus and prints every referenced Message-ID.
-- **claude** (`/enine-mail`, `~/.claude/skills/enine-mail/mail.py`): `pin` (the given
-  Message-IDs → lock; `--check`/`--apply`/`--unpin`); `resolve` (Message-ID → path);
-  `ingest` (file tracked `.eml` into the shared store, same layout as the harvest). The
-  delphi SessionEnd hook pipes `delphi refs` into `mail.py pin --apply`, sending only
-  the ids not pinned at an earlier quit (the list it last pinned is kept in
-  `$XDG_STATE_HOME/delphi/pinned-refs.txt`); `mail.py pin --check` over the full
-  `delphi refs` list is the audit. Until 2026-11-01 these were delphi's `delphi.mail`
-  verbs.
-- **wicket:** prune skips `UF_IMMUTABLE` files (one `lstat` guard).
-- **No `import` either way.** delphi and wicket couple only through (a) the shared store
-  and its layout and (b) the `uchg` flag convention.
+- **wicket** owns pin and resolve: `wicket pin set|clear|check ID...` and
+  `wicket resolve ID...`, each with `--json`.
+- **gantry** (its mail tool, `shared/skills/qux-mail/mail.py`, installed as
+  `~/.claude/skills/qux-mail/mail.py`): keeps its own `pin` (`--check`/`--apply`/`--unpin`)
+  and `resolve` until it switches to wicket's. The delphi SessionEnd hook pipes
+  `delphi refs` into `mail.py pin --apply` until it switches to `wicket pin set`, sending
+  only the ids not pinned at an earlier quit (the list it last pinned is kept in
+  `$XDG_STATE_HOME/delphi/pinned-refs.txt`); a pin check over the full `delphi refs`
+  list is the audit. Until 2026-11-01 these were delphi's `delphi.mail` verbs.
+- **No `import` either way.** The coupling, as at 2026-12-21: (a) the store's layout,
+  read-only, for reads: delphi's brief reads the manifest shards; gantry's resolve, pin
+  and search read the shards until gantry switches to `wicket resolve` and
+  `wicket report --subjects`, and its search reads the `.eml` files after; (b) wicket's
+  pin and resolve verbs, and the `uchg` flag they set.
 
 ## Supersedes
 
@@ -205,10 +207,10 @@ is retained and now applies directly to the single stored file.
 ## Alternatives considered (still rejected)
 
 - **Manifest pin bit** — delphi writes a "pinned" flag into wicket's manifest and
-  wicket's prune reads it. Rejected: a shared read/write manifest contract plus a
+  a deleter reads it. Rejected: a shared read/write manifest contract plus a
   merge-on-re-harvest rule. The `uchg` flag gives the same durability with no write
   coupling.
-- **Resolve with no lock** — references become fragile to wicket pruning / re-harvest.
+- **Resolve with no lock** — references become fragile to any deletion.
 
 ## Consequences
 
@@ -216,5 +218,4 @@ is retained and now applies directly to the single stored file.
   is a query over the manifest, so a refile moves no file (amended 2026-11-14).
 - Durable references, OS-enforced, with no cross-repo code coupling.
 - macOS-specific (`chflags`); inside a capability-limited vault the pin cannot take and
-  surfaces as a `pin --check` failure rather than a silent gap.
-- wicket keeps the one-line prune guard.
+  surfaces as a `wicket pin check` failure rather than a silent gap.

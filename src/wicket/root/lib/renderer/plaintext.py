@@ -24,6 +24,7 @@ from ..results import (
     IngestRoot,
     IngestStore,
     ReportRoot,
+    ResolveRoot,
     ReusedMessageId,
     SubjectMismatch,
     UnreadableFile,
@@ -441,8 +442,9 @@ def _print_accounts(view: AccountsView) -> None:
 
 
 def print_report(result: ReportRoot) -> None:
-    """``wicket report`` as text: the summary, one record per line, a bucket, by year,
-    or every account's counts."""
+    """``wicket report`` as text: the summary, one record per line (senders, addresses,
+    or each kept file and its subject, tab-separated), a bucket, by year, or every
+    account's counts."""
     if result["view"] == "accounts":
         _print_accounts(result["accounts"])
     elif result["view"] == "by_year":
@@ -455,6 +457,9 @@ def print_report(result: ReportRoot) -> None:
     elif result["view"] == "addresses":
         for address in result["addresses"]:
             print(address)
+    elif result["view"] == "subjects":
+        for subject in result["subjects"]:
+            print(f"{subject['file']}\t{subject['subject']}")
     else:
         counts = result["counts"]
         print(f"manifest: {result['store_dir']}")
@@ -469,6 +474,14 @@ def print_report(result: ReportRoot) -> None:
         )
         print(f"  distinct senders   {counts['senders']:>8}")
         print(f"  distinct addresses {counts['addresses']:>8}")
+
+
+def print_resolve(result: ResolveRoot) -> None:
+    """``wicket resolve`` as text: one tab-separated line per ID: the ID as given, its
+    normalized form (``-`` when none), and its stored file (``not stored`` when none).
+    """
+    for ref in result["data"]:
+        print(f"{ref['given']}\t{ref['id'] or '-'}\t{ref['file'] or 'not stored'}")
 
 
 def error(message: str) -> None:

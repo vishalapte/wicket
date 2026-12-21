@@ -45,7 +45,7 @@ from datetime import datetime, timezone
 from typing import NamedTuple, ParamSpec, TypedDict, TypeVar
 
 from wicket.log import caught
-from wicket.provider import Provider
+from wicket.provider import PROVIDERS, Provider
 from wicket.records import Row
 
 # A manifest row as keying records it (`mailbox_key`), declared once as `records.Row`.
@@ -398,6 +398,19 @@ def mailbox_key(
         return key
     rows[split] = {"id": split, "msgid": native_id}
     return split
+
+
+def row_key(row_id: str) -> str:
+    """The Message-ID key a manifest row id was made from: `mailbox_key`'s format read back.
+
+    A later copy's row is ``<key>|<provider name>:<native id>``; its key is the part before
+    the last ``|``, when what follows names a provider in ``provider.PROVIDERS``. Any other
+    id is its own key, so a bare key whose Message-ID holds ``|`` is kept whole.
+    """
+    head, sep, tail = row_id.rpartition("|")
+    if sep and tail.startswith(tuple(f"{p.name}:" for p in PROVIDERS)):
+        return head
+    return row_id
 
 
 class KeyRequest(NamedTuple):

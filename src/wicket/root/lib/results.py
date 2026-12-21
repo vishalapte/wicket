@@ -310,16 +310,26 @@ class IngestRoot(TypedDict):
     unrecognized: NotRequired[list[str]]
 
 
+class SubjectRow(TypedDict):
+    """One kept file ``report --subjects`` lists: its path, and its row's subject."""
+
+    file: str
+    subject: str
+
+
 class ReportRoot(TypedDict):
     """What ``wicket report`` returns: one view, and only that view's key.
 
     ``summary`` carries ``store_dir`` and ``counts``, ``senders`` its rows, ``addresses``
     its list, ``bucket`` the bucket's view, ``by_year`` every account by year,
-    ``accounts`` every account's counts.
+    ``accounts`` every account's counts, ``subjects`` each kept file with its row's
+    subject.
     """
 
     object: Literal["report"]
-    view: Literal["summary", "senders", "addresses", "bucket", "by_year", "accounts"]
+    view: Literal[
+        "summary", "senders", "addresses", "bucket", "by_year", "accounts", "subjects"
+    ]
     store_dir: NotRequired[str]
     counts: NotRequired[ReportCounts]
     senders: NotRequired[list[SenderRow]]
@@ -327,3 +337,27 @@ class ReportRoot(TypedDict):
     bucket: NotRequired[BucketView]
     by_year: NotRequired[ByYearView]
     accounts: NotRequired[AccountsView]
+    subjects: NotRequired[list[SubjectRow]]
+
+
+class MessageRef(TypedDict):
+    """One Message-ID ``wicket resolve`` was given: as ``given``, its normalized ``id``
+    (null when it normalizes to nothing), and its stored ``file`` (null when dangling).
+
+    ``id`` is the row key the manifest stores the message by; ``given`` maps the row back
+    to what the caller sent. ``wicket pin``'s rows carry the three with the same meaning.
+    """
+
+    object: Literal["message_ref"]
+    given: str
+    id: str | None
+    file: str | None
+
+
+class ResolveRoot(TypedDict):
+    """What ``wicket resolve`` returns: one ``message_ref`` per ID, in the order given, as
+    a list object."""
+
+    object: Literal["list"]
+    data: list[MessageRef]
+    has_more: bool

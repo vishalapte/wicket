@@ -139,7 +139,7 @@ external_surface:
     - verb: python -m wicket
       module: wicket.__main__
       args: none
-      behavior: The root noun's command line, in the form every noun uses (NounParser, one _cmd_<verb> per verb, --json on each). No args lists the nouns and the four verbs below and exits 0.
+      behavior: The root noun's command line, in the form every noun uses (NounParser, one _cmd_<verb> per verb, --json on each). No args lists the nouns and the verbs below and exits 0.
       exit: "0"
     - verb: wicket catalog
       module: wicket.__main__
@@ -153,14 +153,24 @@ external_surface:
       exit: "0 ok, 2 on auth/config error"
     - verb: wicket report
       module: wicket.__main__
-      args: "--senders | --addresses | --bucket NAME (mutually exclusive); --mail-account"
-      behavior: Read-only summaries over the manifest. No IMAP, no credentials. --bucket reads across EVERY store and reports what a bucket claims and where it physically lives.
+      args: "--senders | --addresses | --bucket NAME | --by-year | --subjects (mutually exclusive); --mail-account"
+      behavior: Read-only summaries over the manifest. No IMAP, no credentials. --bucket reads across EVERY store and reports what a bucket claims and where it physically lives. --subjects lists each kept file (not excluded) with its row's subject, for one store or every store.
       exit: "0 ok, 2 on config error"
     - verb: wicket ingest
       module: wicket.__main__
       args: "--src | --staged (exactly one); --mail-account --tag --force --no-delete --dry-run"
       behavior: The only verb that files. --staged files what fetch got for one account (duplicates to <mail root>/.duplicates/<store>/). --src files local .eml (a folder, or one file); omit --mail-account to route each thread to the store it belongs to. No IMAP. Additive. Archived sources move to ~/.Trash unless --no-delete. A row marked excluded is skipped and counted.
       exit: "0 ok, 2 on mismatch / absent root / no .eml"
+    - verb: wicket resolve
+      module: wicket.__main__
+      args: "ID... (one or more, after -- when one starts with -); --json"
+      behavior: Each Message-ID's normalized form and its stored file, by the one rule in wicket.lookup -- every store in sorted order, the bare row first, then later copies; a row counts when manifest.is_held passes on the file manifest.row_file finds; excluded rows count. No IMAP. Every line prints before the exit.
+      exit: "0 every ID stored, 1 an ID with no stored file, 2 when the mail root is absent"
+    - verb: python -m wicket.pin
+      module: wicket.pin.__main__
+      args: "{set,clear,check} ID... [--json]"
+      behavior: Set, clear or check the macOS user-immutable flag on each Message-ID's stored file, resolved as wicket resolve does. set and clear act at once and keep the file's other flags (st_flags | / & ~UF_IMMUTABLE), then read the flag back; check writes nothing. A flag call that raises is that file's failure (wicket.caught) and the run goes on. No IMAP; no event beyond wicket.end.
+      exit: "0 every ID as the verb asks, 1 an ID dangling or its flag not as asked or a failed call, 2 when the mail root is absent"
     - verb: python -m wicket.alias
       module: wicket.alias.__main__
       args: "{list,create,update,delete} [--primary --item --add --remove] [--apply | --dry-run] [--json]; --item, --add, --remove repeat"
@@ -251,8 +261,8 @@ inventory:
         glob: src/wicket/*/__main__.py
         id_format: "python -m wicket.{parent}"
   - kind: verb-package
-    describes: One package under src/wicket/ with its own api -- the root noun (the four root verbs' api) and the alias, store, halt, account, exclude and summary nouns.
-    members: [account, alias, exclude, halt, root, store, summary]
+    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the alias, store, halt, account, exclude, summary and pin nouns.
+    members: [account, alias, exclude, halt, pin, root, store, summary]
     sources:
       - match: path
         glob: src/wicket/*/api.py
@@ -396,11 +406,11 @@ The load-bearing detail:
 
 ### §2.5 Internal contracts
 
-- **The manifest row** (`wicket.manifest.Row`). Producer: `catalog` (observation), `ingest` (settlement, and observation for a message catalog never saw); `fetch` writes only a link (a Gmail msgid onto a row ingest filed). Consumer: `report`, `reconcile`, and **delphi**, which reads it as a data contract to map Message-ID → archive path and never imports wicket (`docs/adr/ADR-MAIL.md`). This is the one cross-repo wire shape: renaming a row field breaks a sibling repo silently. A row the owner marks `excluded` (`"duplicate of <row id>"`) is a Gmail copy fetch never downloads, ingest skips and counts, and the report views skip; a catalog carries it forward.
+- **The manifest row** (`wicket.manifest.Row`). Producer: `catalog` (observation), `ingest` (settlement, and observation for a message catalog never saw); `fetch` writes only a link (a Gmail msgid onto a row ingest filed). Consumer: `report`, `reconcile` and `resolve` (with `pin`, through `wicket.lookup`). Outside wicket, as at 2026-12-21, as ADR-MAIL's touchpoints say: delphi's brief reads the shards; gantry's resolve, pin and search read the shards until gantry switches to `wicket resolve` and `wicket report --subjects`, and its search reads the `.eml` files after. Neither imports wicket (`docs/adr/ADR-MAIL.md`). This is the one cross-repo wire shape: renaming a row field breaks a sibling repo silently. A row the owner marks `excluded` (`"duplicate of <row id>"`) is a Gmail copy fetch never downloads, ingest skips and counts, and the report views skip; a catalog carries it forward.
 - **`message_key`** (`wicket.message`). The provider-neutral identity: a normalized RFC `Message-ID`, or `<provider>:<native-id>` when a message has none. Producer: all three writing verbs. This is what makes a Gmail-harvested message and an Outlook-exported message the *same* message. A row is keyed per Gmail message (`mailbox_key`): the first message with a Message-ID keeps the bare key, and a later, different message reusing it gets `<key>|gmail:<gmail id>`, so a reader must not assume one row per Message-ID.
 - **`AccountFor`** (`wicket.filing`). A `Callable[[str], str | None]` resolving an address to the store that owns it. The api binds it from `env.account_of` plus the stores that exist, so the worker reads no config file and lists no directory of its own. The counterparty router has the same shape.
 - **`Target`** (`wicket.root.lib.ingest`). Where an ingest writes and who the owner is there: store dir, messages dir, account, the run's `--tag` labels and the exclusions that apply there.
-- **The `uchg` immutable flag** (designed, not built — `ADR-MAIL.md`). The pin delphi sets on a wicket-owned `.eml` it references; wicket's prune must skip `UF_IMMUTABLE` files. A filesystem flag rather than a manifest bit, so neither repo writes the other's state.
+- **The `uchg` immutable flag** (`ADR-MAIL.md`), built as `wicket pin set|clear|check`: it adds or removes `UF_IMMUTABLE` on the stored `.eml` a referenced Message-ID resolves to, keeping the file's other flags, so no deleter can remove it. wicket has no prune. A filesystem flag rather than a manifest bit, so no repo writes the manifest but wicket.
 
 ### §2.6 Configuration
 
@@ -534,7 +544,7 @@ dependencies = ["wicket @ git+https://github.com/vishalapte/wicket.git@main"]
 - §2.2 (Entities): every store-shaped entity now declares its `plane` and carries neither `path_pattern` nor `count`. An earlier revision of this brief published row and file counts read off the owner's own mail root; those are facts about the records, not about the program, and they are gone rather than updated (PRINCIPLES.md R-08).
 - §3.4 (Rate limits): the "~15 simultaneous IMAP connections" cap is asserted in wicket's own code comments (`src/wicket/env.py`, near `DEFAULT_THREADS`), not from a Google document I read. The "no backoff layer" claim comes from reading the workers; verify with `grep -rn "retry\|backoff\|sleep" src/wicket/`.
 - §2.9 (Design decisions): every decision dated 2026-07-13 was made in a single working session and is **uncommitted**. The rationale is faithful, but no ADR records it — the bucket/routing model in particular deserves one before it hardens. Verify against `git status` and the `## 0.3.0` block in `CHANGELOG.md`.
-- §2.5 (Internal contracts): the `uchg` immutable-flag pin is specified in `docs/adr/ADR-MAIL.md` but **not implemented** on either side — wicket's prune guard does not exist, and wicket has no prune verb at all. Treat it as designed, not built.
+- §2.5 (Internal contracts): the `uchg` immutable-flag pin specified in `docs/adr/ADR-MAIL.md` is built as `wicket pin`; delphi's hook and gantry's mail tool still call gantry's own pin until they switch. wicket has no prune verb.
 
 **Not in this brief**
 

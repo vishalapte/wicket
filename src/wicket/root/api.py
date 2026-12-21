@@ -29,6 +29,10 @@ or paths, to the account's log (`log.append_log`: ``log/<account>.log`` under
 ``$XDG_STATE_HOME/wicket``), as events (``fetch.start``, ``fetch.year``, ``fetch.end``).
 The read-side helper `held_messages` (no IMAP, no credentials) lives here too.
 
+resolve: each Message-ID's normalized form and stored file, by `wicket.lookup`'s rule (the
+one ``wicket pin`` uses), through the worker `lib.resolve`. Read-only: no IMAP, no
+credentials.
+
 ingest: resolve paths, dispatch to the worker. Read-only on any mailbox: ingest reads
 ``.eml`` already on disk and files them additively into the manifest + messages/, so there
 is no IMAP and no credentials to seed (like `report`). Three modes. ``--staged`` files
@@ -98,6 +102,7 @@ from wicket.filing import AccountFor, build_domain_query
 from wicket.log import event, set_process_account
 from wicket.manifest import (
     load_store,
+    row_file,
     scan_store,
     year_files,
 )
@@ -132,6 +137,7 @@ from .lib.renderer.plaintext import (
     ingest_lines,
     staged_lines,
 )
+from .lib.resolve import resolve as resolve_ids
 from .lib.results import (
     AccountsView,
     AccountYears,
@@ -143,6 +149,7 @@ from .lib.results import (
     IngestRoot,
     ReportCounts,
     ReportRoot,
+    ResolveRoot,
 )
 from .lib.staged import ingest_staged
 from .options import DEFAULT_LAST, CatalogOptions, FetchOptions, IngestOptions
@@ -447,7 +454,7 @@ def held_messages(
     ``excluded-lists.json``, or from a sender in ``excluded-senders.json``, as the maps
     say now (`exclusions.account_excluded`); a malformed map raises ``ValueError``, as it does for
     `report`. The file is found by the row's ``stem`` under ``messages/<its shard's
-    year>/`` (`manifest.year_files`); a row with no file there is left out. The caller
+    year>/`` (`manifest.row_file`); a row with no file there is left out. The caller
     reads and parses the ``.eml``.
     """
     resolved = resolve_account(account)
@@ -466,8 +473,7 @@ def held_messages(
             continue
         if not keep_row(row):
             continue
-        month = str(row.get("date") or "")[5:7]  # UTC ISO-8601: YYYY-MM-...
-        path = find(year, str(row.get("stem") or ""), month)
+        path = row_file(find, year, row)
         if path is not None:
             yield row, path
 
@@ -732,18 +738,22 @@ def _accounts_view() -> AccountsView:
 
 
 @refusals
+# One keyword per view, and one return per view.
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments,too-many-return-statements
 def report_root(
     mail_account: str | None = None,
     senders: bool = False,
     addresses: bool = False,
     bucket: str | None = None,
     by_year: bool = False,
+    subjects: bool = False,
 ) -> ReportRoot:
     """Read-only reports over the manifest: a summary, senders, addresses, a bucket's
-    view, every account by year, or, with no view and no ``mail_account``, every
-    account's counts. ``bucket`` and ``by_year`` cover every store, so each refuses a
-    ``mail_account``. Every view refuses when the mail root is absent (a locked vault),
-    so none reads it as empty."""
+    view, every account by year, each kept file with its row's subject (the store
+    ``mail_account`` names, else every store), or, with no view and no
+    ``mail_account``, every account's counts. ``bucket`` and ``by_year`` cover every
+    store, so each refuses a ``mail_account``. Every view refuses when the mail root
+    is absent (a locked vault), so none reads it as empty."""
     _named(mail_account)
     with refusing():
         if mail_account is not None and (by_year or bucket):
@@ -759,6 +769,17 @@ def report_root(
                 "object": "report",
                 "view": "bucket",
                 "bucket": _bucket_view(bucket),
+            }
+        if subjects:
+            stores = [mail_account] if mail_account else sorted(known_accounts())
+            return {
+                "object": "report",
+                "view": "subjects",
+                "subjects": [
+                    {"file": str(path), "subject": str(row.get("subject") or "")}
+                    for store in stores
+                    for row, path in held_messages(store)
+                ],
             }
         if senders:
             return {
@@ -945,6 +966,16 @@ def ingest_root(  # pylint: disable=too-many-arguments
     return result
 
 
+@refusals
+def resolve_root(ids: list[str]) -> ResolveRoot:
+    """Each Message-ID's normalized form and its stored file, or none (`lookup.resolve`:
+    every store, the bare row first, then copies). Read-only: no IMAP, no credentials.
+    Refuses when the mail root is absent (a locked vault)."""
+    with refusing():
+        rows = resolve_ids(ids)
+    return {"object": "list", "data": rows, "has_more": False}
+
+
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin
 # (`import`, `list`) is a key here rather than a function name; the lexicon reads this
 # literal to find each verb.
@@ -953,4 +984,5 @@ VERBS: dict[str, Callable[..., object]] = {
     "fetch": fetch_root,
     "ingest": ingest_root,
     "report": report_root,
+    "resolve": resolve_root,
 }

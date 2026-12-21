@@ -1,12 +1,12 @@
 ---
 name: report
 kind: verb
-invocations: ["", "--json", "--mail-account you@example.com", "--senders --mail-account you@example.com", "--addresses --mail-account you@example.com", "--bucket travel", "--by-year"]
-summary: "Read-only reports over the manifest: every account's summary.txt (no flag), one account's summary (--mail-account), senders, addresses, a bucket's view, or every account by year."
+invocations: ["", "--json", "--mail-account you@example.com", "--senders --mail-account you@example.com", "--addresses --mail-account you@example.com", "--bucket travel", "--by-year", "--subjects --mail-account you@example.com"]
+summary: "Read-only reports over the manifest: every account's summary.txt (no flag), one account's summary (--mail-account), senders, addresses, a bucket's view, every account by year, or each kept file with its row's subject."
 pnode: [../README.md]
 bearing: draft
 ---
 
 # report
 
-Read-only reports over the manifest: every account's summary.txt (no flag), one account's summary (--mail-account), senders, addresses, a bucket's view, or every account by year.
+Read-only reports over the manifest: every account's summary.txt (no flag), one account's summary (--mail-account), senders, addresses, a bucket's view, every account by year, or each kept file with its row's subject.

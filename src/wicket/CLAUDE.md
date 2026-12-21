@@ -13,13 +13,15 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
   - `wicket/__main__.py`: the root noun's command line, in the form every noun
     uses (`NounParser`, `verbs(subcommands())`, one `_cmd_<verb>` per verb bound
     with `set_defaults(func=...)`, the `--json` loop, `main(argv)` =
-    `lib.cli.run`). catalog/fetch/report/ingest are its **verbs**
+    `lib.cli.run`). catalog/fetch/report/ingest/resolve are its **verbs**
     (`python -m wicket <verb> ...`), never separate `wicket.<verb>` dotted CLI
-    entries — a dotted path reads as a noun/sub-noun, and none of these four are
+    entries — a dotted path reads as a noun/sub-noun, and none of these are
     things you address, they are actions. The owner-authored maps are nouns,
     each its own node (`wicket/alias/__main__.py`, `wicket/store/__main__.py`),
-    and so are the HALT (`wicket/halt/__main__.py`) and the account
-    (`wicket/account/__main__.py`), all listed by `commands()`;
+    and so are the HALT (`wicket/halt/__main__.py`), the account
+    (`wicket/account/__main__.py`), each store's summary
+    (`wicket/summary/__main__.py`) and the pin (`wicket/pin/__main__.py`), all
+    listed by `commands()`;
     a bare `python -m wicket` prints the nouns and
     verbs (`_print_commands`). Each `_cmd_<verb>` calls one `root/api.py`
     request function and hands its result to `json_renderer.show`, which prints
@@ -102,7 +104,20 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     (`docs/SEARCH.md`): `parse_query` folds a query's domains through their alias
     group, `shard_lines` finds the lines of a shard's raw text that could match
     (`manifest.scan_store` decodes only those), and
-    `row_test` matches a decoded row; `manifest.year_files` finds its file.
+    `row_test` matches a decoded row; `manifest.row_file` finds its file (the one
+    home of a row's file: its shard year, its own month first, by `year_files`).
+  - `lookup.py` (beside `filing` and `search`): the one home of the resolve rule,
+    a Message-ID to its stored file (`lookup.resolve`), which `wicket resolve`
+    (`root/lib/resolve.py`) and `wicket pin` (`pin/lib`) both call, so no noun
+    imports root code. It normalizes each ID (`message.normalize_message_id`),
+    matches a row by its id's key (`message.row_key`, `mailbox_key`'s format read
+    back: the bare row, then later copies), reads every store in sorted order
+    (first store hit wins), and counts a row stored by `manifest.is_held` on the
+    file `manifest.row_file` finds; an excluded row counts. The manifest is the
+    only source. `pin` changes a stored file's flags, never its bytes: it adds or
+    removes `UF_IMMUTABLE` from `st_flags`, keeping every other flag, and reads
+    it back; set and clear act at once, as halt's do, and it logs no event of its
+    own.
   - `auth.py`, `env.py`, `domains.py`, `message.py`, `manifest.py` (package
     root): shared. `env.DEFAULT_THREADS` is the one home for the worker-pool
     size; `domains.canonical_domain` for subdomain folding; `message.message_key`
