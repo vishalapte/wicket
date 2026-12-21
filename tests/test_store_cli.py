@@ -62,6 +62,7 @@ def test_store_verbs_return_the_type_they_declare(verb: str, root: Path) -> None
 def test_create_adds_to_an_existing_store_in_both_files(root: Path) -> None:
     result = api.create_store("travel", from_=["ba.com"], to=["ba@xcv.org"], apply=True)
     assert result == {
+        "object": "store",
         "store": "travel",
         "domains": ["aa.com", "ba.com"],
         "addresses": ["aa@xcv.org", "ba@xcv.org"],
@@ -145,6 +146,7 @@ def test_delete_removes_and_skips_what_is_already_gone(root: Path) -> None:
         "travel", from_=["aa.com", "gone.com"], to=["aa@xcv.org"], apply=True
     )
     assert result == {
+        "object": "store",
         "store": "travel",
         "domains": [],
         "addresses": [],
@@ -158,10 +160,22 @@ def test_delete_removes_and_skips_what_is_already_gone(root: Path) -> None:
 def test_list_merges_both_files_by_store(root: Path) -> None:
     del root
     assert api.list_store() == {
-        "stores": [
-            {"store": "shopping", "domains": ["ikea.com"], "addresses": []},
-            {"store": "travel", "domains": ["aa.com"], "addresses": ["aa@xcv.org"]},
-        ]
+        "object": "list",
+        "data": [
+            {
+                "object": "store",
+                "store": "shopping",
+                "domains": ["ikea.com"],
+                "addresses": [],
+            },
+            {
+                "object": "store",
+                "store": "travel",
+                "domains": ["aa.com"],
+                "addresses": ["aa@xcv.org"],
+            },
+        ],
+        "has_more": False,
     }
 
 

@@ -34,7 +34,7 @@ def print_delete(result: DeleteExclude) -> None:
 
 def print_list(result: ListExclude) -> None:
     """``exclude list`` as text: one ``account: lists`` line per entry, ``*`` first."""
-    for row in result["excluded"]:
+    for row in result["data"]:
         _entry(row["account"], row["lists"])
 
 

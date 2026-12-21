@@ -116,7 +116,7 @@ def list_store() -> ListStore:
     with refusing():
         routes_path, accounts_path = _paths()
         routes, accounts = read_map(routes_path), read_map(accounts_path)
-    return {"stores": rows(routes, accounts)}
+    return {"object": "list", "data": rows(routes, accounts), "has_more": False}
 
 
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin

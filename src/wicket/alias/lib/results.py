@@ -9,12 +9,13 @@ amount a decimal string, never a float.
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 
 class AliasRow(TypedDict):
     """One entry: a primary domain and the domains that fold into it."""
 
+    object: Literal["alias"]
     primary: str
     domains: list[str]
 
@@ -36,9 +37,11 @@ class DeleteAlias(AliasRow):
 
 
 class ListAlias(TypedDict):
-    """What ``alias list`` returns: every entry, by primary."""
+    """What ``alias list`` returns: every entry, by primary, as a list object."""
 
-    aliases: list[AliasRow]
+    object: Literal["list"]
+    data: list[AliasRow]
+    has_more: bool
 
 
 class UpdateAlias(AliasRow):

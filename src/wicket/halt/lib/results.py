@@ -9,12 +9,13 @@ amount a decimal string, never a float.
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 
 class HaltRow(TypedDict):
     """One HALT in force: the account, when it was set (ISO, local), and its age."""
 
+    object: Literal["halt"]
     account: str
     halted: str
     age_seconds: int
@@ -27,6 +28,7 @@ class SetRow(TypedDict):
     is kept and ``halted`` is when that HALT was set.
     """
 
+    object: Literal["halt"]
     account: str
     halted: str
     changed: bool
@@ -40,19 +42,25 @@ class ClearRow(TypedDict):
 
 
 class ListHalt(TypedDict):
-    """What ``halt list`` returns: every halted account, sorted."""
+    """What ``halt list`` returns: every halted account, sorted, as a list object."""
 
-    halts: list[HaltRow]
+    object: Literal["list"]
+    data: list[HaltRow]
+    has_more: bool
 
 
 class SetHalt(TypedDict):
-    """What ``halt set`` returns: one row per account, in account order."""
+    """What ``halt set`` returns: one row per account, in account order, as a list
+    object."""
 
-    halts: list[SetRow]
+    object: Literal["list"]
+    data: list[SetRow]
+    has_more: bool
 
 
 class ClearHalt(TypedDict):
     """What ``halt clear`` returns: the HALTs removed, and each named account not halted."""
 
+    object: Literal["halt_clearance"]
     cleared: list[ClearRow]
     not_halted: list[str]

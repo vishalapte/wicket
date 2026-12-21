@@ -38,7 +38,7 @@ def _accounts(mail_account: str | None, all_: bool) -> list[str]:
 @refusals
 def list_halt() -> ListHalt:
     """List every halted account: when it was halted (the file's timestamp) and its age."""
-    return {"halts": rows()}
+    return {"object": "list", "data": rows(), "has_more": False}
 
 
 @refusals
@@ -48,7 +48,11 @@ def set_halt(
 ) -> SetHalt:
     """Halt an account, or every account in ~/.config/wicket/accounts; a HALT already in
     force is kept."""
-    return {"halts": [set_one(a) for a in _accounts(mail_account, all_)]}
+    return {
+        "object": "list",
+        "data": [set_one(a) for a in _accounts(mail_account, all_)],
+        "has_more": False,
+    }
 
 
 @refusals
@@ -68,7 +72,7 @@ def clear_halt(
             not_halted.append(account)
         else:
             cleared.append(row)
-    return {"cleared": cleared, "not_halted": not_halted}
+    return {"object": "halt_clearance", "cleared": cleared, "not_halted": not_halted}
 
 
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin

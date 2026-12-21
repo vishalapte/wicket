@@ -104,7 +104,7 @@ def test_set_keeps_a_halt_in_force_and_its_time(run_cli: Run) -> None:
     then = halt.stat().st_mtime
     code, out, _ = run_cli(cli.main, ["set", "--mail-account", ME, "--json"])
     assert code == 0
-    row = json.loads(out)["halts"][0]
+    row = json.loads(out)["data"][0]
     assert (row["account"], row["changed"]) == (ME, False)
     assert abs(datetime.fromisoformat(row["halted"]).timestamp() - then) < 1
     assert halt.stat().st_mtime == then  # the first HALT wins, never touched again
@@ -116,7 +116,7 @@ def test_set_keeps_a_halt_in_force_and_its_time(run_cli: Run) -> None:
 def test_set_all_halts_every_account_in_config_wicket(run_cli: Run) -> None:
     code, out, _ = run_cli(cli.main, ["set", "--all", "--json"])
     assert code == 0
-    rows = json.loads(out)["halts"]
+    rows = json.loads(out)["data"]
     assert [(r["account"], r["changed"]) for r in rows] == [(WORK, True), (ME, True)]
     assert sorted(p.name for p in (_base() / "halt").iterdir()) == [WORK, ME]
     for account in (ME, WORK):
@@ -250,12 +250,12 @@ def test_list_shows_each_halt_as_text_and_as_one_json_record(run_cli: Run) -> No
     assert f"{when:%Y-%m-%d %H:%M %Z}" in lines[2]  # the file's timestamp, local
     code, out, _ = run_cli(cli.main, ["list", "--json"])
     record = json.loads(out)
-    assert list(record) == ["halts"]
-    assert [h["account"] for h in record["halts"]] == [WORK, ME]
-    assert set(record["halts"][1]) == {"account", "halted", "age_seconds"}
-    halted = datetime.fromisoformat(record["halts"][1]["halted"])
+    assert (record["object"], record["has_more"]) == ("list", False)
+    assert [h["account"] for h in record["data"]] == [WORK, ME]
+    assert set(record["data"][1]) == {"object", "account", "halted", "age_seconds"}
+    halted = datetime.fromisoformat(record["data"][1]["halted"])
     assert abs(halted.timestamp() - _halt().stat().st_mtime) < 1
-    assert isinstance(record["halts"][1]["age_seconds"], int)
+    assert isinstance(record["data"][1]["age_seconds"], int)
 
 
 def test_list_with_nothing_halted(run_cli: Run) -> None:

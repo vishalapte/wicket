@@ -85,10 +85,16 @@ def test_refresh_json(mail: Path, tmp_path: Path, run_cli: Run) -> None:
     code, out, _ = run_cli(main, ["refresh", "--json"])
     assert code == 0
     assert json.loads(out) == {
-        "summaries": [
-            {"account": WORK, "summary": None},
-            {"account": ME, "summary": str(mail / ME / "summary.txt")},
-        ]
+        "object": "list",
+        "data": [
+            {"object": "summary", "account": WORK, "summary": None},
+            {
+                "object": "summary",
+                "account": ME,
+                "summary": str(mail / ME / "summary.txt"),
+            },
+        ],
+        "has_more": False,
     }
 
 

@@ -137,6 +137,7 @@ class CatalogRoot(TypedDict):
     ``dry_run``.
     """
 
+    object: Literal["catalog_run"]
     account_linked: bool
     dry_run: bool
     delete: NotRequired[bool]
@@ -181,6 +182,7 @@ class FetchRoot(TypedDict):
     no other key but ``dry_run``.
     """
 
+    object: Literal["fetch_run"]
     account_linked: bool
     dry_run: bool
     filtered: NotRequired[bool]
@@ -273,6 +275,7 @@ class IngestRoot(TypedDict):
     run that skips one is refused.
     """
 
+    object: Literal["ingest_run"]
     mode: Literal["staged", "routed", "single"]
     dry_run: bool
     to_trash: bool
@@ -315,6 +318,7 @@ class ReportRoot(TypedDict):
     ``accounts`` every account's counts.
     """
 
+    object: Literal["report"]
     view: Literal["summary", "senders", "addresses", "bucket", "by_year", "accounts"]
     store_dir: NotRequired[str]
     counts: NotRequired[ReportCounts]

@@ -34,15 +34,19 @@ def refresh_summary() -> RefreshSummary:
         for folder in account_folders():
             path = resolve_summary_path(folder.name)
             if not path.parent.is_dir():
-                rows.append({"account": folder.name, "summary": None})
+                rows.append(
+                    {"object": "summary", "account": folder.name, "summary": None}
+                )
                 continue
             counts = report_lib.account_counts(
                 resolve_store_dir(folder.name), account_excluded(folder.name)
             )
             last = report_lib.last_download(resolve_messages_dir(folder.name))
             report_lib.write_summary(path, counts, last)
-            rows.append({"account": folder.name, "summary": str(path)})
-    return {"summaries": rows}
+            rows.append(
+                {"object": "summary", "account": folder.name, "summary": str(path)}
+            )
+    return {"object": "list", "data": rows, "has_more": False}
 
 
 # CLI spelling -> the function it binds; the lexicon reads this literal to find each verb.

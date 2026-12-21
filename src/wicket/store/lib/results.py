@@ -9,12 +9,13 @@ amount a decimal string, never a float.
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 
 class StoreRow(TypedDict):
     """One store and what sends mail to it: sender domains (`--from`), your addresses (`--to`)."""
 
+    object: Literal["store"]
     store: str
     domains: list[str]
     addresses: list[str]
@@ -37,6 +38,8 @@ class DeleteStore(StoreRow):
 
 
 class ListStore(TypedDict):
-    """What ``store list`` returns: every store named in either file."""
+    """What ``store list`` returns: every store named in either file, as a list object."""
 
-    stores: list[StoreRow]
+    object: Literal["list"]
+    data: list[StoreRow]
+    has_more: bool

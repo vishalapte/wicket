@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 def print_refresh(result: RefreshSummary) -> None:
     """``summary refresh`` as text: each summary written, or the account with no store."""
-    for row in result["summaries"]:
+    for row in result["data"]:
         if row["summary"] is None:
             print(f"{row['account']}: no store, nothing written")
         else:

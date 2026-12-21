@@ -14,4 +14,7 @@ from .results import AliasRow
 
 def rows(mapping: Map) -> list[AliasRow]:
     """Every entry of the domain-aliases map, sorted by primary."""
-    return [{"primary": k, "domains": sorted(mapping[k])} for k in sorted(mapping)]
+    return [
+        {"object": "alias", "primary": k, "domains": sorted(mapping[k])}
+        for k in sorted(mapping)
+    ]

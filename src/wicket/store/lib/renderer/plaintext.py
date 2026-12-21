@@ -36,7 +36,7 @@ def print_delete(result: DeleteStore) -> None:
 
 def print_list(result: ListStore) -> None:
     """``store list`` as text: each store, its sender domains and your addresses."""
-    for entry in result["stores"]:
+    for entry in result["data"]:
         _store(entry["store"], entry["domains"], entry["addresses"])
 
 

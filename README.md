@@ -487,8 +487,8 @@ target>)`) exits 2 with the message on stderr, as an error packet under `--json`
 removes an `imap.json` link, never what it points to; a real `imap.json` file is renamed
 `imap_YYYYMMDD_HHMM.json` (the local time of the delete) in the same folder, and exits 2,
 moving nothing, when that name is already there. Every verb takes `--json`; `list --json` is
-`{"accounts": [[name, target], ...]}`, the target being the link's, or a real file's own
-path.
+`{"object": "list", "data": [{"object": "account", "name": ..., "config": ...}, ...],
+"has_more": false}`, `config` being the link's target, or a real file's own path.
 
 | Path | What | Notes |
 |---|---|---|
@@ -648,6 +648,11 @@ today, an MCP server later). Import a verb from `wicket.root.api`; the package r
 is a namespace, not an API surface. Every entry point takes `account=`; the only account folder in
 `~/.config/wicket/accounts` is the default. `ingest` is the exception: `account=None` means **route**, not
 "guess the default".
+
+Every verb, of every noun, returns one JSON object in Stripe's form: `object` names
+its kind (`"catalog_run"`, `"report"`, `"alias"`), and a verb that returns many things
+returns a list object, `{"object": "list", "data": [...], "has_more": false}`, each
+item naming its own kind. `--json` prints exactly that object.
 
 ```python
 from pathlib import Path

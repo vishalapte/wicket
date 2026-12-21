@@ -15,6 +15,7 @@ from .results import StoreRow
 def row(store: str, routes: Map, accounts: Map) -> StoreRow:
     """One store's sender domains (domain-routes.json) and your addresses (account-aliases.json)."""
     return {
+        "object": "store",
         "store": store,
         "domains": sorted(routes.get(store, [])),
         "addresses": sorted(accounts.get(store, [])),

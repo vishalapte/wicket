@@ -34,7 +34,7 @@ def print_delete(result: DeleteAlias) -> None:
 
 def print_list(result: ListAlias) -> None:
     """``alias list`` as text: one ``primary: domains`` line per entry."""
-    for row in result["aliases"]:
+    for row in result["data"]:
         _entry(row["primary"], row["domains"])
 
 

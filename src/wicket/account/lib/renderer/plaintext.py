@@ -20,9 +20,9 @@ logger = logging.getLogger(__name__)
 
 def print_list(result: ListAccount) -> None:
     """``account list`` as text: one name and its ``imap.json`` target per line."""
-    width = max((len(name) for name, _ in result["accounts"]), default=0)
-    for name, target in result["accounts"]:
-        print(f"{name.ljust(width)}  {target}")
+    width = max((len(row["name"]) for row in result["data"]), default=0)
+    for row in result["data"]:
+        print(f"{row['name'].ljust(width)}  {row['config']}")
 
 
 def print_create(result: CreateAccount) -> None:

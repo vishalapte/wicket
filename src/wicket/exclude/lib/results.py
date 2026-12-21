@@ -9,12 +9,13 @@ amount a decimal string, never a float.
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 
 class ExcludeRow(TypedDict):
     """One entry: ``*`` (every account) or an account, and the lists it never fetches."""
 
+    object: Literal["exclusion"]
     account: str
     lists: list[str]
 
@@ -36,6 +37,9 @@ class DeleteExclude(ExcludeRow):
 
 
 class ListExclude(TypedDict):
-    """What ``exclude list`` returns: every entry, ``*`` first, then by account."""
+    """What ``exclude list`` returns: every entry, ``*`` first, then by account, as a
+    list object."""
 
-    excluded: list[ExcludeRow]
+    object: Literal["list"]
+    data: list[ExcludeRow]
+    has_more: bool

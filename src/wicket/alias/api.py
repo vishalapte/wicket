@@ -42,7 +42,12 @@ def create_alias(
             parse_domain_aliases,
             apply=apply,
         )
-    return {"primary": primary, "domains": after[primary], "dry_run": not apply}
+    return {
+        "object": "alias",
+        "primary": primary,
+        "domains": after[primary],
+        "dry_run": not apply,
+    }
 
 
 @refusals
@@ -57,7 +62,12 @@ def delete_alias(
             parse_domain_aliases,
             apply=apply,
         )
-    return {"primary": primary, "domains": after.get(primary, []), "dry_run": not apply}
+    return {
+        "object": "alias",
+        "primary": primary,
+        "domains": after.get(primary, []),
+        "dry_run": not apply,
+    }
 
 
 @refusals
@@ -65,7 +75,7 @@ def list_alias() -> ListAlias:
     """List every alias entry."""
     with refusing():
         mapping = read_map(_path())
-    return {"aliases": rows(mapping)}
+    return {"object": "list", "data": rows(mapping), "has_more": False}
 
 
 @refusals
@@ -83,7 +93,12 @@ def update_alias(
             parse_domain_aliases,
             apply=apply,
         )
-    return {"primary": primary, "domains": after[primary], "dry_run": not apply}
+    return {
+        "object": "alias",
+        "primary": primary,
+        "domains": after[primary],
+        "dry_run": not apply,
+    }
 
 
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin

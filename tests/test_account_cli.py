@@ -86,6 +86,7 @@ def test_create_of_the_same_link_is_a_silent_no_op(
     code, out, _ = run_cli(cli.main, [*argv, "--json"])
     assert code == 0
     assert json.loads(out) == {
+        "object": "account",
         "name": "you@gmail.com",
         "config": str(config / "imap.json"),
         "changed": False,
@@ -207,7 +208,12 @@ def test_delete_of_no_imap_json_is_a_silent_no_op(
     code, out, err = run_cli(cli.main, ["delete", "--apply", "empty@x.com", "--json"])
     assert (code, json.loads(out), err) == (
         0,
-        {"name": "empty@x.com", "changed": False, "dry_run": False},
+        {
+            "object": "account",
+            "name": "empty@x.com",
+            "changed": False,
+            "dry_run": False,
+        },
         "",
     )
     assert (tmp_path / "wicket" / "accounts" / "empty@x.com").is_dir()
@@ -283,7 +289,14 @@ def test_list_gives_each_name_and_its_imap_json_target(
     assert [line.split() for line in out.splitlines()] == expected
     code, out, _ = run_cli(cli.main, ["list", "--json"])
     assert code == 0
-    assert json.loads(out) == {"accounts": expected}
+    assert json.loads(out) == {
+        "object": "list",
+        "data": [
+            {"object": "account", "name": name, "config": config}
+            for name, config in expected
+        ],
+        "has_more": False,
+    }
 
 
 def test_list_with_no_folder(config: Path, run_cli: Run) -> None:

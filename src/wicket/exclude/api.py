@@ -75,7 +75,12 @@ def create_exclude(
         path = _path()
         key = _key(account, read_map(path))
         after = edit(path, lambda m: add_items(m, key, [item]), _check, apply=apply)
-    return {"account": key, "lists": after[key], "dry_run": not apply}
+    return {
+        "object": "exclusion",
+        "account": key,
+        "lists": after[key],
+        "dry_run": not apply,
+    }
 
 
 @refusals
@@ -89,7 +94,12 @@ def delete_exclude(
         path = _path()
         key = _key(account, read_map(path))
         after = edit(path, lambda m: remove_items(m, key, [item]), _check, apply=apply)
-    return {"account": key, "lists": after.get(key, []), "dry_run": not apply}
+    return {
+        "object": "exclusion",
+        "account": key,
+        "lists": after.get(key, []),
+        "dry_run": not apply,
+    }
 
 
 @refusals
@@ -97,7 +107,7 @@ def list_exclude() -> ListExclude:
     """List every excluded mailing list, by account (* is every account)."""
     with refusing():
         mapping = read_map(_path())
-    return {"excluded": rows(mapping)}
+    return {"object": "list", "data": rows(mapping), "has_more": False}
 
 
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin

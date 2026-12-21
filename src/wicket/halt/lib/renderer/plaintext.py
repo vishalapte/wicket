@@ -34,7 +34,7 @@ def _when(iso: str) -> str:
 
 def print_list(result: ListHalt) -> None:
     """``halt list`` as text: one row per halted account, or that none is."""
-    halts = result["halts"]
+    halts = result["data"]
     if not halts:
         print("no account is halted")
         return
@@ -48,10 +48,10 @@ def print_list(result: ListHalt) -> None:
 
 def print_set(result: SetHalt) -> None:
     """``halt set`` as text: each account halted, or already halted and kept."""
-    if not result["halts"]:
+    if not result["data"]:
         print("nothing to halt: no account in ~/.config/wicket/accounts")
         return
-    for row in result["halts"]:
+    for row in result["data"]:
         if row["changed"]:
             print(f"halted {row['account']} at {_when(row['halted'])}")
         else:

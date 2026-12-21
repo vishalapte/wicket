@@ -14,4 +14,7 @@ from .results import ExcludeRow
 
 def rows(mapping: Map) -> list[ExcludeRow]:
     """Every entry of the excluded-lists map: ``*`` first (it sorts first), then by account."""
-    return [{"account": k, "lists": sorted(mapping[k])} for k in sorted(mapping)]
+    return [
+        {"object": "exclusion", "account": k, "lists": sorted(mapping[k])}
+        for k in sorted(mapping)
+    ]

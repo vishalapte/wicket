@@ -40,6 +40,7 @@ def rows() -> list[HaltRow]:
     """Every HALT in force, by account."""
     return [
         {
+            "object": "halt",
             "account": info.account,
             "halted": _stamp(info.halted),
             "age_seconds": info.age_seconds,
@@ -58,6 +59,7 @@ def set_one(account: str) -> SetRow:
     auth.write_halt(Path(account) / CREDENTIALS_FILENAME, SET_BY_HAND)
     info = auth.read_halt(account)
     return {
+        "object": "halt",
         "account": account,
         "halted": _stamp(info.halted) if info else "",
         "changed": before is None,

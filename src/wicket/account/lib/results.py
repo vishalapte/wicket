@@ -7,16 +7,26 @@ holds JSON types only.
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 
-class ListAccount(TypedDict):
-    """What ``account list`` returns: each ``[name, imap.json target]``, sorted.
+class AccountRow(TypedDict):
+    """One account: its name and its ``imap.json`` link's target (``config``).
 
     The target is what the ``imap.json`` link points to, or a real file's own path.
     """
 
-    accounts: list[list[str]]
+    object: Literal["account"]
+    name: str
+    config: str
+
+
+class ListAccount(TypedDict):
+    """What ``account list`` returns: every account, sorted, as a list object."""
+
+    object: Literal["list"]
+    data: list[AccountRow]
+    has_more: bool
 
 
 class CreateAccount(TypedDict):
@@ -25,6 +35,7 @@ class CreateAccount(TypedDict):
     With ``dry_run`` (no ``--apply``) nothing was written, and ``changed`` says what
     would change."""
 
+    object: Literal["account"]
     name: str
     config: str
     changed: bool
@@ -37,6 +48,7 @@ class DeleteAccount(TypedDict):
     With ``dry_run`` (no ``--apply``) nothing was written, and ``changed`` says what
     would change."""
 
+    object: Literal["account"]
     name: str
     changed: bool
     dry_run: bool

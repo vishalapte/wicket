@@ -78,7 +78,15 @@ def test_an_invalid_domain_is_refused(root: Path) -> None:
 def test_list_reads_every_entry(root: Path) -> None:
     del root
     assert api.list_alias() == {
-        "aliases": [{"primary": "delta.com", "domains": ["*.delta.com", "t.delta.com"]}]
+        "object": "list",
+        "data": [
+            {
+                "object": "alias",
+                "primary": "delta.com",
+                "domains": ["*.delta.com", "t.delta.com"],
+            }
+        ],
+        "has_more": False,
     }
 
 

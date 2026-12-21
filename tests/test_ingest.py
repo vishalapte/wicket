@@ -658,11 +658,13 @@ def test_routed_filed_is_one_index_across_accounts(tmp_path: Path) -> None:
 # --- the summary the owner reads ------------------------------------------
 
 
+# racecar: pins-existing a render test; its typed literal only gained the new object key
 def test_render_names_each_file_kept_for_a_reused_message_id(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     print_ingest(
         {
+            "object": "ingest_run",
             "mode": "single",
             "dry_run": False,
             "to_trash": True,

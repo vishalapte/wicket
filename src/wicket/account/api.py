@@ -62,9 +62,16 @@ def _target(link: Path) -> str:
 def list_account() -> ListAccount:
     """List each account: its name and the target of its imap.json link."""
     return {
-        "accounts": [
-            [p.name, _target(p / CREDENTIALS_FILENAME)] for p in env.account_dirs()
-        ]
+        "object": "list",
+        "data": [
+            {
+                "object": "account",
+                "name": p.name,
+                "config": _target(p / CREDENTIALS_FILENAME),
+            }
+            for p in env.account_dirs()
+        ],
+        "has_more": False,
     }
 
 
@@ -87,6 +94,7 @@ def create_account(name: str, config: Path, apply: bool = False) -> CreateAccoun
         current = _target(link)
         if current == str(target):
             return {
+                "object": "account",
                 "name": name,
                 "config": current,
                 "changed": False,
@@ -98,7 +106,13 @@ def create_account(name: str, config: Path, apply: bool = False) -> CreateAccoun
     if apply:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(target)
-    return {"name": name, "config": str(target), "changed": True, "dry_run": not apply}
+    return {
+        "object": "account",
+        "name": name,
+        "config": str(target),
+        "changed": True,
+        "dry_run": not apply,
+    }
 
 
 @refusals
@@ -116,20 +130,30 @@ def delete_account(name: str, apply: bool = False) -> DeleteAccount:
     if link.is_symlink():
         if apply:
             link.unlink()
-        return {"name": name, "changed": True, "dry_run": not apply}
+        return {
+            "object": "account",
+            "name": name,
+            "changed": True,
+            "dry_run": not apply,
+        }
     if not link.exists():
-        return {"name": name, "changed": False, "dry_run": not apply}
+        return {
+            "object": "account",
+            "name": name,
+            "changed": False,
+            "dry_run": not apply,
+        }
     kept = link.with_name(f"imap_{datetime.now():%Y%m%d_%H%M}.json")
     if not apply:
         if kept.exists() or kept.is_symlink():
             raise LinkRefused(f"{kept.name} exists; nothing moved", "conflict")
-        return {"name": name, "changed": True, "dry_run": True}
+        return {"object": "account", "name": name, "changed": True, "dry_run": True}
     try:
         os.link(link, kept)  # never replaces a file already there, unlike a rename
     except FileExistsError as exc:
         raise LinkRefused(f"{kept.name} exists; nothing moved", "conflict") from exc
     link.unlink()
-    return {"name": name, "changed": True, "dry_run": False}
+    return {"object": "account", "name": name, "changed": True, "dry_run": False}
 
 
 # CLI spelling -> the function it binds. A verb spelled like a builtin (`list`) is a key

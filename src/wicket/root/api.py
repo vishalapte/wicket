@@ -632,7 +632,7 @@ def catalog_root(  # pylint: disable=too-many-arguments
         )
         stats = catalog(mail_account, options=options, interactive=interactive)
     except NotLinked:
-        return {"account_linked": False, "dry_run": dry_run}  # a no-op, silent
+        return {"object": "catalog_run", "account_linked": False, "dry_run": dry_run}
     except (ValueError, StoreBusy, AuthError, imaplib.IMAP4.error) as exc:
         raise _refused(exc) from exc
     log_catalog(stats, dry_run)
@@ -641,6 +641,7 @@ def catalog_root(  # pylint: disable=too-many-arguments
     return cast(
         CatalogRoot,
         {
+            "object": "catalog_run",
             "account_linked": True,
             "dry_run": dry_run,
             "delete": delete,
@@ -752,11 +753,16 @@ def report_root(
             )
         require_mail_root()
         if by_year:
-            return {"view": "by_year", "by_year": _by_year_view()}
+            return {"object": "report", "view": "by_year", "by_year": _by_year_view()}
         if bucket:
-            return {"view": "bucket", "bucket": _bucket_view(bucket)}
+            return {
+                "object": "report",
+                "view": "bucket",
+                "bucket": _bucket_view(bucket),
+            }
         if senders:
             return {
+                "object": "report",
                 "view": "senders",
                 "senders": [
                     {"address": address, "count": count}
@@ -764,12 +770,21 @@ def report_root(
                 ],
             }
         if addresses:
-            return {"view": "addresses", "addresses": all_addresses(mail_account)}
+            return {
+                "object": "report",
+                "view": "addresses",
+                "addresses": all_addresses(mail_account),
+            }
         if mail_account is None:
-            return {"view": "accounts", "accounts": _accounts_view()}
+            return {
+                "object": "report",
+                "view": "accounts",
+                "accounts": _accounts_view(),
+            }
         counts = report(mail_account)
         store_dir = resolve_store_dir(_resolve(mail_account))
     return {
+        "object": "report",
         "view": "summary",
         "store_dir": str(store_dir),
         "counts": cast(ReportCounts, counts),
@@ -820,12 +835,13 @@ def fetch_root(  # pylint: disable=too-many-arguments
         )
         stats = fetch(mail_account, options=options, interactive=interactive)
     except NotLinked:
-        return {"account_linked": False, "dry_run": dry_run}  # a no-op, silent
+        return {"object": "fetch_run", "account_linked": False, "dry_run": dry_run}
     except (ValueError, StoreBusy, AuthError, imaplib.IMAP4.error) as exc:
         raise _refused(exc) from exc
     result = cast(
         FetchRoot,
         {
+            "object": "fetch_run",
             "account_linked": True,
             "dry_run": dry_run,
             "filtered": not (domains is None and query is None and last is None),
@@ -901,6 +917,7 @@ def ingest_root(  # pylint: disable=too-many-arguments
     result = cast(
         IngestRoot,
         {
+            "object": "ingest_run",
             "mode": mode,
             "dry_run": dry_run,
             "to_trash": not no_delete,
