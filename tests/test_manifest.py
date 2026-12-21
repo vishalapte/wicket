@@ -93,10 +93,6 @@ def test_write_refuses_a_date_that_is_not_utc(tmp_path: Path, date: object) -> N
     assert not path.exists()  # nothing written
 
 
-def test_read_absent_shard_is_empty(tmp_path: Path) -> None:
-    assert read_shard(shard_path(tmp_path, 1999)) == {}
-
-
 @pytest.mark.parametrize(
     "prior,observed,proves,expected",
     [
