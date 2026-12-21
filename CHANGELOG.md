@@ -10,6 +10,19 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.26.0 - 2026-12-21
+
+### Added
+
+- feat!: return every verb's result in racecar's Stripe form (`093ba2c`)
+- feat: resolve and pin stored messages in wicket itself (`cc77d2f`)
+
+### Changed
+
+- chore: sync racecar 5102162c and move the lexicon to ontology/lexicon (`b517c8d`)
+- chore: sync racecar 0d732a7d (v0.210.0) (`9c14795`)
+- test: delete three tests another test already guards (`62e3762`)
+
 ## 0.25.0 - 2026-12-19
 
 ### Added
