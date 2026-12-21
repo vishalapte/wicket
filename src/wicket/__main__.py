@@ -32,6 +32,8 @@ from __future__ import annotations
 import argparse
 import signal
 import sys
+import tomllib
+from importlib.metadata import version
 from pathlib import Path
 
 from wicket.env import ACCOUNT_ENV_VAR, DEFAULT_THREADS
@@ -194,6 +196,16 @@ def _non_interactive(verb: argparse.ArgumentParser) -> None:
     )
 
 
+def _version() -> str:
+    """The running code's version: its checkout's pyproject.toml when wicket runs from one
+    (an editable install records the number only when installed), else the installed metadata.
+    """
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    if pyproject.is_file():
+        return str(tomllib.loads(pyproject.read_text())["project"]["version"])
+    return version("wicket")
+
+
 def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
     """Build the parser without parsing: the audit and --help both read this."""
     p = NounParser(
@@ -205,6 +217,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         ),
         nodes=commands(),
     )
+    p.add_argument("--version", action="version", version=f"wicket {_version()}")
     sub = p.verbs(subcommands(), dest="phase")
 
     p_catalog = sub.add_parser(
