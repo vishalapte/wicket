@@ -159,6 +159,10 @@ def is_bytecode(name: str) -> bool:
     return name == "__pycache__" or name.endswith((".pyc", ".pyo"))
 
 
+#: git's id for the tree with no entries.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
 def tree_sha(root: Path) -> str:
     """git's tree object id for a directory, computed without git and without writing.
 
@@ -168,7 +172,9 @@ def tree_sha(root: Path) -> str:
 
     Entries sort by name with a directory sorted as `name/` (git's rule). Mode is `100644`
     or `100755` off the execute bit; symlinks and submodules cannot appear in a delivered
-    corpus. Bytecode is left out (`is_bytecode`), as git leaves it out.
+    corpus. Bytecode is left out (`is_bytecode`), as git leaves it out. A directory with
+    nothing left in it is left out too: git never stores an empty tree, so a folder a sync
+    emptied must not change the hash a clean clone computes.
     """
     entries: list[tuple[bytes, bytes, bytes]] = []
     for child in sorted(
@@ -176,9 +182,9 @@ def tree_sha(root: Path) -> str:
         key=lambda p: p.name + ("/" if p.is_dir() else ""),
     ):
         if child.is_dir():
-            entries.append(
-                (b"40000", child.name.encode(), bytes.fromhex(tree_sha(child)))
-            )
+            sub = tree_sha(child)
+            if sub != EMPTY_TREE:
+                entries.append((b"40000", child.name.encode(), bytes.fromhex(sub)))
         else:
             mode = b"100755" if child.stat().st_mode & 0o111 else b"100644"
             entries.append((mode, child.name.encode(), _blob_sha(child)))

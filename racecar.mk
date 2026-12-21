@@ -217,6 +217,9 @@ MACRO_TIER_GLOB ?= */macro/*
 # direct `make test` is unchanged by their existence.
 XDIST_N ?= auto
 PYTEST_EXTRA ?=
+# How many processes `lint` gives pylint (`-j`); 0 is one per core. A repo that must not
+# use every core sets a number.
+LINT_JOBS ?= 0
 # Where each test leg writes its JUnit records (`$(RESULTS_DIR)/$(TEST_LEG).xml`), and the
 # leg's name: `test` for a bare `make test`, `fast`, `slow` or `macro` for the tiers. One file
 # per leg, so `check-full`'s parallel legs never write the same file.
@@ -810,7 +813,7 @@ lint: ## pylint (summary view: count by message code) + no-upward-imports
 	@printf 'lint: running pylint on %s ...\n' '$(call scope_brief,$(LINT_PATHS))'
 	@case '$(LINT_IGNORE_PATHS)$(LINT_IGNORE_PATTERNS)' in *$(_RC_IGNORE_UNREADABLE)*) \
 	  printf 'lint: could not read ignore-paths from %s -- refusing to lint with a partial exclusion list\n' '$(LIB_PYPROJECT)' >&2; exit 1;; esac
-	@out=$$($(RC_PYTHON) -m pylint -j 0 --rcfile $(LIB_PYPROJECT) $(if $(LINT_IGNORE_ALL),--ignore-paths='$(LINT_IGNORE_ALL)') $(if $(LINT_IGNORE_PATTERNS),--ignore-patterns='$(LINT_IGNORE_PATTERNS)') $(LINT_PATHS) 2>&1); status=$$?; \
+	@out=$$($(RC_PYTHON) -m pylint -j $(LINT_JOBS) --rcfile $(LIB_PYPROJECT) $(if $(LINT_IGNORE_ALL),--ignore-paths='$(LINT_IGNORE_ALL)') $(if $(LINT_IGNORE_PATTERNS),--ignore-patterns='$(LINT_IGNORE_PATTERNS)') $(LINT_PATHS) 2>&1); status=$$?; \
 	  if [ -n "$(RC_DJANGO)" ]; then \
 	    printf 'lint: running pylint on %s (django plugin) ...\n' '$(strip $(RC_DJANGO))'; \
 	    djlist=$$(mktemp); $(call _RC_DJANGO_FILES,py) >"$$djlist"; \
@@ -824,7 +827,7 @@ lint: ## pylint (summary view: count by message code) + no-upward-imports
 	  $(PYFILES_GIT) >"$$raw" && $(PYFILES_DELIVERED) <"$$raw" >"$$dlist" || { echo "lint: could not select the delivered files" >&2; rm -f "$$raw" "$$dlist"; exit 1; }; \
 	  if [ -s "$$dlist" ]; then \
 	    printf 'lint: running pylint on the delivered tree under %s ...\n' '$(RACECAR_CANON)'; \
-	    cout=$$($(RC_PYTHON) -c "$(PYLINT_ON_LIST)" "$$dlist" -j 0 --rcfile $(RACECAR_CANON) 2>&1); \
+	    cout=$$($(RC_PYTHON) -c "$(PYLINT_ON_LIST)" "$$dlist" -j $(LINT_JOBS) --rcfile $(RACECAR_CANON) 2>&1); \
 	    status=$$(( status | $$? )); \
 	    out=$$(printf '%s\n%s' "$$out" "$$cout"); \
 	  fi; rm -f "$$raw" "$$dlist"; ) \

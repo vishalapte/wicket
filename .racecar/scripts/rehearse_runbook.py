@@ -7,8 +7,8 @@ where a semantic defect (say, an environment variable scoped to one command that
 shows. A commit runbook tries itself in a throwaway clone (`--dry-run`), so this serves the
 others, such as `/racecar-commit-merge`'s integration script.
 
-    python3 scripts/rehearse_runbook.py /tmp/rc-merge-racecar.sh
-    python3 scripts/rehearse_runbook.py --dry-run /tmp/rc-merge-racecar.sh    # render only
+    .venv/bin/python scripts/rehearse_runbook.py /tmp/rc-merge-racecar.sh
+    .venv/bin/python scripts/rehearse_runbook.py --dry-run /tmp/rc-merge-racecar.sh    # render only
 
 Safety, in three layers:
 

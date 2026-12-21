@@ -6,6 +6,7 @@ summary: "one graph a repo declares: what its nodes are, what an edge means, who
 pnode: [README.md]
 bearing: contract
 required: [node, edge, source, reader]
+fields: {node: string, edge: string, source: string, reader: string}
 ---
 
 # `kind: graph`

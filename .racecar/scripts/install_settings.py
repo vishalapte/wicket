@@ -43,8 +43,8 @@ It imports only the standard library and runs on any `python3` from 3.9, because
 runs before the repo has a venv.
 
 Usage:
-    python3 .racecar/scripts/install_settings.py
-    python3 .racecar/scripts/install_settings.py --dry-run
+    .venv/bin/python .racecar/scripts/install_settings.py
+    .venv/bin/python .racecar/scripts/install_settings.py --dry-run
 
 Complexity: O(n) in the settings and hooks it compares.
 """

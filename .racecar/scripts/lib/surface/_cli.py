@@ -70,7 +70,7 @@ KINDS = ("read", "write", "job")
 
 #: The refusal's last line when a canonical file is missing: `upgrade` writes every one.
 UPGRADE_HINT = (
-    "a canonical file is missing; `python3 .racecar/scripts/surface.py upgrade "
+    "a canonical file is missing; `.venv/bin/python .racecar/scripts/surface.py upgrade "
     "--surface cli` writes it"
 )
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from pathlib import Path, PurePosixPath
 
 from lib.lexicon import _audit
@@ -51,6 +52,7 @@ from lib.lexicon._nodes import (
 from lib.lexicon._terms import instead_disagrees
 from lib.shared import _frontmatter, _markdown
 from lib.shared._files import repo_files
+from lib.shared._node import describe, node_findings
 from lib.shared._root import package_root
 
 #: What a declared noun with no code is told. `racecar.surface` is not delivered, so the
@@ -476,18 +478,26 @@ def check_required(row: Row, g: Graph) -> list[Answer]:
             continue
         # A node not yet defined (`defined: false`, a param racecar stubbed) owes its kind's
         # own fields once a person defines it; `defined` reports it meanwhile.
-        owed = [] if meta.get("defined") is False else spec.get("required") or []
-        missing = [field for field in (*g.base, *owed) if field not in meta]
-        if missing:
-            where = node.relative_to(above) if above in node.parents else node
+        owed = (
+            spec
+            if meta.get("defined") is not False
+            else {k: v for k, v in spec.items() if k != "required"}
+        )
+        problems = node_findings(meta, owed, g.base)
+        where = node.relative_to(above) if above in node.parents else node
+        if problems.missing:
             out.append(
                 Finding(
                     str(where),
-                    f"kind {declared!r} requires {', '.join(missing)} — declared in "
-                    f"{ONTOLOGY_REL.as_posix()} and absent here.",
+                    f"kind {declared!r} requires {', '.join(problems.missing)} — declared "
+                    f"in {ONTOLOGY_REL.as_posix()} and absent here.",
                     "required",
                 )
             )
+        out.extend(
+            Finding(str(where), f"kind {declared!r}: {line}.", "required")
+            for line in describe(problems)
+        )
     faulted = {f.where for f in out}
     kept = [
         str(p)
@@ -838,6 +848,49 @@ def shape_findings(lexicon: Lexicon) -> list[Finding]:
                 flag(
                     directory, "a verb has no subdirectory; a command group is a noun."
                 )
+    return out
+
+
+def ignored_findings(lexicon: Lexicon) -> list[Finding]:
+    """Each file in the repo's own home that its git leaves out of every commit.
+
+    The worktree reads the file and passes; a clone lacks it and fails. Asked of git
+    (`check-ignore`), so a rule from any `.gitignore` counts; a file git already tracks is
+    never named. Empty outside a git repo or without git: nothing can be said, so nothing is.
+    """
+    home = lexicon.own
+    if not home.is_dir():
+        return []
+    files = sorted(
+        str(p.relative_to(lexicon.root))
+        for p in home.rglob("*")
+        if p.is_file() and not any(is_bytecode(part) for part in p.parts)
+    )
+    try:
+        run = subprocess.run(
+            ["git", "-C", str(lexicon.root), "check-ignore", "-v", "--stdin"],
+            input="".join(f"{rel}\n" for rel in files),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return []
+    out: list[Finding] = []
+    for line in run.stdout.splitlines() if run.returncode == 0 else []:
+        rule, _, rel = line.partition("\t")
+        source, number, pattern = rule.split(":", 2)
+        if not rel or pattern.startswith("!"):
+            continue
+        out.append(
+            Finding(
+                rel,
+                f'{source}:{number} "{pattern}" hides it from git, so a '
+                "clone lacks it; add a `!` line to .gitignore that keeps it, as racecar's "
+                "template does for a verb named `build` (`!ontology/lexicon/**/build/`).",
+                "ignored",
+            )
+        )
     return out
 
 

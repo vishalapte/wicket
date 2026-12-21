@@ -6,6 +6,7 @@ summary: "a param a noun or verb takes: shared once in `params/`, or defined in 
 pnode: [README.md]
 bearing: contract
 required: [type]
+fields: {type: enum}
 ---
 
 # `kind: param`

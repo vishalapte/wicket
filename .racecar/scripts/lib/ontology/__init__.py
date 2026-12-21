@@ -10,8 +10,10 @@ One verb, one module, each with a `main` that `scripts/ontology.py` dispatches t
   `_identify`  infer a candidate ontology from a corpus, read-only
   `_derive`    infer it, and write it to `--meta`
   `_check`     score a corpus against the ontology declared at `--meta`
+  `_validate`  hold every stored record under `--data` to its type in `ontology/domain/`
 
-and beneath them `_kinds`: reading a declared ontology, sampling a corpus, scoring the one
+and beneath them `_domain` (read the record types) and `_records` (hold records to them), and
+`_kinds`: reading a declared ontology, sampling a corpus, scoring the one
 against the other, and inferring a proposal. `lib.graph` imports it from there.
 
 Public names are re-exported here so `from lib.ontology import load_ontology` works.

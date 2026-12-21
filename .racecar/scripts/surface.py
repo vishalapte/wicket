@@ -4,10 +4,10 @@
 The command line over the delivered `lib/surface/` package, so any repo that syncs racecar
 builds and conforms its own nouns and verbs with no racecar installed:
 
-    python3 .racecar/scripts/surface.py create --surface cli --noun N --verb V --kind read
-    python3 .racecar/scripts/surface.py check --surface cli
-    python3 .racecar/scripts/surface.py update --surface cli
-    python3 .racecar/scripts/surface.py upgrade --surface cli
+    .venv/bin/python .racecar/scripts/surface.py create --surface cli --noun N --verb V --kind read
+    .venv/bin/python .racecar/scripts/surface.py check --surface cli
+    .venv/bin/python .racecar/scripts/surface.py update --surface cli
+    .venv/bin/python .racecar/scripts/surface.py upgrade --surface cli
 
 Seven verbs, the same seven `python -m racecar.surface` offers: that route builds its parser
 with `parser` below and runs `main`, handing in its own api. `rest` and `mcp` are built by

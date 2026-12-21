@@ -14,9 +14,10 @@ One directory for everything racecar owns in a governed repo. What is under here
 it arrived by `racecar-sync`, it is overwritten by the next one, and an edit to it is work you
 lose rather than a local override. What is outside is yours, and racecar never writes to it.
 
-`scripts/` holds the delivered checkers, flat, each importing nothing but the standard library
-and its siblings here. Run one as a script, `python3 .racecar/scripts/<name>.py`, and Python
-puts this folder on its path, so the siblings import. To import one from your own code, put
+`scripts/` holds the delivered checkers, flat, each importing the standard library, PyYAML
+(installed in the repo's `.venv`) and its siblings here. Run one as a script,
+`.venv/bin/python .racecar/scripts/<name>.py`, and Python puts this folder on its path, so the
+siblings import. To import one from your own code, put
 `.racecar/scripts` on `sys.path` first: loading the file by its path alone does not, and its
 first sibling import fails with `No module named 'lib'`. `ontology/lexicon/` holds the half of the
 lexicon that is the same in every governed repo — the shared `--json` param and the reserved

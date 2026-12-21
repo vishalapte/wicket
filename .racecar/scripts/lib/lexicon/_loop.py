@@ -297,6 +297,7 @@ def checked(g: Graph, *, apply: bool = False) -> Checked:
     # CHANGELOG.md is a record and is never rewritten.
     extra += _checks.command_prose_findings(g, exempt=("CHANGELOG.md",))
     extra += _checks.shape_findings(g.lexicon)
+    extra += _checks.ignored_findings(g.lexicon)
     extra += _checks.unresolved_findings(g.lexicon)
     extra += _checks.check_index(g.lexicon, "params", "type", apply)
     extra += _checks.check_index(g.lexicon, "", "kind", apply)

@@ -94,8 +94,11 @@
 .racecar/scripts/lib/ontology/__init__.py
 .racecar/scripts/lib/ontology/_check.py
 .racecar/scripts/lib/ontology/_derive.py
+.racecar/scripts/lib/ontology/_domain.py
 .racecar/scripts/lib/ontology/_identify.py
 .racecar/scripts/lib/ontology/_kinds.py
+.racecar/scripts/lib/ontology/_records.py
+.racecar/scripts/lib/ontology/_validate.py
 .racecar/scripts/lib/ontology/renderer/__init__.py
 .racecar/scripts/lib/ontology/renderer/text.py
 .racecar/scripts/lib/package/__init__.py
@@ -135,6 +138,7 @@
 .racecar/scripts/lib/shared/_frontmatter.py
 .racecar/scripts/lib/shared/_imports.py
 .racecar/scripts/lib/shared/_markdown.py
+.racecar/scripts/lib/shared/_node.py
 .racecar/scripts/lib/shared/_python.py
 .racecar/scripts/lib/shared/_readme_block.py
 .racecar/scripts/lib/shared/_report.py

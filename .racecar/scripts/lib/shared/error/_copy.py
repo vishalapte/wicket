@@ -27,7 +27,7 @@ REFERENCE = Path(__file__).resolve().parents[3] / "error.json"
 #: Each answer. `no_cli` and `current` are silent; the other three are a WARNING.
 STATES = ("no_cli", "missing", "unreadable", "stale", "current")
 
-_FIX = "Run `python3 .racecar/scripts/surface.py upgrade --surface cli`."
+_FIX = "Run `.venv/bin/python .racecar/scripts/surface.py upgrade --surface cli`."
 
 
 def _replace(error_dir: Path) -> str:

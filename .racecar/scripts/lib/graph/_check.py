@@ -29,6 +29,7 @@ from lib.ontology._kinds import (
 )
 from lib.shared import _markdown
 from lib.shared._as_json import run_json
+from lib.shared._node import describe, node_findings
 from lib.shared._root import find_repo_root
 from lib.topology._walk import load, structural_findings
 
@@ -53,7 +54,7 @@ def _ontology_findings(
             f"{meta}: `kinds` has a cycle in `depends_on` — an ontology's own "
             "dependency graph must be acyclic"
         ]
-    base_required = (spec.get("base") or {}).get("required") or []
+    base = spec.get("base") or {}
     declared = load(data, topology_meta)
 
     findings: list[str] = []
@@ -70,15 +71,13 @@ def _ontology_findings(
                 "does not define"
             )
             continue
-        missing = [
-            field
-            for field in (*base_required, *(spec_for_kind.get("required") or []))
-            if node.get(field) is None
-        ]
-        if missing:
+        problems = node_findings(node, spec_for_kind, base)
+        if problems.missing:
             findings.append(
-                f"{nid}: kind {kind!r} requires {missing} — this node has none of it"
+                f"{nid}: kind {kind!r} requires {list(problems.missing)} — this node has "
+                "none of it"
             )
+        findings.extend(f"{nid}: kind {kind!r}: {line}" for line in describe(problems))
     return findings
 
 

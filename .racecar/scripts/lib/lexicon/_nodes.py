@@ -23,6 +23,7 @@ from lib.lexicon._corpora import (
     lexicon_corpora,
 )
 from lib.shared import _frontmatter, _markdown
+from lib.shared._node import VALUE_TYPES, fields_of, unknown_types
 from lib.shared._root import find_repo_root, package_dir, project_name
 
 # The three exit codes, beside the error. A check decides which one a run earns.
@@ -115,6 +116,9 @@ KIND_SPEC_KEYS = (
     "container",
     "abstract",
     "versioned",
+    "fields",
+    "key",
+    "records",
 )
 
 #: The directory an ontology lives in, and whose name is what marks a graph-shaped one.
@@ -143,6 +147,16 @@ def is_graph(meta: Path, declaration: Path) -> bool:
         and declaration.name == "README.md"
         and any(is_kind_node(p) for p in meta.glob("*.md"))
     )
+
+
+def _refuse_unknown_types(path: Path, spec: Any) -> None:
+    """Refuse a `fields:` map naming a type that is not a value type (`ValueError`)."""
+    bad = unknown_types(fields_of(spec)) if isinstance(spec, dict) else []
+    if bad:
+        raise ValueError(
+            f"{path}: `fields:` names a type that is not a value type ({'; '.join(bad)}); "
+            f"a value type is one of {VALUE_TYPES}"
+        )
 
 
 def kind_nodes(meta: Path) -> tuple[dict[str, dict[str, Any]], dict[str, Path]]:
@@ -174,6 +188,7 @@ def kind_nodes(meta: Path) -> tuple[dict[str, dict[str, Any]], dict[str, Path]]:
                 f"{where[name]} — a kind has one home"
             )
         spec = {k: frontmatter[k] for k in KIND_SPEC_KEYS if k in frontmatter}
+        _refuse_unknown_types(path, spec)
         spec["_pnode"] = frontmatter.get("pnode") or []
         kinds[name] = spec
         where[name] = path
@@ -206,8 +221,9 @@ def inherit(
 ) -> dict[str, dict[str, Any]]:
     """Every kind's spec with its supertypes' folded in, supertype first.
 
-    Only the list-valued spec keys are inherited (`required`, `optional`, `depends_on`);
-    scalar ones such as `abstract` are not. A kind that inherits from itself through
+    The list-valued spec keys are inherited (`required`, `optional`, `depends_on`), and so
+    is `fields`, a map a subtype's own entries override; scalar ones such as `abstract` are
+    not. A kind that inherits from itself through
     `pnode` is refused (`ValueError`).
     """
     supers = _supertypes(kinds, where)
@@ -225,8 +241,11 @@ def inherit(
         state[name] = 1
         own = {k: v for k, v in kinds[name].items() if k != "_pnode"}
         inherited: dict[str, list[Any]] = {}
+        fields: dict[str, Any] = {}
         for parent in supers[name]:
             for key, value in walk(parent).items():
+                if key == "fields" and isinstance(value, dict):
+                    fields.update(value)
                 if not isinstance(value, list):
                     continue
                 acc = inherited.setdefault(key, [])
@@ -234,6 +253,8 @@ def inherit(
         spec = dict(own)
         for key, acc in inherited.items():
             spec[key] = [*acc, *(v for v in (own.get(key) or []) if v not in acc)]
+        if fields:
+            spec["fields"] = {**fields, **(own.get("fields") or {})}
         state[name] = 2
         resolved[name] = spec
         return spec
@@ -251,6 +272,9 @@ def graph_kinds(
     index's own frontmatter. An index carrying a `kinds:` block beside kind nodes is
     refused.
     """
+    _refuse_unknown_types(declaration, declared.get("base") or {})
+    for spec in (declared.get("kinds") or {}).values():
+        _refuse_unknown_types(declaration, spec or {})
     if not is_graph(meta, declaration):
         return None
     kinds, where = kind_nodes(meta)

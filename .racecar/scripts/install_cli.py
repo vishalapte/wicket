@@ -17,10 +17,10 @@ The launcher keeps no table of nouns or verbs. At run time a leading word is a n
 Usage::
 
     cd <repo>
-    python3 .racecar/scripts/install_cli.py                     # this repo's own package
-    python3 .racecar/scripts/install_cli.py <pkg>               # write ~/.local/bin/<pkg>
-    python3 .racecar/scripts/install_cli.py <pkg> --dir DIR     # write DIR/<pkg>
-    python3 .racecar/scripts/install_cli.py <pkg> --dry-run     # say what it would write
+    .venv/bin/python .racecar/scripts/install_cli.py                     # this repo's own package
+    .venv/bin/python .racecar/scripts/install_cli.py <pkg>               # write ~/.local/bin/<pkg>
+    .venv/bin/python .racecar/scripts/install_cli.py <pkg> --dir DIR     # write DIR/<pkg>
+    .venv/bin/python .racecar/scripts/install_cli.py <pkg> --dry-run     # say what it would write
 
 With no `<pkg>`, the package is `[project].name` from pyproject.toml, `-` read as `_`; a repo
 whose package has no `__main__.py` has no CLI, and the run says so and exits 0. A `<pkg>` named
@@ -160,7 +160,7 @@ def _warn_if_not_on_path(directory: Path) -> None:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python3 .racecar/scripts/install_cli.py",
+        prog=".venv/bin/python .racecar/scripts/install_cli.py",
         description="Install this repo's CLI as a native command on PATH.",
     )
     parser.add_argument(

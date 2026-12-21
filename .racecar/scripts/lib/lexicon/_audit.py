@@ -27,6 +27,7 @@ from lib.lexicon._nodes import (
 )
 from lib.shared import _frontmatter
 from lib.shared._files import repo_files
+from lib.shared._node import SCALAR_TYPES
 from lib.shared._root import not_present, package_dir
 
 
@@ -154,8 +155,6 @@ def unreadable_verb_maps(module: Path) -> list[str]:
                 findings.append(f"{_VERBS} has a key that is not a string literal")
     return findings
 
-
-_SCALARS = {"date", "datetime", "string"}
 
 _EXPECTED: dict[str, set[str]] = {
     "boolean": {"bool"},
@@ -464,10 +463,10 @@ def _well_formed(node: Node) -> str | None:
             "added when the name is spelled on a command line; argparse agrees, since "
             "`dest` is `dry_run`."
         )
-    if node.kind not in _EXPECTED and node.kind not in _SCALARS:
+    if node.kind not in SCALAR_TYPES:
         return (
             f"{node.where}: `type: {node.kind}` is not one of "
-            f"{', '.join(sorted(set(_EXPECTED) | _SCALARS))}"
+            f"{', '.join(sorted(SCALAR_TYPES))}"
         )
     return None
 

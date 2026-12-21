@@ -28,7 +28,9 @@ file, are rewritten to the new position.
 
 Everything else under `docs/lexicon` (vocabulary kinds, the `ontology/` and `topology/`
 declarations, a README that is not a noun) is a leftover: it stays where it is, and the
-report names it, with every link that pointed at a deleted file.
+report names it, with every link that pointed at a deleted file. When the only leftovers
+are the `ontology/` and `topology/` declarations, they declare the kinds of nothing, and
+they are deleted with the rest, also in a repo that has already moved everything else.
 
 Without `apply` it writes nothing and returns what it would do. With `apply` it does exactly
 that, and a second run finds nothing to move. A destination that already exists refuses
@@ -74,6 +76,8 @@ from lib.shared._constants import DELIVERY_DIR
 LEGACY_REL = DECLARATIONS_REL
 LEGACY_PARAMS = "param"
 LEGACY_VERBS = "verb"
+#: The legacy folders that declare the kinds of the other files under `docs/lexicon`.
+_DECLARATIONS = ("ontology", "topology")
 
 #: The command a repo runs to move its lexicon, as a person types it.
 MOVE_COMMAND = f"python3 {DELIVERY_DIR}/lexicon.py move"
@@ -490,6 +494,22 @@ def _file(draft: _Draft, found: list[Found]) -> None:
                 draft.verbs.append((dst, chain, dst_rel.parent.name, params, item.rel))
         else:
             draft.leftovers.append(item.rel)
+    if _govern_nothing(draft.leftovers):
+        draft.deleted += draft.leftovers
+        draft.leftovers = []
+
+
+def _govern_nothing(leftovers: list[str]) -> bool:
+    """Whether every leftover is a legacy `ontology/` or `topology/` declaration.
+
+    They declare the kinds of the files beside them; with every other file gone they
+    govern nothing, so they go too.
+    """
+    old = LEGACY_REL.as_posix()
+    return all(
+        PurePosixPath(rel).relative_to(old).parts[0] in _DECLARATIONS
+        for rel in leftovers
+    )
 
 
 def _params(draft: _Draft) -> None:
@@ -604,7 +624,10 @@ def plan(root: Path) -> Plan:
     """What moving `docs/lexicon` to `ontology/lexicon` would do, writing nothing."""
     found = _walk(root)
     if not any(f.role != "leftover" for f in found):
-        return Plan([], {}, [], [], [], {}, [f.rel for f in found])
+        rest = [f.rel for f in found]
+        if _govern_nothing(rest):
+            return Plan([], {}, [], [], rest, {}, [])
+        return Plan([], {}, [], [], [], {}, rest)
     draft = _Draft(root)
     _file(draft, found)
     _params(draft)

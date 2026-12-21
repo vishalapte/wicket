@@ -16,7 +16,7 @@ Part of `lib.package`: the `audit` verb (`_audit.run`) reads this, and nothing h
 prints. The report is `renderer.text.audit`'s.
 
 Usage:
-    python3 .racecar/scripts/package.py audit       # the delivered route
+    .venv/bin/python .racecar/scripts/package.py audit       # the delivered route
     python -m racecar.package audit                  # since the hooks landed
     python -m racecar.package audit --since v1.0.0    # since a ref
     python -m racecar.package audit --all --strict     # whole log, gating

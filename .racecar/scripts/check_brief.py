@@ -1094,7 +1094,7 @@ def check_frontmatter_paths(
 # the member's file, or the `summary:` the lexicon node for a CLI verb declares.
 
 INVENTORY_SUFFIX = "-INVENTORY.md"
-REGENERATE = "python3 .racecar/scripts/check_brief.py --apply"
+REGENERATE = ".venv/bin/python .racecar/scripts/check_brief.py --apply"
 GENERATED_LINE = f"<!-- GENERATED — DO NOT EDIT. Regenerate:  {REGENERATE} -->"
 _LEXICON_COLUMNS = {"summary"}
 _EMPTY_CELL = "—"

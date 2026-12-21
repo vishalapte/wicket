@@ -19,7 +19,7 @@ This checker never fails: it reports, and the owner decides (OWNERSHIP.md).
 Abstains when the repo declares no `[project].description`.
 
 Usage:
-    python3 scripts/check_description.py
+    .venv/bin/python scripts/check_description.py
 
 Complexity: O(n)
 """

@@ -25,7 +25,7 @@ here-doc Python that writes, a redirect into the repo, and `bump_version.py` wit
 `--check`. Git's own index and worktree restores (`add`, `reset`, `checkout`, `stash`) are
 not mutations here.
 
-    python3 scripts/check_runbook.py /tmp/rc-issue-racecar-19.sh
+    .venv/bin/python scripts/check_runbook.py /tmp/rc-issue-racecar-19.sh
 
 Complexity: O(n), n = lines in the runbook script
 """

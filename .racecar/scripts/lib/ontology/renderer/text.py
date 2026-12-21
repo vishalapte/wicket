@@ -14,6 +14,7 @@ from lib import not_a_command
 
 if TYPE_CHECKING:
     from lib.ontology._kinds import Checked, Proposal
+    from lib.ontology._records import Report
 
 
 def proposal(record: Proposal) -> str:
@@ -46,6 +47,27 @@ def check(record: Checked, domains: list[str] | None) -> str:
         f"check: {record.total} sources{where}: no declared ontology fits "
         f"({100 * record.unmapped_fraction:.0f}% unmapped)"
     )
+
+
+def validate(report: Report) -> str:
+    """`validate`: one line per finding, Majors first, then the counts and the result."""
+    if not report.types:
+        return "validate: nothing to validate — no type under ontology/domain/"
+    order = {"Major": 0, "Minor": 1}
+    lines = [
+        f"  {f.severity:5}  {f.where}: {f.message}"
+        for f in sorted(
+            report.findings, key=lambda f: (order.get(f.severity, 2), f.where)
+        )
+    ]
+    lines += [f"  info   {line}" for line in report.shadowed]
+    minors = len(report.findings) - report.majors
+    result = "fail" if report.majors else "pass"
+    lines.append(
+        f"validate: {report.records} record(s) against {report.types} type(s); "
+        f"{report.majors} Major, {minors} Minor: {result}"
+    )
+    return "\n".join(lines)
 
 
 def refusal(label: str, err: object) -> str:

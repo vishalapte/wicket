@@ -112,7 +112,7 @@ class Graph(NamedTuple):
     selected: tuple[str, ...]
     pkg: Path | None
     kinds: dict[str, Any]
-    base: tuple[str, ...]
+    base: dict[str, Any]
     cli: dict[str, set[str]]
     api: dict[str, frozenset[str]]
     addressable: frozenset[tuple[str, ...]]
@@ -388,13 +388,14 @@ def graph(root: Path, lexicon: Lexicon, selected: list[str]) -> Graph:
     )
 
 
-def _base(lexicon: Lexicon) -> tuple[str, ...]:
-    """The fields the declared ontology's `base` demands of every lexicon node, less the
-    field it partitions on (`domain`): a lexicon node's root folder states its domain, so it
-    carries no such line."""
-    declared = _frontmatter.load(ontology_path(lexicon)).get("base") or {}
+def _base(lexicon: Lexicon) -> dict[str, Any]:
+    """The declared ontology's `base`, what it demands of every lexicon node, less the field
+    it partitions on (`domain`): a lexicon node's root folder states its domain, so it carries
+    no such line."""
+    declared = dict(_frontmatter.load(ontology_path(lexicon)).get("base") or {})
     partition = partition_field(lexicon)
-    return tuple(f for f in declared.get("required") or [] if f != partition)
+    declared["required"] = [f for f in declared.get("required") or [] if f != partition]
+    return declared
 
 
 def word_node(g: Graph, word: str) -> str | None:

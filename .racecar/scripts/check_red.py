@@ -41,10 +41,11 @@ of the trunk (`RC_TRUNK`) and HEAD.
 Each test the change adds or changes is graded on its own, by the run's per-test records:
 it must fail in the pre-fix tree. When code beside the tests changed too (a constant, a fixture,
 a helper), or the file is not Python and changed in more than new tests, the file is also graded
-whole: some test in it must fail. A test that pins behaviour which already exists carries the
-`pins-existing` mark, whose form and rules have one home, shared/RESULT.md A3; this checker
-prints each mark's reason. A run with no per-test records grades each file whole and reads no
-mark.
+whole: some test in it must fail, unless every test the change adds or changes there is
+marked, which makes the code beside them part of the same refactor. A test that pins
+behaviour which already exists carries the `pins-existing` mark, whose form and rules have
+one home, shared/RESULT.md A3; this checker prints each mark's reason. A run with no per-test
+records grades each file whole and reads no mark.
 
 Exit codes:
   - 0 (pass): every test the change adds or changes failed in the pre-fix tree, as it must,

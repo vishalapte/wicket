@@ -298,7 +298,7 @@ def section_text(
     for short, subject in commits:
         kind, _ = _commits.parse_type(subject)
         name = next((n for n, kinds in _HEADINGS if kind in kinds), "Changed")
-        groups[name].append(f"- {subject} ({short})")
+        groups[name].append(f"- {subject} (`{short}`)")
     parts = [f"## {version} - {date}"]
     if folded.strip():
         parts.append(folded.strip("\n"))

@@ -15,7 +15,7 @@ from lib.graph._readers import Graph
 GRAPHS_BEGIN = "<!-- BEGIN graphs (generated) -->"
 GRAPHS_END = "<!-- END graphs -->"
 
-REGENERATE = "python3 .racecar/scripts/graph.py generate --docs --apply"
+REGENERATE = ".venv/bin/python .racecar/scripts/graph.py generate --docs --apply"
 """The one command that refreshes this section. Named in every staleness error."""
 
 ARROW = "──>"

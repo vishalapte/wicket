@@ -31,8 +31,8 @@ prunes what the day's amends left.
 Delivered by racecar with ``.racecar/scripts/cron/snapshot.sh``, which runs it under ``make cron``.
 
 Usage:
-    python3 .racecar/scripts/snapshot.py --repo NAME [--apply] [--today YYYY-MM-DD]
-    python3 .racecar/scripts/snapshot.py --config PATH [--apply] [--today YYYY-MM-DD]
+    .venv/bin/python .racecar/scripts/snapshot.py --repo NAME [--apply] [--today YYYY-MM-DD]
+    .venv/bin/python .racecar/scripts/snapshot.py --config PATH [--apply] [--today YYYY-MM-DD]
 
 Without ``--apply`` it prints what it would do and changes nothing, the index included.
 
