@@ -10,7 +10,6 @@
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 LOG="$HOME/.local/state/wicket/cron.log"
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p "$(dirname "$LOG")"
 cd "$REPO"
 status=0

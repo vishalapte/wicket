@@ -6,7 +6,6 @@
 # stderr go to /dev/null. One account's failed fetch or ingest does not stop the next
 # account; the script exits 1 when any step failed, else 0.
 
-export SSL_CERT_FILE=/etc/ssl/cert.pem
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1  # the repo this script sits in
 WICKET_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/wicket/log/wicket.log"
 
@@ -37,11 +36,15 @@ log() {  # log ACCOUNT|- EVENT [KEY VALUE]...; an empty value is left out
 log - cron.run verb "halt clear" args "--all --min 720"
 .venv/bin/python -m wicket.halt clear --all --min 720 >/dev/null 2>&1
 log - cron.exit verb "halt clear" code $?
+# macOS keeps the machine awake through each fetch; a system without caffeinate (Linux) runs
+# it as is.
+awake=""
+[ -x /usr/bin/caffeinate ] && awake="/usr/bin/caffeinate -i"
 failed=0
 for f in "$HOME"/.config/wicket/accounts/*/imap.json; do
   d=$(dirname "$f"); a=${d##*/}
   log "$a" cron.run verb fetch args "$*"
-  /usr/bin/caffeinate -i .venv/bin/python -m wicket fetch --mail-account "$a" --non-interactive "$@" >/dev/null 2>&1
+  $awake .venv/bin/python -m wicket fetch --mail-account "$a" --non-interactive "$@" >/dev/null 2>&1
   code=$?
   log "$a" cron.exit verb fetch code $code
   [ $code -eq 0 ] || failed=1
