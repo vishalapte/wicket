@@ -33,6 +33,7 @@ from typing import Any
 
 from lib import not_a_command
 from lib.shared import _spec
+from lib.shared._cores import cores
 from lib.shared._python import repo_python
 
 from ._faces import acting_on, default_api
@@ -46,7 +47,6 @@ _NEEDS = ": needs "
 
 #: Seconds one command may run before it counts as returning nothing.
 TIMEOUT = 300
-_WORKERS = 4
 
 
 def _pair(module: str, verb: str, package: str) -> tuple[str, str]:
@@ -146,7 +146,7 @@ def probed(root: Path, noun: str | None = None) -> list[dict[str, Any]]:
     runnable = [
         pair for pair, run in listed if run and pair != ("surface", "check-json")
     ]
-    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=cores()) as pool:
         found = dict(
             zip(
                 runnable, pool.map(lambda p: _probe(root, python, package, p), runnable)

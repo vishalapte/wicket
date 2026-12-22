@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Commit each folder named in the owner's snapshot settings, one commit per local day.
+"""Commit each folder named in the owner's snapshot settings, one commit per UTC day.
 
 The settings are ``~/.config/<repo>/snapshot``, one ``key = value`` per line::
 
-    schedule = 0 * * * *          (when `make cron` runs the snapshot job)
+    schedule = 0 * * * *          (when `make cron` runs the snapshot job, once `snapshot = on`
+                                  in ~/.config/<repo>/cronjobs switches it on)
     location = ~/.data/<repo>     (a folder to snapshot; one line per folder)
     location = ~/.data/entity/*   (a glob: every matching folder that holds .git)
 
@@ -19,7 +20,7 @@ For each location, a run stages every change (the repository's ignore rules, its
 newest commit is this job's own commit for today, the run replaces it (an amend), so a day
 ends as one commit holding its last state; otherwise it starts a new commit on top, or the
 first commit of a repository that has none. The job's commit is ``data: records as of
-YYYY-MM-DD`` with the trailer ``Snapshot: hourly``: the trailer, not the subject, marks it,
+YYYY-MM-DD UTC`` with the trailer ``Snapshot: hourly``: the trailer, not the subject, marks it,
 so the owner's own commit with the same subject is never rewritten, and neither is a commit
 a remote branch already holds. A commit is unsigned and dated at the run. Nothing changed:
 no commit. A day's edits all undone: its commit is dropped. HEAD moved by someone else
@@ -49,10 +50,12 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
-SUBJECT = "data: records as of {day}"
+from lib.shared._job_settings import read_settings
+
+SUBJECT = "data: records as of {day} UTC"
 TRAILER_KEY = "Snapshot"
 TRAILER_VALUE = "hourly"
 # The files git leaves in its directory while an operation is half done.
@@ -91,19 +94,11 @@ def settings(path: Path) -> tuple[str, list[Path]]:
     """The ``schedule`` and every ``location`` in the settings file at ``path``."""
     if not path.is_file():
         raise Refused(f"no settings file {path}")
-    schedule, locations = "", []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        key, sep, value = line.partition("=")
-        key, value = key.strip(), value.strip()
-        if not sep or key.startswith("#"):
-            continue
-        if key == "schedule":
-            schedule = value
-        elif key == "location" and value:
-            locations.append(Path(os.path.expanduser(value)))
+    found = read_settings(path)
+    locations = [Path(os.path.expanduser(v)) for v in found.get("location", [])]
     if not locations:
         raise Refused(f"{path} names no location")
-    return schedule, locations
+    return (found.get("schedule") or [""])[-1], locations
 
 
 def expand(location: Path) -> tuple[list[Path], list[Path]]:
@@ -266,11 +261,13 @@ def main(argv: list[str] | None = None) -> int:
         "--today",
         type=date.fromisoformat,
         default=None,
-        help="the local date (for tests)",
+        help="the UTC date (for tests)",
     )
     args = parser.parse_args(argv)
     path = args.config or Path.home() / ".config" / args.repo / "snapshot"
-    today = args.today or date.today()
+    # UTC, not the machine's local date: a machine that changes time zone would
+    # otherwise go back a day and start a second commit for a day it already has.
+    today = args.today or datetime.now(timezone.utc).date()
     try:
         _, locations = settings(path)
     except Refused as exc:

@@ -23,6 +23,7 @@ does.
   `_returns`       a function's return type as JSON Schema, and whether a value conforms
   `_result_form`   a function's declared result, read against the Stripe form
   `_python`        which Python runs a repo's own code: its virtualenv's, where it has one
+  `_job_settings`  the settings file of a delivered cron job, read the one way
   `error/`         the error packet: its schema as data, its types, and `packet()`
 
 Each is a leaf: it imports only the standard library, except that any may import `_root` or

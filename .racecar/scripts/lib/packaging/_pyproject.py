@@ -24,28 +24,6 @@ from ._findings import Finding
 from ._severity import MAJOR, MINOR
 
 
-def check_dev_pins(dev: list[Any], label: str) -> list[Finding]:
-    """A Finding for each bounded canon dev tool the repo carries without its bound."""
-    # A tool is pinned when its spec says more than its name; `types-PyYAML` only differs
-    # from its lowercased name in case.
-    pinned = {_dist_name(t): t for t in CANON_DEV_TOOLS if _dist_name(t) != t.lower()}
-    out: list[Finding] = []
-    for d in dev:
-        if not isinstance(d, str) or _dist_name(d) not in pinned:
-            continue
-        want = pinned[_dist_name(d)]
-        if d.replace(" ", "") != want.replace(" ", ""):
-            out.append(
-                Finding(
-                    MINOR,
-                    label,
-                    "[dependency-groups].dev",
-                    f"`{d}`: racecar requires `{want}`; PACKAGING.md §6 says why",
-                )
-            )
-    return out
-
-
 def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-statements
     root: Path, pyproject_path: Path
 ) -> tuple[list[Finding], dict[str, Any] | None]:
@@ -163,7 +141,6 @@ def check_library_pyproject(  # pylint: disable=too-many-locals,too-many-stateme
                     "standards change in PACKAGING.md §6 or remove",
                 )
             )
-        findings += check_dev_pins(dev, label)
 
     # Django shapes must carry djhtml in [dependency-groups].django (PACKAGING.md §6),
     # keyed on `django_roots` and compared on distribution name.
@@ -341,14 +318,15 @@ PYLINT_MAIN_SECTIONS = ("MAIN", "MASTER")
 # The one plugin that cannot be loaded globally under racecar's lint recipe, and why.
 PARALLEL_HOSTILE_PLUGINS = {
     "pylint_pytest": (
-        "cannot survive the canonical `pylint -j 0` library pass in racecar.mk: "
+        "cannot survive the canonical parallel `pylint -j $(LINT_JOBS)` library pass in "
+        "racecar.mk (the core budget, above 1 on a machine with 8 or more cores): "
         "FixtureChecker.open() saves the already-patched VariablesChecker.add_message "
         "into _original_add_message and patches again, and parallel mode calls open() "
         "once per job per worker with no matching close(). The chain reaches ~980 frames "
         "and every job dies with RecursionError, which pylint reports as an astroid "
-        "failure naming an innocent file. racecar.mk already passes this plugin on the "
-        "one invocation that needs it -- the serial test-profile run -- so remove it "
-        "here (`load-plugins = []`) and the suites stay graded."
+        "failure naming an innocent file. racecar uses no pytest plugin for pylint: "
+        "name each fixture apart from its parameter (`@pytest.fixture(name=...)`), "
+        "then remove it here (`load-plugins = []`)."
     ),
 }
 
@@ -356,8 +334,9 @@ PARALLEL_HOSTILE_PLUGINS = {
 def check_pylint_plugin_canon(data: dict[str, Any], label: str) -> list[Finding]:
     """Flag a globally loaded pylint plugin that racecar's own lint recipe cannot run.
 
-    Loaded globally, the plugin meets the canonical lint's `-j 0`, and `make lint` fails
-    with a RecursionError on a correct file. A Major.
+    Loaded globally, the plugin meets the canonical lint's parallel `pylint -j $(LINT_JOBS)`
+    (the core budget, above 1 on a machine with 8 or more cores), and `make lint` fails with
+    a RecursionError on a correct file. A Major.
     """
     pylint_cfg = (data.get("tool", {}) or {}).get("pylint", {}) or {}
     findings: list[Finding] = []

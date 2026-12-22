@@ -541,8 +541,10 @@ def test_a_rejected_search_halts_the_pass(tmp_path: Path) -> None:
 # --- the api and the face -------------------------------------------------------
 
 
+# racecar: pins-existing a side-effect fixture moved to usefixtures; the test is unchanged
+@pytest.mark.usefixtures("mail")
 def test_the_api_runs_years_with_no_filter_and_logs_counts_only(
-    mail: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     this = datetime.now().year  # the api runs on the real clock
     years = Years(monkeypatch, {this: [3]})
@@ -689,9 +691,9 @@ def test_last_refuses_anything_but_n_days_months_or_years(
     assert seen == []
 
 
+# racecar: pins-existing a side-effect fixture moved to usefixtures; the test is unchanged
+@pytest.mark.usefixtures("mail")
 def test_catalog_maps_a_timeout_to_a_throttle_halt_and_exits_2(
-    mail: Path,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -714,7 +716,9 @@ def test_catalog_maps_a_timeout_to_a_throttle_halt_and_exits_2(
     assert f"python -m wicket.halt clear --mail-account {ME}" in err
 
 
-def test_catalog_opens_no_year_past_the_stop(mail: Path, tmp_path: Path) -> None:
+# racecar: pins-existing a side-effect fixture moved to usefixtures; the test is unchanged
+@pytest.mark.usefixtures("mail")
+def test_catalog_opens_no_year_past_the_stop(tmp_path: Path) -> None:
 
     auth.write_halt(_creds(tmp_path), "an earlier year")
     # Refused, not "could not reach": the autouse fake would raise OSError on connect.

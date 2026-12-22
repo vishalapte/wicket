@@ -24,17 +24,15 @@ wicket = "wicket.__main__:main"
 dev = [
     "black",
     "isort",
-    "pylint==4.0.9",              # pinned: the version racecar lints its delivered files under
-    "pylint-pytest",
+    "pylint",
     "mypy",
-    "pytest<9.2",                 # held below 9.2: pylint-pytest reads a private that 9.2 renamed
+    "pytest",
     "pytest-cov",
     "pytest-xdist",
     "pip-audit",
     "import-linter",
     "pre-commit",
     "pyyaml",
-    "types-PyYAML",
     "validate-pyproject",
 ]
 
@@ -98,13 +96,8 @@ ignore-docstrings = true
 
 [tool.pylint.MAIN]
 py-version = "3.12"
-# Canon is the empty list, and it is load-bearing rather than cosmetic:
-# pylint_pytest's FixtureChecker re-patches VariablesChecker.add_message on every
-# open(), and racecar.mk's canonical `pylint -j 0` library pass calls open() once
-# per job per worker with no matching close(), so the chain recurses until every
-# job dies with an AstroidError naming an innocent file. racecar.mk already loads
-# the plugin on the one pass that needs it — the serial test-profile run — so the
-# suites stay graded with this empty.
+# No pylint plugin for pytest: each fixture is named apart from the parameter that
+# receives it, so plain pylint has nothing to misread (racecar.mk `lint-tests`).
 load-plugins = []
 
 [tool.pylint.MASTER]

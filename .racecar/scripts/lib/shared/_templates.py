@@ -8,6 +8,7 @@ overlays the manifest-interpolated files (settings base, urlconf includes, per-v
 adapters) on top -- so the template directory is a literal picture of what gets generated.
 """
 
+import importlib
 import importlib.util
 import subprocess
 import sys
@@ -74,7 +75,7 @@ def format_python(dest: Path, paths: list[Path]) -> list[str]:
     formatter-clean for every name. Returns the formatters that are not installed and so did
     not run; the caller says so.
     """
-    files = [str(path) for path in paths if path.suffix == ".py"]
+    files = [str(dest / path) for path in paths if path.suffix == ".py"]
     skipped: list[str] = []
     if not files:
         return skipped
@@ -82,19 +83,43 @@ def format_python(dest: Path, paths: list[Path]) -> list[str]:
     # The repo's own venv holds its isort and black, not the `python3` running this script.
     python = repo_python(dest)
     for tool, args in (
-        ("isort", ["--settings-path", config]),
+        ("isort", ["--quiet", "--settings-path", config]),
         ("black", ["--quiet", "--config", config]),
     ):
         if not _has(python, tool):
             skipped.append(tool)
-            continue
-        subprocess.run(
-            [python, "-m", tool, *args, *files],
-            cwd=dest,
-            check=True,
-            capture_output=True,
-        )
+        elif python == sys.executable:
+            _run_here(tool, [*args, *files])
+        else:
+            subprocess.run(
+                [python, "-m", tool, *args, *files],
+                cwd=dest,
+                check=True,
+                capture_output=True,
+            )
     return skipped
+
+
+def _run_here(tool: str, argv: list[str]) -> None:
+    """Run `tool`'s own command line in this process, as `python -m tool argv` would.
+
+    Taken when the repo's python is the one running this, so the formatters are the same
+    versions either way; a scaffold then pays no interpreter start per formatter.
+    """
+    code: object = 0
+    try:
+        if tool == "isort":
+            isort_main = importlib.import_module("isort.main")
+            isort_main.main(argv)
+        else:
+            black = importlib.import_module("black")
+            code = black.main(argv, standalone_mode=False)
+    except SystemExit as stop:
+        code = stop.code
+    if code not in (0, None):
+        raise subprocess.CalledProcessError(
+            code if isinstance(code, int) else 1, [tool, *argv]
+        )
 
 
 def _has(python: str, tool: str) -> bool:

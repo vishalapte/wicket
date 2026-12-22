@@ -16,6 +16,10 @@
 # include; racecar.mk uses ?= so this := wins).
 PKG := src/wicket
 
+# Old-style fixtures (redefined-outer-name, unused-argument) fail lint-tests here: every
+# fixture is named apart from the parameter that receives it. Empty overrides racecar.mk's ?=.
+TEST_LINT_ADVISORY :=
+
 include racecar.mk
 
 # --- project-specific targets ---

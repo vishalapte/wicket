@@ -70,7 +70,9 @@ def test_a_domain_already_folded_elsewhere_is_refused_as_the_requests_fault(
     assert _file(root) == before
 
 
-def test_an_invalid_domain_is_refused(root: Path) -> None:
+# racecar: pins-existing a side-effect fixture moved to usefixtures; the test is unchanged
+@pytest.mark.usefixtures("root")
+def test_an_invalid_domain_is_refused() -> None:
     with pytest.raises(ApiError, match="invalid alias domain"):
         api.update_alias("delta.com", add=["not a domain"], apply=True)
 

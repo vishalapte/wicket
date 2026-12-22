@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from lib.shared._cores import cores
 from lib.shared._python import repo_python
 from lib.shared._root import package_root
 
@@ -57,7 +58,6 @@ from ._error import SurfaceError
 from ._form import _lexicon, audit_tree, package_of
 from ._invocations import Invocation, declared_half, parser_half
 
-_WORKERS = 4
 #: An environment variable that may carry a credential, by name; matched broadly on purpose.
 _CREDENTIAL = re.compile(
     r"TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY|AUTH"
@@ -379,7 +379,7 @@ def compare(
             and (noun is None or line.noun == noun)
         ]
         with tempfile.TemporaryDirectory(prefix="rc-transcript-run-") as scratch:
-            with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+            with ThreadPoolExecutor(max_workers=cores()) as pool:
                 results = list(
                     pool.map(
                         lambda pair: _both(

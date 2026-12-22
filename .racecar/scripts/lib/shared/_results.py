@@ -135,6 +135,7 @@ def vacuous_tests(
     records: list[TestResult],
     changed: dict[str, tuple[set[str], bool] | None],
     pins: dict[str, set[str]],
+    beside: frozenset[str] = frozenset(),
 ) -> tuple[list[str], list[str]]:
     """(tests added or changed that PASSED in the pre-fix tree, files to grade whole).
 
@@ -142,7 +143,8 @@ def vacuous_tests(
     file whose tests cannot be named, or whose code beside its tests changed, is also graded
     whole, by `vacuous_files`: some test in it must fail. When every test the change adds
     or changes in that file is pinned, the code beside them is part of the same refactor,
-    and the file is not graded whole.
+    and the file is not graded whole. Nor is a file in `beside`, whose changed fixtures and
+    helpers carry the mark themselves.
     """
     passed: list[str] = []
     whole: list[str] = []
@@ -152,7 +154,7 @@ def vacuous_tests(
             whole.append(rel)
             continue
         names, rest = found
-        if rest and not (names and names <= pins.get(rel, set())):
+        if rest and rel not in beside and not (names and names <= pins.get(rel, set())):
             whole.append(rel)
         for name in sorted(names - pins.get(rel, set())):
             mine = [

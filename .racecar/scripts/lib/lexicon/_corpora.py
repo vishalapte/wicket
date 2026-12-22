@@ -32,6 +32,7 @@ import hashlib
 import re
 import sys
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -306,6 +307,20 @@ class Lexicon:
     declarations: tuple[Corpus, ...] = ()
     """The homes the kind declarations are read from (`declaration_homes`), in precedence
     order."""
+
+    @cached_property
+    def tops(self) -> dict[str, frozenset[str]]:
+        """Each home's top-level folders, by origin: every entry's first directory, read once.
+
+        A pure function of `entries`, which never change, so it is computed on first use and
+        kept with the value.
+        """
+        found: dict[str, set[str]] = {}
+        for entry in self.entries:
+            parts = entry.parts
+            if parts:
+                found.setdefault(entry.origin, set()).add(parts[0])
+        return {origin: frozenset(names) for origin, names in found.items()}
 
     def path(self, entry: Entry) -> Path:
         """Where `entry`'s file is on disk."""

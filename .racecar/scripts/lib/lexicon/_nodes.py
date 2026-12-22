@@ -354,9 +354,10 @@ def roots(lexicon: Lexicon, origins: frozenset[str] = OWN_ONLY) -> list[str]:
     """The root nouns the homes of `origins` hold: every child folder but `params/`."""
     return sorted(
         {
-            entry.parts[0]
-            for entry in lexicon.entries
-            if entry.origin in origins and entry.parts and entry.parts[0] != PARAMS_DIR
+            name
+            for origin in origins
+            for name in lexicon.tops.get(origin, frozenset())
+            if name != PARAMS_DIR
         }
     )
 

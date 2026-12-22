@@ -102,6 +102,18 @@ dicts for multiple) to stdout.
 
 Exits 0 if clean, 1 if any violation is found.
 
+# One audit per package per gate run
+
+`make check` and `make check-full` read the CLI tree through several processes: this
+script, `lexicon.py check` and `surface.py generate --docs`. The gate sets `RC_CLI_AUDIT` to
+one temporary file for the run, and `audit_cli_tree` keeps each tree there under the
+package's resolved directory: the first reader audits, every later one reads. With the
+variable unset, as in a hand run or a test, every audit is made afresh. A store that cannot
+be read is a miss, and one that cannot be written is skipped.
+
+The probes' thread pool takes the core budget (`lib/shared/_cores.py`), and each probe runs
+with `RC_CORES=1` and without `RC_CLI_AUDIT`.
+
 Complexity: O(V+E) DFS over the CLI package/module tree, amortized by import memoization
 """
 
@@ -113,6 +125,7 @@ import argparse
 import ast
 import contextlib
 import importlib
+import importlib.util
 import inspect
 import json
 import os
@@ -125,14 +138,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
 
-from lib.shared import _severity
+from lib.shared import _cores, _severity
 from lib.shared._root import package_dir
 
-# Default thread-pool size for parallel subprocess probes. Each probe is a
-# cold `python -m <pkg> ...` spawn that spends most of its wall time blocked
-# in the kernel, so we oversubscribe relative to CPU count. Capped at 32 to
-# avoid FD-table pressure on large trees.
-_DEFAULT_MAX_WORKERS = min(32, (os.cpu_count() or 4) * 4)
+#: Names the file one gate run keeps its CLI audits in (module docstring).
+STORE_ENV = "RC_CLI_AUDIT"
 
 _LINE_RE = re.compile(r"^\s+python -m (?P<path>\S+)\s{2,}(?P<desc>.+?)\s*$")
 
@@ -518,6 +528,10 @@ def _run(
     env = os.environ.copy()
     env["HOME"] = str(sandbox / "home")
     env["TMPDIR"] = str(sandbox / "tmp")
+    # A probe is one of many running at once, so it gets one core; and it is not part of
+    # the gate run, so it gets no store.
+    env[_cores.ENV] = "1"
+    env.pop(STORE_ENV, None)
     try:
         return subprocess.run(
             [sys.executable, "-m", pkg, *args],
@@ -1267,6 +1281,57 @@ def _audit_package(pkg: str, *, orphan: bool, seen: set[str]) -> Node:
 # ---------- public API --------------------------------------------------- #
 
 
+def _package_key(root: str) -> str | None:
+    """The directory package `root` imports from, resolved, which keys it in the store.
+
+    None for a namespace package, a module, or a name that does not resolve: each is
+    audited afresh rather than stored under a key that names no one directory.
+    """
+    try:
+        spec = importlib.util.find_spec(root)
+    # `find_spec` imports a dotted name's parents, which runs the repo's own code; a
+    # failure there is the audit's to report, not the store's.
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    origin = spec.origin if spec is not None else None
+    if origin is None or Path(origin).name != "__init__.py":
+        return None
+    return str(Path(origin).resolve().parent)
+
+
+def _read_store(path: Path) -> dict[str, Any]:
+    """The run's stored trees by package directory; a missing, unreadable or malformed
+    store is empty."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_store(path: Path, key: str, tree: Node) -> None:
+    """Merge `tree` into the store under `key`, replacing the file atomically.
+
+    A reader sees the old store or the new one, never half of one. A write that fails is
+    dropped: the next reader audits afresh, which is what it did before the store existed.
+    """
+    data = _read_store(path)
+    data[key] = tree
+    try:
+        handle, scratch = tempfile.mkstemp(
+            dir=path.parent, prefix=f"{path.name}.", suffix=".tmp"
+        )
+    except OSError:
+        return
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(data, out)
+        os.replace(scratch, path)
+    except (OSError, TypeError, ValueError):
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+
+
 def audit_cli_tree(root: str, *, max_workers: int | None = None) -> Node:
     """Walk the CLI tree rooted at `root` and return the enriched audit
     as a nested dict.
@@ -1277,9 +1342,26 @@ def audit_cli_tree(root: str, *, max_workers: int | None = None) -> Node:
     See `_enrich` and the module docstring for the schema. The returned
     Node is JSON-serialisable.
 
-    `max_workers` caps concurrency for the subprocess fan-out; defaults
-    to `_DEFAULT_MAX_WORKERS`. Pass `1` to force sequential probes (useful
-    when debugging).
+    Under a gate run (`RC_CLI_AUDIT` set) a package already audited in the run is read
+    from the store, and a new audit is stored there (module docstring).
+    """
+    store = os.environ.get(STORE_ENV)
+    key = _package_key(root) if store else None
+    if store and key:
+        held = _read_store(Path(store)).get(key)
+        if isinstance(held, dict):
+            return held
+    tree = _walk(root, max_workers)
+    if store and key:
+        _write_store(Path(store), key, tree)
+    return tree
+
+
+def _walk(root: str, max_workers: int | None) -> Node:
+    """One audit of the tree rooted at `root`.
+
+    `max_workers` caps concurrency for the subprocess fan-out; it defaults to the core
+    budget, `_cores.cores()`. Pass `1` to force sequential probes (useful when debugging).
 
     The fan-out submits every `_Probe` to one pool, then `_resolve_probes` puts each
     result back in its tree position by identity once every future has settled.
@@ -1287,7 +1369,7 @@ def audit_cli_tree(root: str, *, max_workers: int | None = None) -> Node:
     tree = _audit_package(root, orphan=False, seen=set())
     probes = _collect_probes(tree)
     if probes:
-        workers = max_workers if max_workers is not None else _DEFAULT_MAX_WORKERS
+        workers = max_workers if max_workers is not None else _cores.cores()
         # Cap at probe count — no point spinning up idle threads.
         workers = max(1, min(workers, len(probes)))
         with ThreadPoolExecutor(max_workers=workers) as ex:
@@ -1539,8 +1621,8 @@ def main(argv: list[str]) -> int:
         type=int,
         default=None,
         help=(
-            "Max threads for the subprocess fan-out. "
-            f"Defaults to {_DEFAULT_MAX_WORKERS} (min(32, cpus*4)). "
+            "Max threads for the subprocess fan-out. Defaults to the core budget: "
+            f"{_cores.ENV}, else max(1, min(cpus // {_cores.SHARE}, {_cores.CAP})). "
             "Use 1 to force sequential probes."
         ),
     )

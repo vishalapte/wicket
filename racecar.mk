@@ -204,8 +204,8 @@ SLOW_TIER_GLOB ?= */slow/*
 # claim needs a real compiler or a real `make`; a `macro/` test RECREATES A UNIVERSE to
 # test the universe -- it builds a repo tree and runs racecar against it as a subprocess.
 # That is the most valuable kind of coverage and the wrong thing to pay for on every
-# change: each such test starts processes of its own, so running them beside gate legs
-# that each size themselves to every core overloads the machine. `check-full-full` runs
+# change: each such test starts processes of its own, which the core budget (RC_CORES)
+# does not see, so running them inside a gate overloads the machine. `check-full-full` runs
 # the suite's macro tests on a cadence the owner picks. `check-red` (below) is the one
 # exception: it runs a macro test file the branch CHANGED, once, in the pre-fix tree.
 #
@@ -214,15 +214,16 @@ SLOW_TIER_GLOB ?= */slow/*
 MACRO_TIER_GLOB ?= */macro/*
 
 # The two knobs `test-fast` re-enters `test` with. Defaults ARE the `test` behaviour, so a
-# direct `make test` is unchanged by their existence.
-XDIST_N ?= auto
+# direct `make test` is unchanged by their existence. XDIST_N is pytest-xdist's `-n`: the
+# core budget (RC_CORES, below), and empty, so serial, when the budget is one core.
+XDIST_N ?= $(if $(filter 1,$(RC_CORES)),,$(RC_CORES))
 PYTEST_EXTRA ?=
-# How many processes `lint` gives pylint (`-j`); 0 is one per core. A repo that must not
-# use every core sets a number.
-LINT_JOBS ?= 0
+# How many processes `lint` gives pylint (`-j`): the core budget (RC_CORES, below). A repo
+# sets a number to override it.
+LINT_JOBS ?= $(RC_CORES)
 # Where each test leg writes its JUnit records (`$(RESULTS_DIR)/$(TEST_LEG).xml`), and the
 # leg's name: `test` for a bare `make test`, `fast`, `slow` or `macro` for the tiers. One file
-# per leg, so `check-full`'s parallel legs never write the same file.
+# per leg, so no two legs write the same file.
 #
 # In the checkout's `.rclocal/`, racecar's per-machine folder, which the canon `.gitignore`
 # ignores: each checkout keeps its own results, and no folder is shared between users or
@@ -286,6 +287,26 @@ RACECAR_SCRIPT_DIRS ?= .racecar/scripts rc_scripts
 racecar_script = $(or $(firstword $(wildcard $(addsuffix /$(1),$(RACECAR_SCRIPT_DIRS)))),\
   $(error racecar: $(1) not found in RACECAR_SCRIPT_DIRS ($(RACECAR_SCRIPT_DIRS)) -- run 'make racecar-sync', or set RACECAR_ROOT if this is racecar itself))
 
+# RC_CORES: the core budget, how many processes one gate run keeps busy at once: pylint's
+# `-j` (LINT_JOBS), pytest-xdist's `-n` (XDIST_N), and the thread pools of the CLI audit and
+# of `surface`. A gate never takes every core. The formula, max(1, min(cores/4, 4)), has one
+# home, `lib/shared/_cores.py`; make asks it once, when RC_CORES is unset, and exports the
+# answer, so every sub-make and script of the run reads the same number. The legs of
+# `check-full` run one after another, so each has the whole budget.
+#
+# A value from outside is kept when it is a positive integer; any other (empty, 0, a word)
+# is 1, the rule `cores()` applies to the same variable. `override`, so a command-line value
+# is held to it too. The lookup searches RACECAR_SCRIPT_DIRS with `wildcard`, never
+# `racecar_script`, whose `$(error)` would stop every make in a repo not yet synced; such a
+# repo, or one with no Python to ask, gets 1. `-B` writes no bytecode under `.racecar/`.
+_RC_CORES_DIR := $(patsubst %/lib/shared/_cores.py,%,$(firstword $(wildcard $(addsuffix /lib/shared/_cores.py,$(RACECAR_SCRIPT_DIRS)))))
+ifeq ($(origin RC_CORES),undefined)
+RC_CORES := $(or $(if $(_RC_CORES_DIR),$(shell $(RC_PYTHON) -B -c "import sys; sys.path.insert(0, '$(_RC_CORES_DIR)'); from lib.shared._cores import cores; print(cores())" 2>/dev/null)),1)
+else
+override RC_CORES := $(shell case '$(RC_CORES)' in (''|*[!0-9]*) echo 1;; (*) [ '$(RC_CORES)' -gt 0 ] 2>/dev/null && echo '$(RC_CORES)' || echo 1;; esac)
+endif
+export RC_CORES
+
 
 .DEFAULT_GOAL := help
 .PHONY: help venv install install-dev check _check check-full fix fmt fmt-check lint \
@@ -346,16 +367,41 @@ install: venv system-deps ## Bootstrap: editable library install + system deps
 system-deps: ## Install system dependencies outside pip (see scripts/install_system_deps.sh)
 	bash scripts/install_system_deps.sh
 
-# The second pip line installs what racecar's delivered files need, whatever the repo's dev
-# group says: sync never rewrites that group, so an older repo's copy lacks the pin and the stubs.
-# The pylint pin moves with CANON_DEV_TOOLS (scripts/lib/shared/_constants.py).
 install-dev: install ## install + PEP 735 dev group + pre-commit hooks (requires pip >= 25.1)
 	$(RC_PIP) install -q --group $(LIB_PYPROJECT):dev
-	$(RC_PIP) install -q 'pylint==4.0.9' types-PyYAML
-	@if git rev-parse --git-dir >/dev/null 2>&1; then $(RC_VENV)/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg; else echo "install-dev: skipping pre-commit install (not a git repo)"; fi
+	@if ! git rev-parse --git-dir >/dev/null 2>&1; then echo "install-dev: skipping pre-commit install (not a git repo)"; elif out=$$($(RC_VENV)/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg 2>&1); then echo "$$out"; else REFUSED="$$out" $(MAKE) --no-print-directory _hooks_in_git_dir; fi
 	@if grep -qi '"django' $(LIB_PYPROJECT); then $(RC_PIP) install -q --group $(LIB_PYPROJECT):django; fi
 
+# install-dev's fallback when `pre-commit install` refuses, as it does while git has a global
+# hooks path (gantry sets one). Such a path's hooks commonly call the repo's own
+# .git/hooks/<name>, so the hooks are written there by `pre-commit init-templatedir`, which
+# skips that refusal. A hook there that pre-commit did not write is never replaced: that stops
+# here. REFUSED carries what `pre-commit install` printed, shown when this fails too.
+.PHONY: _hooks_in_git_dir
+_hooks_in_git_dir:
+	@dir=$$(git rev-parse --git-common-dir); \
+	for h in pre-commit commit-msg; do \
+	  if [ -e "$$dir/hooks/$$h" ] && ! grep -q 'File generated by pre-commit' "$$dir/hooks/$$h"; then \
+	    echo "$$REFUSED" >&2; \
+	    echo "install-dev: $$dir/hooks/$$h is not pre-commit's; left as it is" >&2; exit 1; fi; \
+	done; \
+	if ! more=$$($(RC_VENV)/bin/pre-commit init-templatedir --no-allow-missing-config \
+	    -t pre-commit -t commit-msg "$$dir" 2>&1); then \
+	  echo "$$REFUSED" >&2; echo "$$more" >&2; exit 1; fi; \
+	echo "install-dev: pre-commit refused a global hooks path, so its hooks went to $$dir/hooks;" \
+	  "they run when that path's hooks call them"
+
+# RC_CLI_AUDIT: one gate run's store of CLI audits. `lexicon.py check`, `surface.py generate
+# --docs` and check_cli_commands.py each read the CLI tree, and each read is a process per
+# command; with the store each package is audited once per run (check_cli_commands.py's
+# docstring). A target-specific exported variable reaches every prerequisite's recipe and
+# every sub-make with one value for the run. The gate's own recipe removes the file; a run
+# that stops early leaves that one file in TMPDIR. pytest, check_red and the audit's probes
+# drop the variable, so no test reads a tree the run stored.
+check _check_full: export RC_CLI_AUDIT := $(shell mktemp -u "$${TMPDIR:-/tmp}/rc-cli-audit.XXXXXX")
+
 check: _check ## Fast gate (pre-commit cadence): format, lint, docs, fast tests
+	@rm -f "$$RC_CLI_AUDIT"
 
 # Private gate body. The public target names only this, so an owned Makefile extends the
 # gate by adding prerequisites to `_check` rather than redefining a canonical recipe.
@@ -363,9 +409,8 @@ _check: fmt-check lint test-fast docs check-red
 
 check-full: _check_full ## Full gate (pre-push / CI cadence) — adds typecheck + arch + the slow tests
 
-# `check-full` plus the macro tier, SERIAL after it. Not another leg on the fan: the macro
-# tests spawn their own subprocesses, so adding them to a fan whose legs already size
-# themselves to every core is what the tier exists to stop.
+# `check-full` plus the macro tier, after it. Not another leg of `check-full`: the macro
+# tests spawn their own subprocesses, which the core budget does not see.
 check-full-full: ## check-full plus the macro tier — a cadence you choose, not every change
 	@$(MAKE) --no-print-directory check-full
 	@$(MAKE) --no-print-directory test-macro
@@ -380,26 +425,27 @@ check-full-full: ## check-full plus the macro tier — a cadence you choose, not
 # racecar's own gates beyond what it delivers); listing `fmt-check lint test` here by name
 # instead of depending on `_check` meant `check-full` silently never ran any of the four,
 # despite its own description claiming to be the full gate.
-# The legs run in PARALLEL and render in a FIXED order, which `make -j` alone cannot do:
-# `--output-sync=target` is a make 4.0 option and macOS ships 3.81, where passing it is a
-# hard error rather than a no-op. `gate_orchestrate.py` is that flag as a stdlib script --
-# it spawns the legs at once and prints each one whole, in the order named here, as soon as
-# every leg before it has finished. See its module docstring.
+# The legs run ONE AFTER ANOTHER, in the order named here, each with the whole core budget
+# (RC_CORES). Run side by side they shared the same few cores, and a fixed share of them
+# left the slow tier on one. `-k` runs every leg when one fails, so the gate still reports
+# every finding, and the recipe exits with make's status once the store is removed.
 #
-# `_check` and the test legs are disjoint: one grades the code and
-# runs the fast tier, the other grades the suites and runs the slow tier. Nothing is done
-# twice, so the two are a partition rather than an overlap -- which is what makes running
-# them concurrently safe rather than merely faster.
+# `_check` and the test legs are disjoint: one checks the code and runs the fast tier, the
+# other checks the suites and runs the slow tier. Nothing is done twice, so the two are a
+# partition rather than an overlap.
 #
 # Still depends on `_check` transitively through that sub-make, so `check-full` remains a
 # TRUE superset of `check`: restating its members here by name is what once let `check-full`
 # silently run none of the four gates this repo adds locally.
-_check_full:
-	@$(RC_PYTHON) $(call racecar_script,gate_orchestrate.py) --make "$(MAKE)" \
-	  _check lint-tests test-slow _check_static
+# CHECK_FULL_LEGS: the legs `check-full` runs, named once. `time_check.py` reads them too.
+CHECK_FULL_LEGS = _check lint-tests test-slow _check_static
 
-# The three read-only graders, grouped so the fan-out above is one sub-make rather than a
-# serial prologue followed by a parallel pair. They share no output and write nothing.
+_check_full:
+	@$(MAKE) --no-print-directory -k $(CHECK_FULL_LEGS); status=$$?; rm -f "$$RC_CLI_AUDIT"; \
+	  if [ $$status -ne 0 ]; then echo "check-full: a leg failed; make's *** lines above name it"; fi; \
+	  exit $$status
+
+# The read-only checkers, grouped as one leg. They share no output and write nothing.
 _check_static: typecheck _arch
 
 # ACCEPTANCE A3, red before green: every test this branch adds or changes must FAIL in the tree
@@ -449,31 +495,12 @@ fix: fmt ## Auto-fix formatting (isort + black; djhtml for Django templates)
 # empty input git handed it -- the formatters would then be given nothing and every target
 # would pass. Kept apart, each half is redirected and each status is read on its own line.
 # `.racecar/templates/` is left out: its `.py` files are text `surface.py` renders into a
-# package, not code this repo runs, so neither rulebook grades them.
+# package, not code this repo runs, so no pass grades them.
 PYFILES_GIT = git ls-files -z --cached --others --exclude-standard -- '*.py' ':!.racecar/templates/'
 PYFILES_FILTER = $(RC_PYTHON) $(call racecar_script,check_content_blind.py) --exclude-delivered
-PYFILES_DELIVERED = $(RC_PYTHON) $(call racecar_script,check_content_blind.py) --only-delivered
 # The Django projects' own files of one suffix, as git lists them: never a walk of $(RC_DJANGO),
 # which in the django shape is `.` and would reach an in-tree .venv.
 _RC_DJANGO_FILES = git ls-files -z --cached --others --exclude-standard -- $(foreach d,$(RC_DJANGO),'$(d)/*.$(1)')
-
-# CANON'S RULEBOOK FOR THE FILES RACECAR DELIVERED. The gates used to grade the delivered
-# tree with the ADOPTER's pyproject.toml, which is the wrong rulebook for files the adopter
-# did not write and cannot edit -- the next sync overwrites whatever the finding named. The
-# scope decision was right and stays: delivered files are graded. They are graded as
-# racecar's.
-#
-# Resolved by wildcard rather than `racecar_script`, because ABSENT IS A LEGITIMATE STATE
-# and must not error: a repo that never synced has no canon file and no delivered files
-# either, so both halves of the split are empty and every gate runs exactly as before.
-# racecar itself is that repo -- it authors these files rather than receiving them.
-#
-# At the ADOPTER ROOT, not under $(RACECAR_SCRIPT_DIRS): isort's first-party-import
-# detection is sensitive to the settings file's own filesystem location, and a copy
-# nested a directory below the tree it grades misclassifies a sibling module as
-# third-party (issue #47). Root-relative and independent of RACECAR_SCRIPT_DIRS --
-# canon's rulebook is not itself one of the check scripts it governs.
-RACECAR_CANON = $(firstword $(wildcard racecar-canon.toml))
 
 # The same delivered set as a regex, because pylint and mypy take a scope as DIRECTORIES and
 # subtract by pattern where the formatters take a file list. Lazily assigned: it costs a
@@ -591,12 +618,6 @@ fmt-check: ## Check formatting only — no writes
 	    o=$$(xargs -0 $(RC_PYTHON) -m isort --check-only --filter-files --settings-file $(LIB_PYPROJECT) <"$$list" 2>&1) || { rc=1; printf '%s\n' "$$o"; }; \
 	    o=$$(xargs -0 $(RC_PYTHON) -m black --check --config $(LIB_PYPROJECT) <"$$list" 2>&1) || { rc=1; printf '%s\n' "$$o"; }; \
 	  fi; \
-	  $(if $(RACECAR_CANON),$(PYFILES_DELIVERED) <"$$raw" >"$$list" || { echo "fmt-check: could not select the delivered files" >&2; exit 1; }; \
-	  if [ -s "$$list" ]; then \
-	    printf 'fmt-check: grading %s delivered file(s) under %s ...\n' "$$(tr -cd '\0' <"$$list" | wc -c | tr -d ' ')" '$(RACECAR_CANON)'; \
-	    o=$$(xargs -0 $(RC_PYTHON) -m isort --check-only --filter-files --settings-file $(RACECAR_CANON) <"$$list" 2>&1) || { rc=1; printf '%s\n' "$$o"; }; \
-	    o=$$(xargs -0 $(RC_PYTHON) -m black --check --config $(RACECAR_CANON) <"$$list" 2>&1) || { rc=1; printf '%s\n' "$$o"; }; \
-	  fi;) \
 	  $(if $(RC_DJANGO),$(call _RC_DJANGO_FILES,html) >"$$list" || { echo "fmt-check: git could not list the templates" >&2; exit 1; }; \
 	  if [ -s "$$list" ]; then o=$$(xargs -0 $(RC_BIN)/djhtml --check <"$$list" 2>&1) || { rc=1; printf '%s\n' "$$o"; }; fi;) \
 	  if [ $$rc -ne 0 ]; then exit $$rc; fi; \
@@ -650,6 +671,12 @@ RACECAR_TEST_LINT ?= true
 #                          passes for None, 0 and "", so the rewrite weakens the test
 # A repo that disagrees narrows this list; it is a parameter, not a rule.
 TEST_LINT_RELAX ?= protected-access,wrong-import-position,import-outside-toplevel,use-implicit-booleaness-not-comparison
+
+# What `lint-tests` prints without failing: the two messages a fixture in the old style
+# raises, a parameter named like the fixture function it receives (redefined-outer-name) and
+# a fixture taken only for its side effect (unused-argument). Advisory until the repo names
+# its fixtures (see `lint-tests`); a repo that has sets this empty, and they then fail.
+TEST_LINT_ADVISORY ?= redefined-outer-name,unused-argument
 
 # What a CLI ENTRY POINT legitimately does that the modules below it must not. Argued in
 # arch-python/PYTHON.md §2, which owns the rule; the one line of it that belongs here is
@@ -777,9 +804,8 @@ LINT_RCFILE_NAME_IGNORE = $(if $(_LINT_RCFILE_NAME_IGNORE_DONE),$(_LINT_RCFILE_N
 LINT_NAME_IGNORE = $(if $(LINT_RCFILE_NAME_IGNORE),$(LINT_RCFILE_NAME_IGNORE),$(_RC_PYLINT_NAME_DEFAULT))
 LINT_IGNORE_PATTERNS = $(if $(MAIN_PATHS),$(LINT_NAME_IGNORE)$(_RC_COMMA)^__main__\.py$$)
 
-# The adopter's passes stop at the adopter's files. The delivered tree is not dropped from
-# scope -- that is the blind spot this issue measured, since `scripts/` holds delivered files
-# AND the repo's own -- it moves to its own pass under canon's rulebook below.
+# The adopter's passes stop at the adopter's files. The delivered tree is racecar's, graded
+# once in racecar under racecar's own pyproject, so no pass here grades it.
 LINT_IGNORE_ALL = $(LINT_IGNORE_PATHS)$(if $(and $(LINT_IGNORE_PATHS),$(DELIVERED_IGNORE)),$(_RC_COMMA))$(DELIVERED_IGNORE)
 
 # PYLINT_FATAL_BITS: pylint's exit status is a BITMASK, and two of its bits mean the run
@@ -800,6 +826,14 @@ LINT_IGNORE_ALL = $(LINT_IGNORE_PATHS)$(if $(and $(LINT_IGNORE_PATHS),$(DELIVERE
 # the traceback sat unread in $$out.
 PYLINT_FATAL_BITS := 33
 
+# pylint_codes: the findings in the shell variable `out` (pylint's captured output), counted
+# by message code, most frequent first. Only a line in pylint's message form counts, never a
+# traceback's trailing `(word)` (above). One home for `lint`, `lint-tests` and `_arch`'s
+# entry-point pass; each keeps its own tail, which differ on purpose.
+define pylint_codes
+printf '%s\n' "$$out" | sed -nE 's/^.*: [A-Z][0-9]{4}: .*\(([a-z0-9-]+)\)$$/(\1)/p' | sort | uniq -c | sort -rn || true
+endef
+
 # PYLINT_ON_LIST: run pylint over a NUL-separated file list with pylint's OWN exit status.
 # The list used to go through `xargs -0`, and `$?` was then xargs's status, not pylint's:
 # xargs folds any child exit from 1 to 125 into one value of its own, 1 on BSD and 123 on
@@ -809,7 +843,7 @@ PYLINT_FATAL_BITS := 33
 # Usage: $(RC_PYTHON) -c "$(PYLINT_ON_LIST)" <nul-list-file> <pylint args...>
 PYLINT_ON_LIST = import os, sys; paths = [p for p in open(sys.argv[1], encoding='utf-8').read().split(chr(0)) if p]; os.execv(sys.executable, [sys.executable, '-m', 'pylint', *sys.argv[2:], *paths])
 
-lint: ## pylint (summary view: count by message code) + no-upward-imports
+lint: ## pylint (summary view: count by message code)
 	@printf 'lint: running pylint on %s ...\n' '$(call scope_brief,$(LINT_PATHS))'
 	@case '$(LINT_IGNORE_PATHS)$(LINT_IGNORE_PATTERNS)' in *$(_RC_IGNORE_UNREADABLE)*) \
 	  printf 'lint: could not read ignore-paths from %s -- refusing to lint with a partial exclusion list\n' '$(LIB_PYPROJECT)' >&2; exit 1;; esac
@@ -823,21 +857,7 @@ lint: ## pylint (summary view: count by message code) + no-upward-imports
 	      out=$$(printf '%s\n%s' "$$out" "$$djout"); \
 	    fi; rm -f "$$djlist"; \
 	  fi; \
-	  $(if $(RACECAR_CANON),raw=$$(mktemp); dlist=$$(mktemp); \
-	  $(PYFILES_GIT) >"$$raw" && $(PYFILES_DELIVERED) <"$$raw" >"$$dlist" || { echo "lint: could not select the delivered files" >&2; rm -f "$$raw" "$$dlist"; exit 1; }; \
-	  if [ -s "$$dlist" ]; then \
-	    printf 'lint: running pylint on the delivered tree under %s ...\n' '$(RACECAR_CANON)'; \
-	    cout=$$($(RC_PYTHON) -c "$(PYLINT_ON_LIST)" "$$dlist" -j $(LINT_JOBS) --rcfile $(RACECAR_CANON) 2>&1); \
-	    status=$$(( status | $$? )); \
-	    out=$$(printf '%s\n%s' "$$out" "$$cout"); \
-	  fi; rm -f "$$raw" "$$dlist"; ) \
-	  if [ -n "$(MAIN_PATHS)" ]; then \
-	    printf 'lint: running pylint on %s (entry-point profile) ...\n' '$(call scope_brief,$(MAIN_PATHS))'; \
-	    mout=$$($(RC_PYTHON) -m pylint --rcfile $(LIB_PYPROJECT) $(if $(DELIVERED_IGNORE),--ignore-paths='$(DELIVERED_IGNORE)') --disable=$(MAIN_LINT_RELAX) $(MAIN_PATHS) 2>&1); \
-	    status=$$(( status | $$? )); \
-	    out=$$(printf '%s\n%s' "$$out" "$$mout"); \
-	  fi; \
-	  printf '%s\n' "$$out" | sed -nE 's/^.*: [A-Z][0-9]{4}: .*\(([a-z0-9-]+)\)$$/(\1)/p' | sort | uniq -c | sort -rn || true; \
+	  $(call pylint_codes); \
 	  if [ $$(( status & $(PYLINT_FATAL_BITS) )) -ne 0 ]; then \
 	    printf 'lint: pylint DID NOT COMPLETE (exit %s: fatal or usage error). No score below is meaningful. Full output:\n' "$$status"; \
 	    printf '%s\n' "$$out"; \
@@ -845,8 +865,6 @@ lint: ## pylint (summary view: count by message code) + no-upward-imports
 	    printf '%s\n' "$$out" | tail -1; \
 	  fi; \
 	  exit $$status
-	@printf 'lint: checking no-upward-imports in business modules ...\n'
-	@$(RC_BIN)/pre-commit run no-upward-imports-in-business-modules --all-files
 
 # The `django` shape (a startproject site) has no library to pytest — its tests are Django's, run by the
 # framework's own runner (django > racecar). It defaults test/coverage to `manage.py test`;
@@ -886,12 +904,15 @@ else
 # every command-line variable to its recipes, so under `make test-macro` a test that runs
 # `make` in a fixture repo would otherwise hand that repo racecar's PYTEST_ARGS.
 # PYTEST_ADDOPTS goes too: pytest reads it, so an inherited `-k` could select no test,
-# and a run that collects nothing reads as a pass.
+# and a run that collects nothing reads as a pass. So does RC_CLI_AUDIT, the gate run's store
+# of CLI audits: a test that edits a fixture's CLI must audit it again. Under xdist each
+# worker is one of RC_CORES running at once, so its children get RC_CORES=1; a serial run
+# keeps the whole budget.
 define pytest_run
 par=""; if [ -n "$(1)" ]; then $(RC_PYTHON) -c "import xdist" >/dev/null 2>&1 && par="-n $(1)"; fi; \
 	  junit="$(RESULTS_DIR)/$(TEST_LEG).xml"; mkdir -p "$(RESULTS_DIR)"; rm -f "$$junit"; \
-	  out=$$(env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS -u RC_VENV -u VENV -u PYTEST_ADDOPTS -u PYTEST_ARGS -u PYTEST_EXTRA -u XDIST_N -u TEST_LEG -u RESULTS_DIR \
-	    $(RC_PYTHON) -m pytest -c $(LIB_PYPROJECT) $$par --tb=line --junitxml="$$junit" -o junit_family=xunit1 $(2) $(PYTEST_ARGS) 2>&1); \
+	  out=$$(env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS -u RC_VENV -u VENV -u PYTEST_ADDOPTS -u PYTEST_ARGS -u PYTEST_EXTRA -u XDIST_N -u TEST_LEG -u RESULTS_DIR -u RC_CLI_AUDIT \
+	    $${par:+RC_CORES=1} $(RC_PYTHON) -m pytest -c $(LIB_PYPROJECT) $$par --tb=line --junitxml="$$junit" -o junit_family=xunit1 $(2) $(PYTEST_ARGS) 2>&1); \
 	  status=$$?; \
 	  if [ $$status -eq 5 ]; then echo "(no tests collected)"; exit 0; fi; \
 	  if [ $$status -ne 0 ] && [ ! -s "$$junit" ]; then printf '%s\n' "$$out" | tail -20; fi; \
@@ -902,7 +923,7 @@ endef
 
 # Comments live ABOVE the recipe, never inside it: `@` silences only the first recipe line,
 # so a `#` on any later line is echoed to the terminal as though it were output.
-test: ## pytest, parallel when xdist is present; one summary line (PYTEST_ARGS=...)
+test: ## pytest, parallel when the core budget is above 1; one summary line (PYTEST_ARGS=...)
 	@$(call pytest_run,$(XDIST_N),$(PYTEST_EXTRA))
 
 # Everything that grades the TESTS rather than the code, which the fast gate does not run.
@@ -913,19 +934,36 @@ test: ## pytest, parallel when xdist is present; one summary line (PYTEST_ARGS=.
 # files that cannot ship. That is worth paying before a push and not before every commit,
 # which is the same argument the slow test tier makes one line below.
 check-tests: ## Grade the tests themselves: pylint over the suites + the slow tier
-	@$(MAKE) --no-print-directory -j2 lint-tests test-slow
+	@$(MAKE) --no-print-directory -k lint-tests test-slow
 
-# The two halves of `check-tests`, separate TARGETS so `check-full`'s fan can place them on
-# their own legs. They were one recipe, run back to back, and that put 12.6s of pylint --
-# SERIAL, because pylint_pytest cannot survive `-j` -- in front of 20s of tests on a single
-# leg, while eleven cores sat idle behind it. Nothing about them is ordered: one reads the
-# suites, the other runs them.
+# The two halves of `check-tests`, one after the other, each with the whole core budget;
+# `-k` runs the second when the first fails. Separate TARGETS so `check-full` names each as
+# its own leg. Nothing about them is ordered: one reads the suites, the other runs them.
+#
+# No pylint plugin: a fixture is named apart from the parameter that receives it
+# (`@pytest.fixture(name="repo")` over `def _repo`), and a fixture wanted only for its side
+# effect is `@pytest.mark.usefixtures`, so plain pylint has nothing to misread. The
+# pylint_pytest plugin that hid those messages cost half this target's time.
+#
+# A finding whose message is in TEST_LINT_ADVISORY is printed and does not fail the run: those
+# are the messages a fixture in the old style raises. A repo that has named its fixtures
+# sets TEST_LINT_ADVISORY empty, and then they fail like any other.
 lint-tests: ## pylint over $(TEST_PATHS) under the test profile
 	@if [ -n "$(TEST_PATHS)" ] && [ "$(RACECAR_TEST_LINT)" = "true" ]; then \
 	  printf 'check-tests: running pylint on %s (test profile) ...\n' '$(call scope_brief,$(TEST_PATHS))'; \
-	  out=$$($(RC_PYTHON) -m pylint --load-plugins=pylint_pytest --rcfile $(LIB_PYPROJECT) $(if $(DELIVERED_IGNORE),--ignore-paths='$(DELIVERED_IGNORE)') --disable=$(TEST_LINT_RELAX) $(TEST_PATHS) 2>&1); \
+	  out=$$($(RC_PYTHON) -m pylint --rcfile $(LIB_PYPROJECT) $(if $(DELIVERED_IGNORE),--ignore-paths='$(DELIVERED_IGNORE)') --disable=$(TEST_LINT_RELAX) $(TEST_PATHS) 2>&1); \
 	  status=$$?; \
-	  printf '%s\n' "$$out" | sed -nE 's/^.*: [A-Z][0-9]{4}: .*\(([a-z0-9-]+)\)$$/(\1)/p' | sort | uniq -c | sort -rn || true; \
+	  $(call pylint_codes); \
+	  advisory='$(subst $(_RC_COMMA),|,$(TEST_LINT_ADVISORY))'; \
+	  if [ -n "$$advisory" ]; then \
+	    found=$$(printf '%s\n' "$$out" | grep -E ": [A-Z][0-9]{4}: .*\(($$advisory)\)$$" || true); \
+	    rest=$$(printf '%s\n' "$$out" | grep -E ': [CRWEF][0-9]{4}: ' | grep -vE "\(($$advisory)\)$$" || true); \
+	    if [ -n "$$found" ]; then \
+	      printf '%s\n' "$$found"; \
+	      printf 'check-tests: %s finding(s) above are advisory: name each fixture apart from its parameter, @pytest.fixture(name="x") over def _x, and use @pytest.mark.usefixtures for a side effect\n' "$$(printf '%s\n' "$$found" | wc -l)"; \
+	      if [ $$status -eq 4 ] && [ -z "$$rest" ]; then status=0; fi; \
+	    fi; \
+	  fi; \
 	  if [ $$status -ne 0 ]; then printf '%s\n' "$$out" | tail -1; exit $$status; fi; \
 	fi
 
@@ -998,7 +1036,7 @@ endif
 # its own. Adding a directory here is therefore additive and safe.
 TYPECHECK_PATHS ?= $(SRC) $(OWNED_EXTRA)
 
-typecheck: ## mypy (library + tests; the delivered tree under canon; the server under its own)
+typecheck: ## mypy (library + tests; the server under its own)
 	@printf 'typecheck: running mypy on %s ...\n' '$(call scope_brief,$(TYPECHECK_PATHS))'
 	@delivered_ignore=$(if $(DELIVERED_IGNORE),'$(DELIVERED_IGNORE)',''); \
 	if [ -z "$$delivered_ignore" ]; then \
@@ -1018,15 +1056,6 @@ typecheck: ## mypy (library + tests; the delivered tree under canon; the server 
 	    echo "typecheck: every TYPECHECK_PATHS entry is fully delivered content; nothing to check"; \
 	  fi; \
 	fi
-ifneq ($(RACECAR_CANON),)
-	@raw=$$(mktemp); list=$$(mktemp); trap 'rm -f "$$raw" "$$list"' EXIT; \
-	  $(PYFILES_GIT) >"$$raw" || { echo "typecheck: git could not list the python files" >&2; exit 1; }; \
-	  $(PYFILES_DELIVERED) <"$$raw" >"$$list" || { echo "typecheck: could not select the delivered files" >&2; exit 1; }; \
-	  if [ -s "$$list" ]; then \
-	    printf 'typecheck: running mypy on the delivered tree under %s ...\n' '$(RACECAR_CANON)'; \
-	    xargs -0 $(RC_PYTHON) -m mypy --config-file $(RACECAR_CANON) <"$$list"; \
-	  fi
-endif
 ifneq ($(_RC_DJANGO_PYPROJECT),)
 	@for d in $(patsubst %/pyproject.toml,%,$(_RC_DJANGO_PYPROJECT)); do \
 	  printf 'typecheck: running mypy on %s (django plugin) ...\n' "$$d"; \
@@ -1052,6 +1081,11 @@ arch: _arch ## lint-imports + §1 upward + §3 CLI tree + packaging canon + surf
 # (MAIN_LINT_RELAX above): that profile stops pylint refusing the one deferral
 # PYTHON.md §2 permits, and this grades its shape, so the exception is enforced rather
 # than trusted. A repo with no CLI has no entry point and the line is a no-op.
+#
+# The entry-point pass runs here, beside check_deferred_imports, and not in `lint`: both
+# read the same files for the same deferral, and `lint` is in the fast gate. Its exit is
+# read through PYLINT_FATAL_BITS, as `lint` reads its own, so a crashed pylint is never a
+# finding count.
 _arch: arch-imports
 	@if [ -n "$(PKG)" ]; then \
 	  $(RC_PYTHON) $(call racecar_script,check_upward_imports.py) $$(find $(PKG) $(RC_DJANGO) -name '*.py' -not -path '*/.*' -not -path '*/venv/*'); \
@@ -1062,6 +1096,18 @@ _arch: arch-imports
 	if [ -n "$$mains" ]; then \
 	  $(RC_PYTHON) $(call racecar_script,check_deferred_imports.py) $$mains \
 	    && echo "check_deferred_imports: OK"; \
+	fi
+	@if [ -n "$(MAIN_PATHS)" ]; then \
+	  printf 'arch: running pylint on %s (entry-point profile) ...\n' '$(call scope_brief,$(MAIN_PATHS))'; \
+	  out=$$($(RC_PYTHON) -m pylint --rcfile $(LIB_PYPROJECT) $(if $(DELIVERED_IGNORE),--ignore-paths='$(DELIVERED_IGNORE)') --disable=$(MAIN_LINT_RELAX) $(MAIN_PATHS) 2>&1); status=$$?; \
+	  $(call pylint_codes); \
+	  if [ $$(( status & $(PYLINT_FATAL_BITS) )) -ne 0 ]; then \
+	    printf 'arch: pylint DID NOT COMPLETE (exit %s: fatal or usage error). Full output:\n' "$$status"; \
+	    printf '%s\n' "$$out"; \
+	  elif [ $$status -ne 0 ]; then \
+	    printf '%s\n' "$$out" | grep -E ': [A-Z][0-9]{4}: ' || true; \
+	  fi; \
+	  exit $$status; \
 	fi
 	@main=$$([ -n "$(PKG)" ] && find $(PKG) -name '__main__.py' -not -path '*/.*' -not -path '*/venv/*' -print -quit 2>/dev/null); \
 	if [ -z "$(PKG)" ]; then \
@@ -1084,12 +1130,8 @@ _arch: arch-imports
 	@$(RC_PYTHON) $(call racecar_script,check_surface.py)
 	@$(RC_PYTHON) $(call racecar_script,check_surface_orchestration.py)
 	@$(RC_PYTHON) $(call racecar_script,check_test_isolation.py)
-# The nounspace projection. check_surface_orchestration grades a vertical's SHAPE (does
-# this api front a lib); this grades whether the vertical should exist at all -- every noun
-# the ontology declares has one, every addressable vertical is a declared noun, and every
-# declared verb is reachable from that vertical's api. No-ops in a repo with no declared
-# term ontology, which is most of them.
-	@$(RC_PYTHON) $(call racecar_script,lexicon.py) check --all
+# The nounspace projection (`lexicon.py check --all`) is not here: it runs once per gate,
+# in `docs`, which `check` and `check-full` both run.
 # Make-level, not a shell `if`: the Django checker is delivered only to a repo that has a
 # manage.py (sync_scripts.DJANGO_SCRIPTS), so in every other repo the name resolves nowhere
 # — and `racecar_script` resolves before any shell runs. `ifneq` drops the untaken branch
@@ -1123,14 +1165,12 @@ check-overrides: ## Assert the repo has not overridden racecar (pyproject + race
 # ungraded for as long as anything ahead of it is red.
 #
 # Everything around this already aggregates: each checker prints all of its own findings, and
-# `gate_orchestrate.py` runs every LEG to completion and reports them side by side. Only
-# *within* a leg did the first failure hide the rest, which is the one place a reader would
-# not expect it.
+# `check-full` runs every LEG to completion (`make -k`). Only *within* a leg did the first
+# failure hide the rest, which is the one place a reader would not expect it.
 #
 # So each step records its status instead of ending the target, and the last step names which
 # ones found something. The order is unchanged and deliberate, and the steps are NOT
-# parallelized: some read what an earlier one writes. `gate_orchestrate.py` is not the home
-# for this -- it spawns make TARGETS concurrently, and these are sequential commands.
+# parallelized: some read what an earlier one writes.
 #
 # `docs_orchestrate.py` is the nearer relative: it already runs doc checkers as staged gates
 # and returns one exit code over all of them. It is deliberately NOT what this target calls,
@@ -1159,7 +1199,7 @@ check-overrides: ## Assert the repo has not overridden racecar (pyproject + race
 #
 #     $(RC_PYTHON) $(call racecar_script,check_content_blind.py) || fail="$$fail check_content_blind"; \
 #
-# The `--exclude-delivered` / `--only-delivered` / `--delivered-regex` uses of the same
+# The `--exclude-delivered` / `--delivered-regex` uses of the same
 # script are file SELECTION for lint and typecheck, not the check, and they stay.
 #
 # The two vocabulary gates hold this repo's words to racecar's TERM TREES, which are
@@ -1206,18 +1246,16 @@ docs: ## doc-coherence pre-pass (links / §N / vocab) + doc graph + placement + 
 	  exit 1; \
 	fi
 
-# Scheduled work is declared in the job file, not in a crontab. A crontab is
-# per-machine, unreviewed, and drifts silently from what anyone believes is
-# running; a `# cron:` / `# schedule:` header in scripts/cron/<job>.sh is under
-# review with the code it runs and travels with the checkout. `cron` rewrites
-# only its own managed block, so unrelated entries survive and re-running is
-# safe. Both targets no-op when the repo has no scripts/cron/. Racecar's own job,
-# .racecar/scripts/cron/snapshot.sh, runs at the `schedule` line of the owner's
-# ~/.config/<repo>/snapshot, over the folders that file names.
-cron: ## Sync scripts/cron/ into the user crontab (entries declaring `cron: on`)
+# A cron job is an executable in scripts/cron/, or racecar's snapshot and syncdata in
+# .racecar/scripts/cron/. It runs where ~/.config/<repo>/cronjobs says `<job> = on`, at the
+# `schedule =` line of ~/.config/<repo>/<job> or else its script's `# schedule:` line
+# (install_cron.sh's header). A crontab edited by hand is per-machine, unreviewed, and
+# drifts silently from what anyone believes is running; `cron` rewrites only its own
+# managed block, so unrelated entries survive and re-running is safe.
+cron: ## Write the jobs cronjobs switches on into the user crontab
 	bash $(call racecar_script,install_cron.sh)
 
-cron-list: ## Show what each job in scripts/cron/ declares; never touches crontab
+cron-list: ## Show each job, on or off and why; never touches crontab
 	@bash $(call racecar_script,install_cron.sh) --list
 
 clean: ## Remove caches, *.pyc, .DS_Store, build artifacts (never the venv)

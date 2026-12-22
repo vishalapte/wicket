@@ -9,23 +9,16 @@ import re
 CANON_DEV_TOOLS = [
     "black",
     "isort",
-    # Pinned so an adopter lints racecar's delivered files under the version racecar does.
-    # Move the pin here, in racecar's own pyproject, in the template and in racecar.mk's
-    # install-dev together.
-    "pylint==4.0.9",
-    "pylint-pytest",
+    "pylint",
     "mypy",
-    # Below 9.2 until pylint-pytest catches up: 9.2 renamed a private it reads, and the
-    # test-profile pylint run racecar.mk makes dies on every test file.
-    "pytest<9.2",
+    "pytest",
     "pytest-cov",
     "pip-audit",
     "import-linter",
     "pre-commit",
     "validate-pyproject",
     "pyyaml",
-    "types-PyYAML",  # mypy stubs for pyyaml: the delivered scripts import yaml
-    "pytest-xdist",  # parallel test workers; inert until PYTEST_ARGS enables -n (PACKAGING.md §6)
+    "pytest-xdist",  # parallel test workers when the core budget is above 1 (PACKAGING.md §6)
 ]
 
 # Django shapes carry a second PEP 735 group, [dependency-groups].django. Two

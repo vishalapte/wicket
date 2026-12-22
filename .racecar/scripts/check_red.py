@@ -42,7 +42,8 @@ Each test the change adds or changes is graded on its own, by the run's per-test
 it must fail in the pre-fix tree. When code beside the tests changed too (a constant, a fixture,
 a helper), or the file is not Python and changed in more than new tests, the file is also graded
 whole: some test in it must fail, unless every test the change adds or changes there is
-marked, which makes the code beside them part of the same refactor. A test that pins
+marked, which makes the code beside them part of the same refactor, or every fixture and
+helper the change touches there carries the mark itself. A test that pins
 behaviour which already exists carries the `pins-existing` mark, whose form and rules have
 one home, shared/RESULT.md A3; this checker prints each mark's reason. A run with no per-test
 records grades each file whole and reads no mark.
@@ -86,7 +87,13 @@ from pathlib import Path
 from lib.shared._results import TestResult, read, vacuous_files, vacuous_tests
 from lib.shared._root import find_repo_root
 from lib.shared._severity import DEFECT, MAJOR
-from lib.shared._test_changes import PINS, changed_tests, pinned_tests, record_key
+from lib.shared._test_changes import (
+    PINS,
+    changed_tests,
+    pinned_beside,
+    pinned_tests,
+    record_key,
+)
 from lib.shared._test_files import ALL_TEST_FILES, TEST_FILES
 
 #: pytest's own default collection patterns, matched against a path's name.
@@ -122,6 +129,10 @@ TEST_BUILD_HINT = (
 
 #: Files that are neither source nor test, excluded from the changed set.
 IGNORE_SUFFIXES: tuple[str, ...] = (".md", ".txt", ".jsonl", ".toml", ".yaml", ".yml")
+
+#: What a gate run sets for its own processes, never the pre-fix tests': its store of CLI
+#: audits (check_cli_commands.STORE_ENV) and make's flags, as racecar.mk's pytest run drops.
+_GATE_ONLY: tuple[str, ...] = ("RC_CLI_AUDIT", "MAKEFLAGS", "MAKELEVEL", "MFLAGS")
 
 
 def git(root: Path, *args: str) -> str:
@@ -256,6 +267,8 @@ def _pytest(tree: Path, junit: Path, tests: list[str]) -> tuple[int, str]:
     the path: a temporary path can be a symlink to the cwd pytest sees.
     """
     env = dict(os.environ)
+    for name in _GATE_ONLY:
+        env.pop(name, None)
     env["PYTHONPATH"] = f"{tree / 'src'}:{tree / 'scripts'}:{tree}"
     env["HOME"] = str(junit.parent)
     proc = subprocess.run(
@@ -785,6 +798,25 @@ def _pins(
     return pins
 
 
+def _pinned_beside(root: Path, base: str, graded: list[str]) -> frozenset[str]:
+    """The files whose change beside their tests is a refactor its fixtures say they pin."""
+    out: set[str] = set()
+    for rel in graded:
+        found = pinned_beside(
+            rel,
+            (root / rel).read_text(encoding="utf-8", errors="replace"),
+            git(root, "show", f"{base}:{rel}"),
+        )
+        for name, reason in sorted(found.items()):
+            print(
+                f"check_red: info: {rel}::{name} pins existing behaviour ({reason}); "
+                "the change beside the tests is not graded"
+            )
+        if found:
+            out.add(rel)
+    return frozenset(out)
+
+
 def _unread_marks(root: Path, tests: list[str]) -> None:
     """Say which marks a run with no per-test records cannot honour."""
     for rel in tests:
@@ -848,7 +880,8 @@ def _grade(
         for rel in graded
     }
     pins = _pins(root, args.base, names, changed)
-    hidden, whole = vacuous_tests(graded, records, changed, pins)
+    beside = _pinned_beside(root, args.base, graded)
+    hidden, whole = vacuous_tests(graded, records, changed, pins, beside)
     unpinned = [
         r for r in records if record_key(r.test, r.file) not in pins.get(r.file, set())
     ]

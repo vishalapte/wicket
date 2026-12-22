@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from lib import not_a_command
-from lib.lexicon._audit import has_cli
+from lib.lexicon._audit import has_cli, one_audit
 from lib.lexicon._checks import overloads
 from lib.lexicon._corpora import Lexicon, LexiconError
 from lib.lexicon._emit import emit
@@ -77,30 +77,32 @@ def run(
             "overloads": [],
             "not_graded": [],
         }
-    # The list, read once.
-    listed = graph(root, lexicon, selected)
-    # The whole check, composed once, so every route runs exactly this.
-    result = checked(listed, apply=apply)
-    skipped = []
-    if not declared_kinds(lexicon):
-        skipped.append("projection (no ontology declared)")
-    if not (listed.flag_canon or listed.flag_local):
-        skipped.append("params (no canon to hold them to)")
-    elif not has_cli(root):
-        skipped.append("flags (no package under src/ holds a `__main__.py`)")
-    return {
-        **document(listed, result),
-        "graded": True,
-        "stubbed": list(result.made),
-        "shadowed": [
-            [kind, str(loser.relative_to(root))]
-            for kind, loser in sorted(shadowed_kinds(lexicon).items())
-        ],
-        "overloads": [
-            [param, str(where.relative_to(root))] for param, where in overloads(lexicon)
-        ],
-        "not_graded": skipped,
-    }
+    # The list, read once, and the whole check composed once, so every route runs exactly
+    # this. Every reader of the CLI inside, the document included, shares one audit of it.
+    with one_audit():
+        listed = graph(root, lexicon, selected)
+        result = checked(listed, apply=apply)
+        skipped = []
+        if not declared_kinds(lexicon):
+            skipped.append("projection (no ontology declared)")
+        if not (listed.flag_canon or listed.flag_local):
+            skipped.append("params (no canon to hold them to)")
+        elif not has_cli(root):
+            skipped.append("flags (no package under src/ holds a `__main__.py`)")
+        return {
+            **document(listed, result),
+            "graded": True,
+            "stubbed": list(result.made),
+            "shadowed": [
+                [kind, str(loser.relative_to(root))]
+                for kind, loser in sorted(shadowed_kinds(lexicon).items())
+            ],
+            "overloads": [
+                [param, str(where.relative_to(root))]
+                for param, where in overloads(lexicon)
+            ],
+            "not_graded": skipped,
+        }
 
 
 def main(

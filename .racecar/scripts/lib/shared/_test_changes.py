@@ -157,6 +157,56 @@ def _statements(body: list[ast.stmt]) -> Counter[str]:
     return out
 
 
+def _mark_above(lines: list[str], node: ast.stmt) -> str | None:
+    """The reason a `pins-existing` mark directly above `node` and its decorators gives."""
+    decorators = getattr(node, "decorator_list", [])
+    number = min([node.lineno] + [d.lineno for d in decorators]) - 1
+    line = lines[number - 1].strip() if 0 < number <= len(lines) else ""
+    return mark_reason(line, PINS) if line.startswith(COMMENT) else None
+
+
+def pinned_beside(path: str, now_text: str, was_text: str) -> dict[str, str]:
+    """{name: reason} for the fixtures and helpers a refactor changed beside the tests.
+
+    A refactor that changes only a fixture or a helper changes no test, so no test can carry
+    its mark; the mark goes above the fixture or helper instead. Each statement beside the
+    tests that the change gains or changes must be a function or a class with its own mark,
+    or the answer is empty and the file is graded whole. A mark the base already gave the
+    same name, with the same reason, does not count.
+    """
+    if not path.endswith(".py") or not was_text:
+        return {}
+    try:
+        now, was = ast.parse(now_text), ast.parse(was_text)
+    except SyntaxError:
+        return {}
+    was_lines = was_text.splitlines()
+    had = {
+        node.name: _mark_above(was_lines, node)
+        for node in was.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    }
+    _drop_tests(now.body)
+    _drop_tests(was.body)
+    left = _statements(was.body)
+    now_lines = now_text.splitlines()
+    found: dict[str, str] = {}
+    for node in now.body:
+        gained = False
+        for dumped, count in _statements([node]).items():
+            gained = gained or left[dumped] < count
+            left[dumped] = max(left[dumped] - count, 0)
+        if not gained:
+            continue
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return {}
+        reason = _mark_above(now_lines, node)
+        if not reason or had.get(node.name) == reason:
+            return {}
+        found[node.name] = reason
+    return found
+
+
 def _python_heads(text: str) -> list[tuple[str, int]]:
     """Each Python test's key and the 1-based line above it and its decorators."""
     try:

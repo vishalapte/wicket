@@ -72,7 +72,9 @@ def test_a_dry_run_fetch_takes_no_lock(
     assert code == 1 and "could not reach" in capsys.readouterr().err
 
 
-def test_catalog_locks_the_store_dir_it_writes(mail: Path, tmp_path: Path) -> None:
+# racecar: pins-existing a side-effect fixture moved to usefixtures; the test is unchanged
+@pytest.mark.usefixtures("mail")
+def test_catalog_locks_the_store_dir_it_writes(tmp_path: Path) -> None:
     other = tmp_path / "elsewhere" / "manifest"
     with env.store_lock(other):
         with pytest.raises(env.StoreBusy):

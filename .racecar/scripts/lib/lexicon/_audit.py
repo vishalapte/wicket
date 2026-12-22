@@ -397,7 +397,49 @@ def unread_nodes(node: dict[str, Any]) -> list[str]:
     return out
 
 
+#: The audits one run has made, by root: a tree, or the refusal it raised. Empty outside
+#: `one_audit`, so a caller outside a run audits afresh each time.
+_HELD: list[dict[Path, dict[str, Any] | LexiconError]] = []
+
+
+@contextlib.contextmanager
+def one_audit() -> Iterator[None]:
+    """Audit each root at most once until the block ends, then forget every result.
+
+    One check reads the CLI through several readers (`declared_flag_types`, `flag_sites`,
+    `cli_verbs`, `cli_args`, `implemented`), and each audit starts a process per command.
+    The tree cannot change while one run reads it, so the readers share one audit. The
+    results end with the block: a later run, or a test that edits the tree between calls,
+    audits again. A block inside another adds nothing.
+    """
+    outer = bool(_HELD)
+    if not outer:
+        _HELD.append({})
+    try:
+        yield
+    finally:
+        if not outer:
+            _HELD.clear()
+
+
 def cli_tree(root: Path) -> dict[str, Any]:
+    """The CLI audit of `root`, made once per `one_audit` block, or afresh outside one."""
+    if not _HELD:
+        return _audit_tree(root)
+    held = _HELD[0]
+    key = root.resolve()
+    if key not in held:
+        try:
+            held[key] = _audit_tree(root)
+        except LexiconError as err:
+            held[key] = err
+    found = held[key]
+    if isinstance(found, LexiconError):
+        raise found
+    return found
+
+
+def _audit_tree(root: Path) -> dict[str, Any]:
     """One CLI audit of `root`, walked by its package's name, refused where it read nothing.
 
     The one way every reader here enters the audit. Walked bare, `src` is a namespace

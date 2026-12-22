@@ -47,9 +47,9 @@
 .racecar/scripts/cli_launcher.sh
 .racecar/scripts/commit_preflight.sh
 .racecar/scripts/cron/snapshot.sh
+.racecar/scripts/cron/syncdata.sh
 .racecar/scripts/docs_orchestrate.py
 .racecar/scripts/error.json
-.racecar/scripts/gate_orchestrate.py
 .racecar/scripts/graph.py
 .racecar/scripts/identifiers.json
 .racecar/scripts/identifiers.py
@@ -134,9 +134,11 @@
 .racecar/scripts/lib/shared/_commits.py
 .racecar/scripts/lib/shared/_config.py
 .racecar/scripts/lib/shared/_constants.py
+.racecar/scripts/lib/shared/_cores.py
 .racecar/scripts/lib/shared/_files.py
 .racecar/scripts/lib/shared/_frontmatter.py
 .racecar/scripts/lib/shared/_imports.py
+.racecar/scripts/lib/shared/_job_settings.py
 .racecar/scripts/lib/shared/_markdown.py
 .racecar/scripts/lib/shared/_node.py
 .racecar/scripts/lib/shared/_python.py
@@ -189,6 +191,8 @@
 .racecar/scripts/results.py
 .racecar/scripts/snapshot.py
 .racecar/scripts/surface.py
+.racecar/scripts/syncdata.py
+.racecar/scripts/time_check.py
 .racecar/scripts/topology.py
 .racecar/templates/cli/noun-tests/test___NOUN_ID___cli.py
 .racecar/templates/cli/noun/__init__.py
@@ -213,5 +217,4 @@
 .racecar/templates/cli/verb/parser.py
 .racecar/templates/cli/verb/plaintext.py
 .racecar/templates/cli/verb/results.py
-racecar-canon.toml
 racecar.mk

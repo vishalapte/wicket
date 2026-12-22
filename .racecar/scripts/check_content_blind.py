@@ -475,19 +475,18 @@ def delivered_received(root: Path) -> frozenset[str]:
     return frozenset(paths)
 
 
-def filter_delivered(root: Path, raw: bytes, *, keep_delivered: bool = False) -> bytes:
-    """NUL-separated paths in; either the delivered ones or everything else, out.
+def filter_delivered(root: Path, raw: bytes) -> bytes:
+    """NUL-separated paths in; those no sync delivered here, out.
 
-    `make fmt` takes the complement (never rewrite a file the next sync overwrites); the
-    checking targets take the delivered set. NUL-separated so a path with a space
-    survives.
+    The formatting and checking targets grade only these: a delivered file is racecar's,
+    graded in racecar, and the next sync overwrites it. NUL-separated so a path with a
+    space survives.
     """
     received = delivered_received(root)
     kept = [
         path
         for path in raw.split(b"\0")
-        if path
-        and (path.decode("utf-8", "surrogateescape") in received) is keep_delivered
+        if path and path.decode("utf-8", "surrogateescape") not in received
     ]
     return b"\0".join(kept) + b"\0" if kept else b""
 
@@ -658,12 +657,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "is ever handed a file the next sync overwrites.",
     )
     parser.add_argument(
-        "--only-delivered",
-        action="store_true",
-        help="The complement of --exclude-delivered: write through only what a sync "
-        "delivered here, which the checking gates grade under canon's own config.",
-    )
-    parser.add_argument(
         "--delivered-regex",
         action="store_true",
         help="Print an anchored alternation of the delivered paths, for pylint's "
@@ -682,13 +675,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.delivered_regex:
         print(delivered_ignore_regex(root))
         return 0
-    if args.exclude_delivered or args.only_delivered:
+    if args.exclude_delivered:
         sys.stdout.buffer.write(
-            filter_delivered(
-                root,
-                drop_missing(root, sys.stdin.buffer.read()),
-                keep_delivered=args.only_delivered,
-            )
+            filter_delivered(root, drop_missing(root, sys.stdin.buffer.read()))
         )
         sys.stdout.buffer.flush()
         return 0

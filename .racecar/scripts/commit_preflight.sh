@@ -60,6 +60,31 @@ pf_clone() {
     done < <(find "$src" -maxdepth 3 -name .collections -not -path "*/.git/*" -prune 2>/dev/null)
   done
   pf_import_path
+  pf_submodules "$root"
+  return 0
+}
+
+pf_submodules() {
+  # $1 = root. A clone checks out no submodule, so a check that imports one fails here and not
+  # in the worktree. Each submodule is cloned from a checked-out copy, in the root or else the
+  # main working tree (`git worktree add` checks out none), at the commit the clone's tree
+  # records; no network is used. A submodule checked out nowhere, or whose copy lacks that
+  # commit, stays empty, as in a plain clone, and is named. Nested submodules are not cloned.
+  local root="$1" main key name path src
+  [ -f "$PF_CLONE/.gitmodules" ] || return 0
+  main="$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")"
+  while read -r key path; do
+    name=${key#submodule.}
+    name=${name%.path}
+    for src in "$root" "$main" ""; do
+      [ -n "$src" ] || { echo "preflight: submodule $path is checked out nowhere; it stays empty" >&2; break; }
+      [ -e "$src/$path/.git" ] || continue
+      git -C "$PF_CLONE" config "submodule.$name.url" "$src/$path"
+      git -C "$PF_CLONE" -c protocol.file.allow=always submodule update -q --init -- "$path" ||
+        echo "preflight: submodule $path could not be checked out from $src/$path; it stays empty" >&2
+      break
+    done
+  done < <(git config -f "$PF_CLONE/.gitmodules" --get-regexp '^submodule\..*\.path$' || true)
   return 0
 }
 
