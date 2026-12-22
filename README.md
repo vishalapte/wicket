@@ -379,9 +379,10 @@ gets none. It takes no store lock: a refresh that races an ingest is set right b
 ### Scheduled jobs
 
 Each job is one script in `scripts/cron/`, its schedule in its `# schedule:` header, in the
-form meridian's jobs take. `make cron` writes a crontab line for each job switched on in
-`~/.config/wicket/config` (`<job> = on`; anything else is off), between the repo's own
-markers (`scripts/schedule_jobs.sh`); `make cron-list` prints what it would write. Every job
+form meridian's jobs take. `make cron` (racecar's `install_cron.sh`) writes a crontab line
+for each job switched on in `~/.config/wicket/cronjobs` (`<job> = on`; anything else is
+off); a `schedule =` line in `~/.config/wicket/<job>` overrides the header on one machine.
+`make cron-list` prints each job, on or off and why. Every job
 appends its output to `~/.local/state/wicket/cron.log` and exits non-zero when it failed; no
 job sends mail.
 
