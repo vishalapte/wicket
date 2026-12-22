@@ -331,17 +331,22 @@ def attachment_name(value: object) -> str | None:
     return text or None
 
 
+def _walk(msg: email.message.Message) -> list[email.message.Message]:
+    """Every part of ``msg``, depth first; the stdlib's walk recurses once per nesting level."""
+    return list(msg.walk())
+
+
 def attachment_names(msg: email.message.Message) -> list[str]:
     """The file name of every leaf part that carries one, in the message's order.
 
     A part's name is its ``Content-Disposition`` ``filename``, else its
     ``Content-Type`` ``name`` (`email.message.Message.get_filename`, which decodes
     RFC 2231), then `attachment_name`; a part whose name cannot be read has none. A
-    ``message/rfc822`` part is walked into, not named. Catalog applies the same rule to
-    ``BODYSTRUCTURE``.
+    ``message/rfc822`` part is walked into, not named; a message whose parts cannot be walked
+    (nested too deep) has none. Catalog applies the same rule to ``BODYSTRUCTURE``.
     """
     names: list[str] = []
-    for part in msg.walk():
+    for part in or_else([], _walk, msg):
         if part.is_multipart():
             continue
         name = attachment_name(or_else(None, part.get_filename))

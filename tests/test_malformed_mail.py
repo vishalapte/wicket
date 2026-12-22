@@ -11,6 +11,7 @@ from __future__ import annotations
 import email
 import email.policy
 import imaplib
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
@@ -187,9 +188,21 @@ def test_catalog_records_null_for_parts_nested_too_deep() -> None:
     assert _attachments(b"BODYSTRUCTURE " + nested + b")") is None
 
 
-def test_every_depth_of_nested_parts_is_read() -> None:
-    for depth in range(1, 1200, 7):
-        assert attachment_names(parse_message(_parts(depth))) == []
+# racecar: pins-existing one message past the recursion limit; it replaces a 171-depth sweep
+def test_a_message_nested_past_the_recursion_limit_is_read() -> None:
+    assert attachment_names(parse_message(_parts(2000))) == []
+
+
+def test_parts_nested_too_deep_to_walk_have_no_names() -> None:
+    msg = parse_message(_parts(500))  # parsed whole: well under the limit
+    assert msg.is_multipart()
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(300)
+    try:
+        names = attachment_names(msg)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert names == []
 
 
 def test_a_header_that_parses_reads_as_the_default_policy_reads_it() -> None:
