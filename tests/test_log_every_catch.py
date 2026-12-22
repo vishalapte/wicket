@@ -9,8 +9,10 @@ nothing. No test here touches a mailbox; the state home is a temp dir (conftest)
 
 from __future__ import annotations
 
+import importlib.metadata
 import logging
 import re
+import tomllib
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -41,12 +43,32 @@ def _events(name: str) -> list[str]:
 # --- the version ------------------------------------------------------------------
 
 
-def test_every_line_names_the_installed_version_after_its_event() -> None:
+def test_every_line_names_the_checkouts_version_after_its_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A stale editable install: its metadata kept the number it was installed at.
+    monkeypatch.setattr(importlib.metadata, "version", lambda _: "0.0.0")
+    log.running_version.cache_clear()
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
     log.configure_logging()
     logging.getLogger("wicket.test").info("", extra=log.event("halt.clear"))
-    version = log.installed_version()
-    assert version  # the suite runs against an installed wicket
+    log.running_version.cache_clear()
+    version = project["project"]["version"]
     assert _bodies() == [f"level=info event=halt.clear version={version}"]
+
+
+def test_the_version_is_the_installed_metadata_without_a_checkout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(importlib.metadata, "version", lambda _: "9.9.9")
+    monkeypatch.setattr(
+        log, "__file__", str(tmp_path / "site-packages" / "wicket" / "log.py")
+    )
+    log.running_version.cache_clear()
+    try:
+        assert log.running_version() == "9.9.9"
+    finally:
+        log.running_version.cache_clear()
 
 
 # --- every request ends in one wicket.end ----------------------------------------

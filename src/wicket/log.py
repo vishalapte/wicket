@@ -17,6 +17,7 @@ import socket
 import sys
 import threading
 import time
+import tomllib
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -40,8 +41,8 @@ from wicket.env import (
 #   2026-11-15T08:00:03-05:00 vulcan wicket[41205]: account=you@gmail.com level=info
 #   event=fetch.search matched=40 got=23 candidates=17
 #
-# (one line). ``version=`` follows ``event=`` on every line: the installed wicket that wrote
-# it (`installed_version`). The events and their fields are `EVENTS`.
+# (one line). ``version=`` follows ``event=`` on every line: the running wicket that wrote
+# it (`running_version`). The events and their fields are `EVENTS`.
 #
 # A dry run's events (fetch, catalog, ingest) also carry ``dry_run=true``, and reach
 # ``wicket.log`` alone: a dry run writes no account log. A new log statement adds a row.
@@ -183,8 +184,14 @@ def request_end() -> dict[str, object]:
 
 
 @functools.cache
-def installed_version() -> str | None:
-    """The installed wicket's version, read once per process; None when it is not installed."""
+def running_version() -> str | None:
+    """The running code's version, read once per process: its checkout's pyproject.toml when
+    wicket runs from one (an editable install records the number only when installed), else the
+    installed metadata; None when neither exists. The one lookup for `--version` and the log.
+    """
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    if pyproject.is_file():
+        return str(tomllib.loads(pyproject.read_text())["project"]["version"])
     try:
         return importlib.metadata.version(PROGRAM)
     except importlib.metadata.PackageNotFoundError:
@@ -266,7 +273,7 @@ class LogfmtFormatter(logging.Formatter):
             ("account", getattr(record, "account", None) or _PROCESS["account"]),
             ("level", record.levelname.lower()),
             ("event", getattr(record, "event", None)),
-            ("version", installed_version()),
+            ("version", running_version()),
         ]
         fields = getattr(record, "fields", None)
         if isinstance(fields, dict):

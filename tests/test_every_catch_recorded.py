@@ -46,7 +46,7 @@ REVIEWED = Counter(
         ("auth.py", "read_halt"): 1,  # no HALT file: not halted
         ("auth.py", "clear_halt"): 1,  # no HALT file: nothing to clear
         ("auth.py", "logout_quietly"): 1,  # a logout after the work is done
-        ("log.py", "installed_version"): 1,  # wicket is not installed: no version
+        ("log.py", "running_version"): 1,  # wicket is not installed: no version
         ("log.py", "emit"): 2,  # the log's own write: handleError prints it on stderr
         ("lib/cli.py", "_verb_named"): 1,  # not a verb's name
         ("lib/cli.py", "parse_args"): 1,  # not a verb's name

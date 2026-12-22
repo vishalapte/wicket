@@ -7,7 +7,6 @@ and ``~/.config/wicket/accounts`` are temp dirs.
 
 from __future__ import annotations
 
-import tomllib
 from pathlib import Path
 from typing import Any, get_type_hints
 
@@ -83,25 +82,11 @@ def test_root_verbs_return_the_type_they_declare(verb: str) -> None:
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
 
 
-def test_version_reads_the_checkouts_pyproject(
+def test_version_prints_the_logs_version(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli, "version", lambda _: "0.0.0")  # a stale editable install
-    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    monkeypatch.setattr(cli, "running_version", lambda: "1.2.3")
     with pytest.raises(SystemExit) as done:
         cli.main(["--version"])
     assert done.value.code == 0
-    assert capsys.readouterr().out == f"wicket {project['project']['version']}\n"
-
-
-def test_version_reads_the_metadata_without_a_pyproject(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(cli, "version", lambda _: "9.9.9")
-    monkeypatch.setattr(
-        cli, "__file__", str(tmp_path / "site-packages" / "wicket" / "__main__.py")
-    )
-    with pytest.raises(SystemExit) as done:
-        cli.main(["--version"])
-    assert done.value.code == 0
-    assert capsys.readouterr().out == "wicket 9.9.9\n"
+    assert capsys.readouterr().out == "wicket 1.2.3\n"
