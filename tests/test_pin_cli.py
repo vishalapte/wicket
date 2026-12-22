@@ -6,6 +6,7 @@ in ``test_cli.py``. This file holds what only pin knows.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, get_type_hints
 
@@ -13,6 +14,7 @@ import pytest
 
 import wicket.schema
 from tests.conftest import HAS_FLAGS, ME, mail_root, stored
+from wicket.errors import ApiError
 from wicket.pin import api
 
 # One real call per verb, for the test that checks each result against its type: a stored
@@ -37,3 +39,14 @@ def test_pin_verbs_return_the_type_they_declare(verb: str) -> None:
     fn = api.VERBS[verb]
     result = fn(**SAMPLES[verb])
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
+
+
+@pytest.mark.parametrize("verb", sorted(api.VERBS))
+def test_pin_refuses_where_files_have_no_immutable_flag(
+    verb: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delattr(os, "chflags", raising=False)  # as on Linux
+    with pytest.raises(ApiError) as refused:
+        api.VERBS[verb](**SAMPLES[verb])
+    assert refused.value.reason == "no_file_flags"
+    assert refused.value.exit_code == 2

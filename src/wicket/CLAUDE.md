@@ -117,7 +117,8 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     only source. `pin` changes a stored file's flags, never its bytes: it adds or
     removes `UF_IMMUTABLE` from `st_flags`, keeping every other flag, and reads
     it back; set and clear act at once, as halt's do, and it logs no event of its
-    own.
+    own. Where `os.chflags` or `UF_IMMUTABLE` is missing (Linux) every pin verb
+    refuses with `no_file_flags`.
   - `auth.py`, `env.py`, `domains.py`, `message.py`, `manifest.py` (package
     root): shared. `env.DEFAULT_THREADS` is the one home for the worker-pool
     size; `domains.canonical_domain` for subdomain folding; `message.message_key`

@@ -107,7 +107,8 @@ each its own module: `python -m wicket.alias <list|create|update|delete>`,
 `~/.config/wicket/accounts`, and a sixth, `python -m wicket.summary refresh`, rewrites
 each account's `summary.txt`, which a plain `wicket report` reads. A seventh,
 `python -m wicket.pin <set|clear|check> ID...`, locks a stored message's file against
-deletion (the macOS user-immutable flag), unlocks it, or checks it.
+deletion (the macOS user-immutable flag), unlocks it, or checks it. Linux has no such flag a
+user can set, so there each pin verb refuses (`no_file_flags`) and changes nothing.
 
 | Verb | What it does |
 |---|---|
