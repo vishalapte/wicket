@@ -10,6 +10,24 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.27.0 - 2026-12-22
+
+### Added
+
+- feat: print the running code's version with wicket --version (`3db0938`)
+- feat(cron)!: schedule the jobs with racecar's make cron, from cronjobs (`587b5b5`)
+
+### Changed
+
+- chore: sync racecar 90f63f0c and lint the tests with no plugin (`ce74ce2`)
+
+### Fixed
+
+- fix(message): read a message whose parts are nested too deep to walk (`8de8e82`)
+- fix(log): stamp each log line with the running code's version (`2fc3d81`)
+- fix(cron): run the fetch jobs on Linux as on macOS (`2f32d4d`)
+- fix(pin): refuse on a system with no user-immutable file flag (`9cbd856`)
+
 ## 0.26.0 - 2026-12-21
 
 ### Added
