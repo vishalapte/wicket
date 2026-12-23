@@ -18,7 +18,6 @@ from wicket.records import Row
 from wicket.root import api as root_api
 from wicket.root.api import (
     all_addresses,
-    held_messages,
     manifest,
     report,
 )
@@ -75,11 +74,11 @@ def _seed(base: Path) -> Path:
     return base
 
 
-def test_held_messages_filters_downloaded_and_the_query(
+def test_filter_filters_downloaded_and_the_query(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path))
-    got = list(held_messages(account="you@gmail.com", query="from:delta.com"))
+    got = list(root_api.filter(account="you@gmail.com", query="from:delta.com"))
     assert len(got) == 1  # b@x is acme.com, c@x is not downloaded
     row, eml = got[0]
     assert row["id"] == "a@x"
@@ -89,10 +88,10 @@ def test_held_messages_filters_downloaded_and_the_query(
     other_year = tmp_path / "you@gmail.com" / "messages" / "2023" / "03"
     other_year.mkdir(parents=True)
     eml.rename(other_year / eml.name)
-    assert not list(held_messages(account="you@gmail.com", query="from:delta.com"))
+    assert not list(root_api.filter(account="you@gmail.com", query="from:delta.com"))
 
 
-def test_held_messages_matches_an_address_written_with_a_display_name(
+def test_filter_matches_an_address_written_with_a_display_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path))
@@ -102,11 +101,11 @@ def test_held_messages_matches_an_address_written_with_a_display_name(
         "from"
     ] = "Sales <sales@acme.com>"  # a raw header, as an older row holds
     write_shard(shard, rows)
-    got = list(held_messages(account="you@gmail.com", query="from:acme.com"))
+    got = list(root_api.filter(account="you@gmail.com", query="from:acme.com"))
     assert [row["id"] for row, _ in got] == ["b@x"]
 
 
-def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
+def test_filter_leaves_out_what_the_exclusion_maps_exclude(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One rule, as `report` leaves rows out: a message on an excluded list or from an
@@ -142,8 +141,8 @@ def test_held_messages_leaves_out_what_the_exclusion_maps_exclude(
     write_shard(shard_path(tmp_path / acct / "manifest", 2024), rows)
 
     assert report(acct)["messages"] == 1
-    assert [r["id"] for r, _ in held_messages(account=acct)] == ["m1@example.org"]
-    touching = held_messages(account=acct, query="example.net OR example.org")
+    assert [r["id"] for r, _ in root_api.filter(account=acct)] == ["m1@example.org"]
+    touching = root_api.filter(account=acct, query="example.net OR example.org")
     assert [r["id"] for r, _ in touching] == ["m1@example.org"]
 
 

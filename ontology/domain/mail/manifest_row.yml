@@ -1,0 +1,20 @@
+records: ["<store>/manifest/*.jsonl"]
+key: [$store, id]
+fields:
+  id: string
+  msgid: string
+  thread_id: string
+  date: datetime
+  size: {type: integer, null: true}
+  from: string
+  to: "list[string]"
+  cc: "list[string]"
+  bcc: "list[string]"
+  subject: string
+  labels: {type: "list[string]", null: true}
+  attachments: {type: "list[string]", null: true}
+  list_id: string
+  deleted: boolean
+  downloaded: boolean
+  stem: string
+  excluded: string

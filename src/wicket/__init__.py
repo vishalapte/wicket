@@ -5,7 +5,7 @@ A namespace, not an API surface. The root verbs are the root noun's: their api i
 the true home, never from here (this file holds no code):
 
     from wicket.root.api import catalog, CatalogOptions
-    from wicket.root.api import fetch, FetchOptions, held_messages
+    from wicket.root.api import fetch, FetchOptions, filter
     from wicket.root.api import report, sender_counts, all_addresses, manifest
     from wicket.env import resolve_store_dir, resolve_messages_dir
 

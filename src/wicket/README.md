@@ -25,6 +25,9 @@ folder, one rewrites each store's summary.txt, and one pins a stored file:
   IMAP cannot reach. Each message is written once to
   `<store>/messages/YYYY/MM/<stem>.eml`. Additive: an archived message is never
   deleted.
+- **`wicket filter`**: the stored messages a search matches (`--query`, `--from`,
+  `--to`, `--cc`, `--bcc`, `--subject`, `--attachment`; `docs/SEARCH.md`), newest
+  first, one line each; every store unless `--mail-account` names some; no IMAP.
 - **`wicket resolve ID...`**: each Message-ID's normalized form and its stored file,
   from every store's manifest (`wicket.lookup`); no IMAP.
 - **`python -m wicket.alias <list|create|update|delete>`**: edit
@@ -74,6 +77,7 @@ src/wicket/
   manifest.py        the year-sharded store (read / write / merge shards, write_eml, row_file)
   records.py         the manifest row's one declaration (Row)
   filing.py          which store a thread belongs in (the router)
+  search.py          the archive search: the grammar, and a store's stored messages that match
   lookup.py          a Message-ID to its stored file (the resolve rule; resolve and pin)
   reconcile.py       offline reconcile of `downloaded` against messages/
   exclusions.py      the excluded lists and senders, and the one row rule
@@ -84,7 +88,7 @@ src/wicket/
   root/              the root verbs' code, lib -> api -> face (the face is __main__.py):
     api.py           orchestration, and one request function per verb (VERBS)
     options.py       each verb's run options
-    lib/<verb>.py    the worker (engine): catalog, fetch, ingest, staged, report, resolve,
+    lib/<verb>.py    the worker (engine): catalog, fetch, ingest, staged, report, filter, resolve,
                       with fetch_imap and events; the face reaches it only through api
     lib/results.py   each verb's result type
     lib/renderer/plaintext.py   every line the verbs print

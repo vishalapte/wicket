@@ -26,6 +26,7 @@ ME = "you@gmail.com"
 SAMPLES: dict[str, dict[str, Any]] = {
     "catalog": {"mail_account": ME, "years": "2026"},
     "fetch": {"mail_account": ME},
+    "filter": {"query": "from:acme.com"},
     "ingest": {"mail_account": ME, "staged": True},
     "report": {},
     "resolve": {"ids": ["a@x", "nobody@x"]},
@@ -80,6 +81,13 @@ def test_root_verbs_return_the_type_they_declare(verb: str) -> None:
     fn = api.VERBS[verb]
     result = fn(**SAMPLES[verb])
     assert wicket.schema.conforms(result, get_type_hints(fn)["return"]) == []
+
+
+def test_the_filter_sample_finds_a_row_so_its_type_is_checked() -> None:
+    """An empty list conforms to any row type: the sample must find the stored message."""
+    assert [row["id"] for row in api.filter_root(**SAMPLES["filter"])["data"]] == [
+        "a@x"
+    ]
 
 
 def test_version_prints_the_logs_version(

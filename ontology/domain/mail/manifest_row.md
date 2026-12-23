@@ -1,0 +1,17 @@
+---
+name: manifest_row
+summary: "one message a store knows of: one line of <store>/manifest/<YYYY>.jsonl"
+pnode: [README.md]
+bearing: contract
+---
+
+# manifest_row
+
+One JSON object per line in `<store>/manifest/<YYYY>.jsonl` (ADR 0002). `catalog` writes the
+observation fields (`id` to `list_id`, and `deleted`); filing writes the settlement
+(`downloaded`, `stem`); `excluded` is the owner's mark, or ingest's `"duplicate of <id>"`.
+
+Every key is optional: a settlement merge carries only the fields it writes, and `list_id`
+is absent, never null, when a message has no `List-Id`. `size`, `labels` and `attachments`
+may be null: not known. `attachments` names the files attached to the message itself.
+The code's declaration is `records.Row`.

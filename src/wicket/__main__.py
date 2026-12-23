@@ -1,13 +1,13 @@
 """CLI entry: python -m wicket
 
 Portable, read-only mail tooling over IMAP: catalog a mailbox, fetch matching .eml,
-report over the manifest, ingest a local export, or resolve a Message-ID to its stored
-file.
+report over the manifest, ingest a local export, list the stored messages a search
+matches, or resolve a Message-ID to its stored file.
 
 The package's own command line: it lists the nouns this package composes in ``commands()``
 and runs the verbs declared on the package itself, ``catalog``, ``fetch``, ``report``,
-``ingest`` and ``resolve`` (`python -m wicket <verb> ...`). Their code is ``wicket.root``,
-so a root verb is addressed like any other noun's, from ``api`` to its renderer.
+``ingest``, ``filter`` and ``resolve`` (`python -m wicket <verb> ...`). Their code is
+``wicket.root``, so a root verb is addressed like any other noun's, from ``api`` to its renderer.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
 and hands its result to a renderer. It decides nothing and prints nothing itself. Every
@@ -168,6 +168,20 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
     return json_renderer.show(args, result, plaintext.print_ingest)
 
 
+def _cmd_filter(args: argparse.Namespace) -> int:
+    result = api.filter_root(
+        mail_account=args.mail_account,
+        query=args.query,
+        from_=args.from_,
+        to=args.to,
+        cc=args.cc,
+        bcc=args.bcc,
+        subject=args.subject,
+        attachment=args.attachment,
+    )
+    return json_renderer.show(args, result, plaintext.print_filter)
+
+
 def _cmd_resolve(args: argparse.Namespace) -> int:
     result = api.resolve_root(ids=args.id)
     dangling = any(ref["file"] is None for ref in result["data"])
@@ -180,6 +194,7 @@ def subcommands() -> list[tuple[str, str]]:
         ("fetch", "Get .eml for matching messages into the store's staging/"),
         ("report", "Read-only reports over the manifest (senders, addresses)"),
         ("ingest", "Additively file .eml into the manifest + messages/"),
+        ("filter", "The stored messages a search matches, newest first"),
         ("resolve", "Each Message-ID's normalized form and its stored file"),
     ]
 
@@ -409,8 +424,8 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "--subjects",
         action="store_true",
         help="Every file report keeps (not excluded), with its row's subject "
-        "(tab-separated `file<TAB>subject`): the store --mail-account names, else "
-        "every store.",
+        "(tab-separated `file<TAB>subject`; under --json, a message row each): the "
+        "store --mail-account names, else every store.",
     )
     p_report.add_argument(
         "--mail-account",
@@ -485,6 +500,57 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "its file, and nothing is ever unlinked: the Trash is the undo.",
     )
     p_ingest.set_defaults(func=_cmd_ingest)
+
+    p_filter = sub.add_parser(
+        "filter",
+        description=(
+            "The stored messages (downloaded, not excluded, the file on disk) a search "
+            "matches, newest first, one line each: date, from, subject. Read from every "
+            "store's manifest (no IMAP). The search is --query (docs/SEARCH.md) and the "
+            "field flags, each the shorthand for its tag (--from x is from:x): a flag "
+            "repeated is OR, different flags and --query are AND. Give at least one."
+        ),
+    )
+    p_filter.add_argument(
+        "--mail-account",
+        action="append",
+        default=None,
+        help="Search only this store (an account or a bucket); repeatable (any of "
+        "them). Absent: every store.",
+    )
+    p_filter.add_argument(
+        "--query",
+        default=None,
+        help='A search in the archive grammar (docs/SEARCH.md): "from:example.com '
+        'subject:invoice", "has:attachment", "attachment:pdf", "a OR b", "NOT x".',
+    )
+    for flag, dest, what in (
+        ("--from", "from_", "A sender address, domain or *.domain (from:)"),
+        ("--to", "to", "A to address, domain or *.domain (to:)"),
+        ("--cc", "cc", "A cc address, domain or *.domain (cc:)"),
+        ("--bcc", "bcc", "A bcc address, domain or *.domain (bcc:)"),
+        ("--subject", "subject", "Text the subject contains, case ignored (subject:)"),
+    ):
+        p_filter.add_argument(
+            flag,
+            dest=dest,
+            action="append",
+            default=None,
+            metavar="TEXT" if dest == "subject" else "ADDRESS",
+            help=f"{what}; repeatable.",
+        )
+    p_filter.add_argument(
+        "--attachment",
+        action="append",
+        nargs="?",
+        const=None,
+        default=None,
+        metavar="EXT",
+        help="With no value, a message with any attachment (has:attachment); with an "
+        "extension (pdf or .pdf), one with an attachment of that type "
+        "(attachment:pdf); repeatable.",
+    )
+    p_filter.set_defaults(func=_cmd_filter)
 
     p_resolve = sub.add_parser(
         "resolve",

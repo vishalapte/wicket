@@ -16,7 +16,8 @@ year-sharded manifest: `catalog` (observe the mailbox into the manifest) and
 on the mailbox over IMAP; `report` (manifest summaries and bucket views, no IMAP);
 and `ingest`, the only verb that files (`--staged`: what fetch got; `--src`: a local
 `.eml` export, routed per thread, for a mailbox IMAP cannot reach), writing each
-message once to `<store>/messages/YYYY/MM/<stem>.eml`; and `resolve`, a Message-ID's
+message once to `<store>/messages/YYYY/MM/<stem>.eml`; `filter`, the stored messages a
+search matches (`wicket.search`, docs/SEARCH.md; no IMAP); and `resolve`, a Message-ID's
 stored file (no IMAP). Every filing rule lives in `wicket.filing`, and the resolve rule in
 `wicket.lookup`. The nouns: `python -m wicket.alias` and
 `python -m wicket.store` edit three of the owner-authored maps,
@@ -96,6 +97,6 @@ mailbox owns, and topical grouping of mailbox-owned mail is a *view*
 ```
 make help                              # available targets
 .venv/bin/lint-imports                 # → Contracts: 1 kept, 0 broken.
-.venv/bin/python -m wicket             # subcommand help (catalog/fetch/report/ingest)
+.venv/bin/python -m wicket             # the nouns and verbs (catalog/fetch/report/ingest/filter/resolve)
 wicket ingest --src ...                # installed console script, same dispatch
 ```

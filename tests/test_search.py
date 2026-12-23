@@ -14,7 +14,7 @@ import pytest
 
 from wicket import message, search
 from wicket.records import Row
-from wicket.search import BadQuery, parse_query, row_test, shard_lines
+from wicket.search import BadQuery, build_tree, parse_query, row_test, shard_lines
 
 ALIASES = {  # {"delta.com": ["delta.org", "*.delta.com"]}, flattened
     "delta.com": "delta.com",
@@ -177,6 +177,75 @@ def _line(row: Row) -> bytes:
         pytest.param("café", _row(subject="CAFÉ"), True, id="non-ascii-upper"),
         pytest.param("CAFÉ", _row(subject="café"), True, id="non-ascii-lower"),
         pytest.param("a\\b", _row(subject="x a\\b y"), True, id="backslash"),
+        # Single quotes: a phrase at a word's start or after a tag's colon, else text.
+        pytest.param(
+            "'o\"brien' OR o'brien", _row(subject='o"brien'), True, id="single-quoted"
+        ),
+        pytest.param(
+            "'o\"brien' OR o'brien", _row(subject="o'brien"), True, id="apostrophe"
+        ),
+        pytest.param(
+            "'do not reply'", _row(subject="do not reply"), True, id="single-phrase"
+        ),
+        # subject: reads the subject only.
+        pytest.param(
+            "subject:hyatt",
+            _row(**{"from": "x@hyatt.com"}, subject="hello"),
+            False,
+            id="subject-not-the-sender",
+        ),
+        pytest.param(
+            "subject:hyatt", _row(subject="Hyatt stay"), True, id="subject-any-case"
+        ),
+        pytest.param(
+            'subject:"do not reply"',
+            _row(subject="Do Not Reply: x"),
+            True,
+            id="subject-phrase",
+        ),
+        pytest.param(
+            "subject:'do not reply'",
+            _row(subject="do not reply"),
+            True,
+            id="subject-single-phrase",
+        ),
+        pytest.param(
+            "subject:'do not reply'",
+            _row(subject="do reply"),
+            False,
+            id="subject-single-phrase-is-one-value",
+        ),
+        pytest.param("subject:x", _row(), False, id="subject-missing"),
+        # has:attachment and attachment:EXT read the attachments list.
+        pytest.param(
+            "has:attachment", _row(attachments=["a.pdf"]), True, id="has-attachment"
+        ),
+        pytest.param("has:attachment", _row(attachments=[]), False, id="has-none"),
+        pytest.param("has:attachment", _row(), False, id="has-unknown"),
+        pytest.param("has:attachment", _row(attachments=None), False, id="has-null"),
+        pytest.param(
+            "NOT has:attachment", _row(attachments=[]), True, id="not-has-none"
+        ),
+        pytest.param("NOT has:attachment", _row(), True, id="not-has-unknown"),
+        pytest.param(
+            "attachment:PDF", _row(attachments=["A.PDF"]), True, id="extension-case"
+        ),
+        pytest.param(
+            "attachment:.pdf", _row(attachments=["a.pdf"]), True, id="extension-dot"
+        ),
+        pytest.param(
+            "attachment:pdf",
+            _row(attachments=["x.pdf.txt"]),
+            False,
+            id="extension-at-the-end",
+        ),
+        pytest.param(
+            "attachment:pdf",
+            _row(attachments=["pdf"]),
+            False,
+            id="extension-not-a-name",
+        ),
+        pytest.param("attachment:pdf", _row(), False, id="extension-unknown"),
     ],
 )
 def test_a_query_matches(query: str, row: Row, found: bool) -> None:
@@ -202,11 +271,84 @@ def test_a_query_matches(query: str, row: Row, found: bool) -> None:
         pytest.param("to:delta.com.", "names no domain", id="trailing-dot"),
         pytest.param("from:john", "names no domain", id="no-domain"),
         pytest.param("from:john@x", "not an address", id="address-without-a-domain"),
+        pytest.param("' '", "blank", id="blank-quote"),
+        pytest.param("'abc", "not closed", id="open-single-quote"),
+        pytest.param("has:foo", "has:attachment is", id="has-other"),
+        pytest.param("subject:", "names nothing", id="bare-subject"),
+        pytest.param('subject:" "', "blank", id="blank-subject-phrase"),
+        pytest.param("attachment:", "names nothing", id="bare-attachment"),
+        pytest.param("attachment:.", "names nothing", id="bare-dot"),
     ],
 )
 def test_a_query_the_grammar_refuses(query: str, said: str) -> None:
     with pytest.raises(BadQuery, match=re.escape(said)):
         parse_query(query, ALIASES)
+
+
+@pytest.mark.parametrize(
+    ("query", "fields", "same_as"),
+    [
+        pytest.param(None, {"from": ["A.com"]}, "from:a.com", id="flag-is-its-tag"),
+        pytest.param(
+            None,
+            {"from": ["a.com", "b.com"]},
+            "from:a.com OR from:b.com",
+            id="repeated-is-or",
+        ),
+        pytest.param(
+            None,
+            {"from": ["a.com"], "subject": ["Invoice"]},
+            "from:a.com subject:invoice",
+            id="flags-are-and",
+        ),
+        pytest.param(
+            "x", {"to": ["b.com"]}, "x to:b.com", id="query-and-flags-are-and"
+        ),
+        pytest.param(
+            None,
+            {"subject": ["do not reply"]},
+            'subject:"do not reply"',
+            id="a-value-with-spaces",
+        ),
+        pytest.param(
+            None,
+            {"subject": ['O\'Brien "x"']},
+            search.Term("subject", "subject", 'o\'brien "x"'),
+            id="a-value-with-both-quotes",
+        ),
+        pytest.param(None, {"attachment": [None]}, "has:attachment", id="bare-flag"),
+        pytest.param(
+            None, {"attachment": [".PDF"]}, "attachment:pdf", id="extension-flag"
+        ),
+    ],
+)
+def test_the_field_flags_are_their_tags(
+    query: str | None,
+    fields: dict[str, list[str | None]],
+    same_as: str | search.Term,
+) -> None:
+    """A flag is its tag, lower-cased once; a value holding both quote kinds, which no
+    query can spell, is one term all the same."""
+    expected = (
+        same_as if isinstance(same_as, search.Term) else parse_query(same_as, ALIASES)
+    )
+    assert build_tree(query, fields, ALIASES) == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "fields", "said"),
+    [
+        pytest.param(None, {}, "no search", id="nothing"),
+        pytest.param(None, {"subject": [""]}, "--subject is empty", id="empty"),
+        pytest.param(None, {"from": ["  "]}, "--from is empty", id="blank"),
+        pytest.param(None, {"to": [None]}, "--to is empty", id="no-value"),
+    ],
+)
+def test_the_field_flags_refuse(
+    query: str | None, fields: dict[str, list[str | None]], said: str
+) -> None:
+    with pytest.raises(BadQuery, match=re.escape(said)):
+        build_tree(query, fields, ALIASES)
 
 
 def test_a_row_is_parsed_once_per_field(monkeypatch: pytest.MonkeyPatch) -> None:

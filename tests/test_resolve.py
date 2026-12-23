@@ -1,5 +1,5 @@
 """``wicket resolve`` and ``report --subjects``: a Message-ID to its stored file, by the one
-rule in `wicket.lookup`, and each kept file with its subject. Every store is a scratch
+rule in `wicket.lookup`, and each stored message as a ``message`` row. Every store is a scratch
 store under tmp_path.
 """
 
@@ -80,20 +80,24 @@ def test_a_row_whose_file_is_missing_is_dangling(mail: Path) -> None:
 
 def test_an_excluded_row_resolves_but_subjects_leaves_it_out(mail: Path) -> None:
     kept = stored(mail, ME, "a@x", stem="1" * 16, subject="kept")
-    excluded = stored(mail, ME, "b@x", stem="2" * 16, subject="gone", excluded=True)
+    excluded = stored(
+        mail, ME, "b@x", stem="2" * 16, subject="gone", excluded="duplicate of a@x"
+    )
     assert _files("b@x") == [str(excluded)]
     subjects = api.report_root(mail_account=ME, subjects=True)["subjects"]
-    assert subjects == [{"file": str(kept), "subject": "kept"}]
+    assert [(r["object"], r["account"], r["file"], r["subject"]) for r in subjects] == [
+        ("message", ME, str(kept), "kept")
+    ]
 
 
+# racecar: pins-existing every store was already covered; only the row's shape changed
 def test_subjects_covers_every_store_with_no_account(mail: Path) -> None:
     mine = stored(mail, ME, "a@x", stem="1" * 16, subject="one")
     work = stored(mail, WORK, "b@x", stem="2" * 16, subject="two")
     result = api.report_root(subjects=True)
     assert result["view"] == "subjects"
-    assert sorted(result["subjects"], key=lambda r: r["file"]) == sorted(
-        [{"file": str(mine), "subject": "one"}, {"file": str(work), "subject": "two"}],
-        key=lambda r: r["file"],
+    assert sorted((r["file"], r["subject"]) for r in result["subjects"]) == sorted(
+        [(str(mine), "one"), (str(work), "two")]
     )
 
 

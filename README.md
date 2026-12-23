@@ -116,6 +116,7 @@ user can set, so there each pin verb refuses (`no_file_flags`) and changes nothi
 | `wicket fetch` | Get full `.eml` for matching messages into the store's `staging/`, **filing nothing**; `wicket ingest --staged` files them. |
 | `wicket report` | Read-only summaries over the manifest (every account's counts, one account's summary, top senders, every address, a bucket across every store, every account by year, each kept file with its row's subject). No IMAP. |
 | `wicket ingest` | The only verb that files. `--staged` files what `fetch` got; `--src` files local `.eml` — a folder (a desktop-client drag-export) or a single message — routing each thread to the account it belongs to, for mailboxes wicket can't reach over IMAP. **Additive**; never deletes an archived message. |
+| `wicket filter` | The stored messages a search matches, newest first, one line each (date, from, subject): `--query` in the archive grammar ([`docs/SEARCH.md`](docs/SEARCH.md)) and the field flags `--from`, `--to`, `--cc`, `--bcc`, `--subject`, `--attachment [EXT]`. Every store unless `--mail-account` names some. No IMAP. |
 | `wicket resolve ID...` | Each Message-ID's normalized form and its stored file, from every store's manifest: the bare row first, then later copies; the first store in sorted order wins. Exits 1 when an ID has no stored file, after printing every line. No IMAP. |
 | `python -m wicket.alias` | Edit `domain-aliases.json`: which domains are really another (`us.icapenergy.com` is `icapenergy.com`). No IMAP. |
 | `python -m wicket.store` | Edit which store mail goes to: a sender domain (`--from`, `domain-routes.json`) or one of your addresses (`--to`, `account-aliases.json`). No IMAP. |
@@ -180,10 +181,10 @@ is a query over the row's `from`, `to`, `cc`, `bcc` and `attachments`.
 
 A message is linked to every domain it touches through its row's `from`, `to`, `cc`
 and `bcc`; there is no filing rank and no single `domain`. A search
-(`held_messages(query=...)`, grammar in [`docs/SEARCH.md`](docs/SEARCH.md)) matches those
-fields, the subject and attachment names, folded by `domain-aliases.json`; it scans the
-manifest as text and decodes only the lines that could match. `held_messages` leaves out what `report` leaves
-out: a row marked `excluded`, on an excluded list, or from an excluded sender, as the
+(`wicket filter`, or `filter(query=...)` in Python; grammar in [`docs/SEARCH.md`](docs/SEARCH.md))
+matches those fields, the subject and attachment names, folded by `domain-aliases.json`; it
+scans the manifest as text and decodes only the lines that could match. It leaves out what
+`report` leaves out: a row marked `excluded`, on an excluded list, or from an excluded sender, as the
 maps say now. A message whose row is `excluded` is skipped and counted, never filed.
 
 ## CLI reference
@@ -216,7 +217,7 @@ At most one of `--last`, `--years` and `--full`; two exit 2.
 **`wicket fetch`** gets `.eml` for matching messages into
 `<mail-root>/<account>/staging/<thread-id>/<msgid>@<INTERNALDATE>.eml` and **files nothing**:
 `wicket ingest --staged` files them into `messages/`, and until then they are not in
-`report` or `held_messages`. A message already **got** (filed, staged, excluded, or set aside
+`report` or `filter`. A message already **got** (filed, staged, excluded, or set aside
 under `<mail-root>/.duplicates/<account>/`) is never downloaded again. Pass at most one of
 `--domains` / `--query` / `--last`; with one, fetch runs one pass over it.
 
@@ -312,7 +313,24 @@ the manifest.
 | `--bucket NAME` | Every message **any** store holds that this bucket claims (`travel`, `shopping`), grouped by store. A view, not a location; with `--mail-account`, exits 2. |
 | `--by-year` | One row per account (a folder in `~/.config/wicket/accounts`, with or without an `imap.json`), one column per year, each cell `local/not local`, with totals. Local is downloaded; not local is not downloaded and not deleted. An excluded row (yours, or on an excluded list) is in neither count. With `--mail-account`, exits 2. |
 | `--mail-account ACCOUNT` | Scopes the manifest store. Default `$WICKET_ACCOUNT`, else the only account folder. |
-| `--json` | Print the result as JSON instead of text: `view` (`summary`, `senders`, `addresses`, `bucket`, `by_year`) and that view's data. |
+| `--subjects` | Every stored message (`file<TAB>subject`): the store `--mail-account` names, else every store. Under `--json`, each is a `message` row, as `wicket filter` returns it. |
+| `--json` | Print the result as JSON instead of text: `view` (`summary`, `senders`, `addresses`, `bucket`, `by_year`, `subjects`) and that view's data. |
+
+**`wicket filter`** lists the stored messages (downloaded, not excluded, the file on disk) a
+search matches, newest first: one line each, `date  from  subject`, at most 120 characters,
+the date in local time. No IMAP, no credentials. The search is `--query` and the field
+flags; each flag is the shorthand for its tag in the grammar
+([`docs/SEARCH.md`](docs/SEARCH.md)), so `--from x` is `from:x`. A flag repeated is OR;
+different flags and `--query` are AND. With none, it exits 2.
+
+| Flag | Meaning |
+|---|---|
+| `--query QUERY` | A search in the archive grammar: `"from:delta.com subject:invoice"`, `"has:attachment"`, `"a OR b"`, `"NOT x"`. |
+| `--from`, `--to`, `--cc`, `--bcc ADDRESS` | An exact address, a domain (`delta.com` or `@delta.com`) or `*.delta.com`, in that field. |
+| `--subject TEXT` | Text the subject contains, case ignored (`subject:TEXT`). |
+| `--attachment [EXT]` | With no value, a message with any attachment (`has:attachment`); with an extension, `pdf` or `.pdf`, an attachment of that type (`attachment:pdf`). |
+| `--mail-account ACCOUNT` | Search only this store (an account or a bucket); repeatable. Absent: every store. A name with no store exits 2. |
+| `--json` | A list object of `message` rows: every key of the manifest row as stored, and `object`, `account` (the store) and `file`. |
 
 **`wicket ingest`** is the only verb that files: it writes a body to
 `messages/YYYY/MM/<stem>.eml` and records `downloaded` and `stem` on its row
@@ -665,7 +683,7 @@ item naming its own kind. `--json` prints exactly that object.
 from pathlib import Path
 
 from wicket.root.api import catalog
-from wicket.root.api import fetch, FetchOptions, held_messages
+from wicket.root.api import fetch, FetchOptions, filter
 from wicket.root.api import report, manifest, bucket_rows
 from wicket.root.api import ingest, IngestOptions
 from wicket.env import resolve_messages_dir
@@ -686,8 +704,9 @@ ingest(                                             # file a local .eml export (
 for account, rows in bucket_rows("travel").items():
     print(account, len(rows))
 
-# read the held mail and manifest (no IMAP, no credentials)
-for row, eml in held_messages(query="from:delta.com OR from:united.com"):
+# read the stored mail and manifest (no IMAP, no credentials); every store unless
+# account= names one
+for row, eml in filter(query="from:delta.com OR from:united.com"):
     itinerary = parse_flight(eml.read_bytes())      # the consumer's own parser
 
 rows = manifest()                  # the whole year-sharded store, {id: row}
@@ -695,7 +714,7 @@ messages = resolve_messages_dir("you@gmail.com")  # <store>/messages/YYYY/MM/<st
 ```
 
 `FetchOptions` takes no `dest`: fetch files nothing, and a destination is refused
-with a message saying so. Staged mail reaches `held_messages` once
+with a message saying so. Staged mail reaches `filter` once
 `ingest(..., options=IngestOptions(staged=True))` has filed it.
 
 To depend on wicket from another project, pin a git tag:
@@ -800,6 +819,7 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK
   python -m wicket ingest   [subcommand] OK
+  python -m wicket filter   [subcommand] OK
   python -m wicket resolve   [subcommand] OK
 ```
 <!-- END cli-tree -->

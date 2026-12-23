@@ -1,0 +1,6 @@
+depends_on: [manifest_row]
+required: [object, account, file]
+fields:
+  object: {type: enum, values: [message]}
+  account: string
+  file: path

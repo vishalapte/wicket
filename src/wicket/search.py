@@ -4,29 +4,45 @@ Four steps, one query tree. `parse_query` reads the query and folds each domain
 through its alias group (step 1). `shard_lines` compiles that tree into a search of a
 shard's raw text for the lines that could match, so no other line is decoded (step 2),
 and `row_test` compiles the same tree into the exact test on a decoded row (step 3).
-The caller (`wicket.root.api.held_messages`) finds each kept row's file (step 4).
+`held` runs them over one store and finds each kept row's file (step 4); the
+callers (`wicket.root.api.filter`, ``wicket filter``, ``report --subjects``) all use it.
+`build_tree` makes the one tree from a query and the field flags.
 
 A line holding a row `row_test` keeps is always one `shard_lines` finds: each term's
 text is written the way the shard writes it (`json.dumps`, non-ASCII as ``\\uXXXX``),
 and every field a term reads is on the line.
 
-Pure stdlib over the alias map (`wicket.domains`) and the row (`wicket.records`).
+Pure stdlib over the alias map (`wicket.domains`), the row (`wicket.records`), the store
+(`wicket.manifest`) and the exclusion rule (`wicket.exclusions`).
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from wicket.domains import DOMAIN_RE, canonical_domain
+from wicket.env import resolve_messages_dir, resolve_store_dir
+from wicket.exclusions import account_excluded, is_excluded
+from wicket.manifest import row_file, scan_store, year_files
 from wicket.message import addresses
 from wicket.records import Row
 
 ADDRESS_FIELDS = ("from", "to", "cc", "bcc")
 TEXT_FIELDS = (*ADDRESS_FIELDS, "subject", "attachments")
+# The tags beside the address tags: each reads one field that is no address.
+OTHER_TAGS = ("subject", "has", "attachment")
+TAGS = (*ADDRESS_FIELDS, *OTHER_TAGS)
+# The tags a field flag is the shorthand for (`build_tree`), in ``wicket filter``'s order.
+FLAG_TAGS = (*ADDRESS_FIELDS, "subject", "attachment")
 OPERATORS = ("AND", "OR", "NOT")
+QUOTES = "\"'"
+# The raw bytes a shard line holds when its row's attachments list is not empty: the
+# form `json.dumps` writes (`manifest.py`), matched as is, never JSON-escaped.
+HAS_ATTACHMENT = b'"attachments": ["'
 
 
 class BadQuery(ValueError):
@@ -35,11 +51,14 @@ class BadQuery(ValueError):
 
 @dataclass(frozen=True)
 class Term:
-    """One term. ``field`` is None for a plain word, else one of `ADDRESS_FIELDS`.
+    """One term. ``field`` is None for a plain word, else the field it reads: one of
+    `ADDRESS_FIELDS`, ``subject`` or ``attachments``.
 
     ``kind`` is ``text`` (a plain word: ``value`` is text), ``address`` (an exact
-    address), ``domain`` (an address whose domain is ``value``) or ``below`` (an
-    address whose domain is below ``value``, at any depth).
+    address), ``domain`` (an address whose domain is ``value``), ``below`` (an
+    address whose domain is below ``value``, at any depth), ``subject`` (the subject
+    contains ``value``), ``has_attachment`` (the attachments list is not empty) or
+    ``extension`` (an attachment's file name ends with ``.`` and ``value``).
     """
 
     field: str | None
@@ -56,6 +75,8 @@ class Node:
 
 
 Query = Node | Term
+# What `held` and `wicket.root.api.filter` yield: each stored message's row and file.
+QuerySet = Iterator[tuple[Row, Path]]
 
 
 def parse_query(query: str, aliases: dict[str, str]) -> Query:
@@ -72,28 +93,88 @@ def parse_query(query: str, aliases: dict[str, str]) -> Query:
     return tree
 
 
+def build_tree(
+    query: str | None,
+    fields: Mapping[str, Sequence[str | None]],
+    aliases: dict[str, str],
+) -> Query:
+    """The one tree of a search given as a query and field flags (``wicket filter``).
+
+    ``fields`` maps a tag (`TAGS` but ``has``) to its values: each is the shorthand for
+    its tag, ``from: [x]`` for ``from:x``, and an ``attachment`` value of None for
+    ``has:attachment``. A tag's values are joined by OR; the tags and the query by AND.
+    Each value is lower-cased here, as a query's words are. Raises `BadQuery` for an
+    empty or blank value, a refused query, or no search at all.
+    """
+    parts: list[Query] = []
+    if query is not None:
+        parts.append(parse_query(query, aliases))
+    for tag, values in fields.items():
+        terms: list[Query] = []
+        for value in values:
+            if value is None and tag == "attachment":
+                terms.append(_term("has:attachment", aliases))
+                continue
+            if value is None or not value.strip():
+                raise BadQuery(f"--{tag} is empty")
+            terms.append(_term(f"{tag}:{value}", aliases))
+        if terms:
+            parts.append(_any(terms))
+    if not parts:
+        raise BadQuery("no search: give --query or a field flag")
+    return parts[0] if len(parts) == 1 else Node("and", tuple(parts))
+
+
 # --- step 1: tokens, grammar, aliases ------------------------------------
 
 Token = tuple[str, str]  # (kind, text): kind is "(", ")", "op", "word" or "quoted"
 
 
 def _tokens(query: str) -> list[Token]:
+    """The query's tokens. A phrase in ``"`` or ``'`` is one word, the other quote kind
+    inside it text; it opens at the start of a word, or right after a tag's colon, where
+    it is that tag's value. A ``'`` anywhere else is an ordinary character."""
     tokens: list[Token] = []
-    for match in re.finditer(r'"([^"]*)("?)|[()]|[^\s()"]+', query):
-        text = match.group(0)
-        if text.startswith('"'):
-            if not match.group(2):
-                raise BadQuery("a quote is not closed")
-            if not match.group(1):
-                raise BadQuery('an empty "" names nothing')
-            tokens.append(("quoted", match.group(1)))
-        elif text in "()":
-            tokens.append((text, text))
-        elif text in OPERATORS:
-            tokens.append(("op", text))
+    at, end = 0, len(query)
+    while at < end:
+        char = query[at]
+        if char.isspace():
+            at += 1
+        elif char in "()":
+            tokens.append((char, char))
+            at += 1
+        elif char in QUOTES:
+            phrase, at = _phrase(query, at)
+            tokens.append(("quoted", phrase))
         else:
-            tokens.append(("word", text))
+            word, at = _word(query, at)
+            tokens.append(("op", word) if word in OPERATORS else ("word", word))
     return tokens
+
+
+def _phrase(query: str, at: int) -> tuple[str, int]:
+    """The phrase whose opening quote is at ``at``, and where the text after it starts."""
+    close = query.find(query[at], at + 1)
+    if close < 0:
+        raise BadQuery("a quote is not closed")
+    phrase = query[at + 1 : close]
+    if not phrase.strip():
+        raise BadQuery("an empty or blank quoted phrase names nothing")
+    return phrase, close + 1
+
+
+def _word(query: str, at: int) -> tuple[str, int]:
+    """The word starting at ``at`` (up to a space, a bracket or a ``"``), and where the
+    text after it starts. A tag's colon followed by a quote takes the phrase as its
+    value: ``subject:"do not reply"`` is one word."""
+    start = at
+    while at < len(query) and not query[at].isspace() and query[at] not in '()"':
+        if query[at] == ":" and query[start:at].lower() in TAGS:
+            if at + 1 < len(query) and query[at + 1] in QUOTES:
+                phrase, after = _phrase(query, at + 1)
+                return query[start : at + 1] + phrase, after
+        at += 1
+    return query[start:at], at
 
 
 def _expression(
@@ -142,9 +223,27 @@ def _unit(tokens: list[Token], aliases: dict[str, str]) -> tuple[Query, list[Tok
 
 def _term(word: str, aliases: dict[str, str]) -> Query:
     field, colon, value = word.partition(":")
-    if colon and field.lower() in ADDRESS_FIELDS:
-        return _tagged(field.lower(), value.lower(), aliases)
+    tag, value = field.lower(), value.lower()
+    if colon and tag in ADDRESS_FIELDS:
+        return _tagged(tag, value, aliases)
+    if colon and tag in OTHER_TAGS:
+        return _other(tag, value)
     return _plain(word.lower(), aliases)
+
+
+def _other(tag: str, value: str) -> Term:
+    """``subject:V``, ``has:attachment`` or ``attachment:EXT`` (a leading dot dropped)."""
+    if tag == "has":
+        if value != "attachment":
+            raise BadQuery(f"has:{value} is not a term; has:attachment is")
+        return Term("attachments", "has_attachment", "")
+    if tag == "attachment":
+        value = value.removeprefix(".")
+    if not value.strip():
+        raise BadQuery(f"{tag}: names nothing")
+    if tag == "subject":
+        return Term("subject", "subject", value)
+    return Term("attachments", "extension", value)
 
 
 def _tagged(field: str, value: str, aliases: dict[str, str]) -> Query:
@@ -244,14 +343,15 @@ def _any_of(found: list[set[int] | None]) -> set[int] | None:
     return set().union(*found)  # type: ignore[arg-type]
 
 
-def _texts_of(tree: Query) -> list[str] | None:
+def _texts_of(tree: Query) -> list[str | bytes] | None:
     """The texts a line holding a term, or any term of an ``OR`` of terms, contains;
-    None for ``AND`` and ``NOT``."""
+    None for ``AND`` and ``NOT``. A text is a ``str`` written as the shard writes it,
+    or ``bytes`` matched as they are."""
     if isinstance(tree, Term):
         return [_line_text(tree)]
     if tree.op != "or":
         return None
-    texts: list[str] = []
+    texts: list[str | bytes] = []
     for part in tree.parts:
         found = _texts_of(part)
         if found is None:
@@ -260,12 +360,16 @@ def _texts_of(tree: Query) -> list[str] | None:
     return texts
 
 
-def _patterns(texts: list[str]) -> list[re.Pattern[bytes]]:
+def _patterns(texts: list[str | bytes]) -> list[re.Pattern[bytes]]:
     """One pattern per first character for the ASCII texts, so the search skips to each
-    place that character occurs; one each for a text with non-ASCII letters."""
+    place that character occurs; one each for a text with non-ASCII letters, and for
+    raw bytes."""
     by_first: dict[bytes, set[bytes]] = {}
     patterns: list[re.Pattern[bytes]] = []
     for text in dict.fromkeys(texts):
+        if isinstance(text, bytes):
+            patterns.append(re.compile(re.escape(text)))
+            continue
         if not text.isascii():
             patterns.append(re.compile(_escaped(text)))
             continue
@@ -277,11 +381,14 @@ def _patterns(texts: list[str]) -> list[re.Pattern[bytes]]:
     return patterns
 
 
-def _line_text(term: Term) -> str:
-    """The text a line holding this term must contain, before JSON escaping."""
+def _line_text(term: Term) -> str | bytes:
+    """The text a line holding this term must contain, before JSON escaping; for
+    ``has:attachment``, the raw bytes of a non-empty list (`HAS_ATTACHMENT`)."""
+    if term.kind == "has_attachment":
+        return HAS_ATTACHMENT
     if term.kind == "domain":
         return "@" + term.value
-    if term.kind == "below":
+    if term.kind in ("below", "extension"):
         return "." + term.value
     return term.value
 
@@ -345,6 +452,8 @@ def _compile(tree: Query) -> Callable[[_Parsed], bool]:
 def _matches(term: Term, parsed: _Parsed) -> bool:
     if term.field is None and term.kind == "text":
         return any(term.value in text.lower() for text in _texts(parsed.row))
+    if term.field in ("subject", "attachments"):
+        return _other_matches(term, parsed.row)
     fields = ADDRESS_FIELDS if term.field is None else (term.field,)
     found = [a for f in fields for a in parsed.addresses(f)]
     if term.kind == "address":
@@ -353,6 +462,17 @@ def _matches(term: Term, parsed: _Parsed) -> bool:
     if term.kind == "domain":
         return term.value in domains
     return any(d.endswith("." + term.value) for d in domains)
+
+
+def _other_matches(term: Term, row: Row) -> bool:
+    """``subject:V``, ``has:attachment`` or ``attachment:EXT`` on a row; a missing or null
+    field is no subject and no attachment."""
+    if term.kind == "subject":
+        return term.value in str(row.get("subject") or "").lower()
+    names = row.get("attachments") or []
+    if term.kind == "has_attachment":
+        return bool(names)
+    return any(str(name).lower().endswith("." + term.value) for name in names)
 
 
 def _texts(row: Row) -> list[str]:
@@ -366,3 +486,31 @@ def _texts(row: Row) -> list[str]:
         elif value is not None:
             texts.append(str(value))
     return texts
+
+
+# --- step 4: the stored messages of one store --------------------------------
+
+
+def held(store: str, tree: Query | None) -> QuerySet:
+    """Yield ``(row, eml_path)`` for every stored message of ``store`` (an account or a
+    bucket, as resolved) that ``tree`` matches (every one when None), in store order.
+
+    A stored message is downloaded, not excluded (`exclusions.is_excluded`, by the maps
+    as they are now; a malformed map raises ``ValueError``), and has its file under
+    ``messages/<its shard's year>/`` (`manifest.row_file`). Only the lines `shard_lines`
+    keeps are decoded. Read-only: no IMAP, no credentials.
+    """
+    find = year_files(resolve_messages_dir(store))
+    excluded = account_excluded(store)
+    lines: Callable[[bytes], set[int] | None] = lambda _data: None
+    keep_row: Callable[[Row], bool] = lambda _row: True
+    if tree is not None:
+        lines, keep_row = shard_lines(tree), row_test(tree)
+    for year, row in scan_store(resolve_store_dir(store), lines):
+        if not row.get("downloaded") or is_excluded(row, excluded):
+            continue
+        if not keep_row(row):
+            continue
+        path = row_file(find, year, row)
+        if path is not None:
+            yield row, path

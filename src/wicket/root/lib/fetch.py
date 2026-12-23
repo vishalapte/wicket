@@ -5,7 +5,7 @@ fetch only gets mail. Each body lands at its provider's staged name under
 ``<thread_id>/<msgid>@<INTERNALDATE>.eml``),
 and ``ingest --staged`` is the separate command that files it into the store by
 `wicket.filing`'s rules (plan rule 6). Staged mail is not in ``report`` or
-``held_messages`` until it is filed.
+``filter`` until it is filed.
 
 Two entry points. `download` is one pass over a provider search (``--domains``,
 ``--query`` or ``--last``). `download_years` gets every message the provider's

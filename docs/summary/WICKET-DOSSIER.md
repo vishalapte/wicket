@@ -154,13 +154,18 @@ external_surface:
     - verb: wicket report
       module: wicket.__main__
       args: "--senders | --addresses | --bucket NAME | --by-year | --subjects (mutually exclusive); --mail-account"
-      behavior: Read-only summaries over the manifest. No IMAP, no credentials. --bucket reads across EVERY store and reports what a bucket claims and where it physically lives. --subjects lists each kept file (not excluded) with its row's subject, for one store or every store.
+      behavior: Read-only summaries over the manifest. No IMAP, no credentials. --bucket reads across EVERY store and reports what a bucket claims and where it physically lives. --subjects lists each stored message (not excluded) with its row's subject, for one store or every store; under --json each is a message row, as filter returns it.
       exit: "0 ok, 2 on config error"
     - verb: wicket ingest
       module: wicket.__main__
       args: "--src | --staged (exactly one); --mail-account --tag --force --no-delete --dry-run"
       behavior: The only verb that files. --staged files what fetch got for one account (duplicates to <mail root>/.duplicates/<store>/). --src files local .eml (a folder, or one file); omit --mail-account to route each thread to the store it belongs to. No IMAP. Additive. Archived sources move to ~/.Trash unless --no-delete. A row marked excluded is skipped and counted.
       exit: "0 ok, 2 on mismatch / absent root / no .eml"
+    - verb: wicket filter
+      module: wicket.__main__
+      args: "--query QUERY; --from --to --cc --bcc ADDRESS; --subject TEXT; --attachment [EXT] (each repeatable: OR); --mail-account (repeatable); --json"
+      behavior: The stored messages a search matches (docs/SEARCH.md), newest first, one line each (date, from, subject; at most 120 characters). Each field flag is the shorthand for its tag; different flags and --query are AND. Every store unless --mail-account names some. --json gives a list object of message rows. No IMAP, no credentials.
+      exit: "0 ok, 2 on a refused query, an empty value, no search, an account with no store, or an absent mail root"
     - verb: wicket resolve
       module: wicket.__main__
       args: "ID... (one or more, after -- when one starts with -); --json"
@@ -210,10 +215,10 @@ external_surface:
       module: wicket.root.api
       signature: "fetch(account: str | None = None, *, options: FetchOptions) -> dict"
       behavior: Get matching .eml into the store's staging dir. FetchOptions enforces at-most-one-of domains/query, and refuses dest, at construction.
-    - name: held_messages
+    - name: filter
       module: wicket.root.api
-      signature: "held_messages(account: str | None = None, query: str | None = None) -> Iterator[tuple[Row, Path]]"
-      behavior: The consumer-facing read — every downloaded message and the path to its .eml. No IMAP, no credentials. This is what factotum and meridian actually want.
+      signature: "filter(account: str | None = None, query: str | None = None) -> QuerySet"
+      behavior: The consumer-facing read — every stored message a search matches (docs/SEARCH.md) and the path to its .eml, from the store account names, else every store. No IMAP, no credentials. This is what factotum and meridian actually want.
     - name: ingest
       module: wicket.root.api
       signature: "ingest(account: str | None = None, *, options: IngestOptions) -> dict"

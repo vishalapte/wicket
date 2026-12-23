@@ -14,6 +14,8 @@ every key.
 
 from typing import Literal, NotRequired, TypedDict
 
+from wicket.records import Row
+
 
 class DomainCount(TypedDict):
     """One domain and how many messages it holds, most first."""
@@ -310,11 +312,17 @@ class IngestRoot(TypedDict):
     unrecognized: NotRequired[list[str]]
 
 
-class SubjectRow(TypedDict):
-    """One kept file ``report --subjects`` lists: its path, and its row's subject."""
+# A TypedDict class extends `Row`, declared by a call (``from`` is a keyword); pylint
+# reads the call as no class.
+class MessageRow(Row):  # pylint: disable=inherit-non-class
+    """One stored message (ontology/domain/mail/message): every key of its manifest row
+    as stored, a missing key left missing, and ``object``, ``account`` (the store it is
+    in, an account or a bucket) and ``file`` (its ``.eml``). What ``wicket filter`` and
+    ``report --subjects`` return."""
 
+    object: Literal["message"]
+    account: str
     file: str
-    subject: str
 
 
 class ReportRoot(TypedDict):
@@ -322,8 +330,8 @@ class ReportRoot(TypedDict):
 
     ``summary`` carries ``store_dir`` and ``counts``, ``senders`` its rows, ``addresses``
     its list, ``bucket`` the bucket's view, ``by_year`` every account by year,
-    ``accounts`` every account's counts, ``subjects`` each kept file with its row's
-    subject.
+    ``accounts`` every account's counts, ``subjects`` each stored message (a
+    ``message`` row).
     """
 
     object: Literal["report"]
@@ -337,7 +345,7 @@ class ReportRoot(TypedDict):
     bucket: NotRequired[BucketView]
     by_year: NotRequired[ByYearView]
     accounts: NotRequired[AccountsView]
-    subjects: NotRequired[list[SubjectRow]]
+    subjects: NotRequired[list[MessageRow]]
 
 
 class MessageRef(TypedDict):
@@ -360,4 +368,13 @@ class ResolveRoot(TypedDict):
 
     object: Literal["list"]
     data: list[MessageRef]
+    has_more: bool
+
+
+class FilterRoot(TypedDict):
+    """What ``wicket filter`` returns: each stored message the search matches, newest
+    first, as a list object of ``message`` rows."""
+
+    object: Literal["list"]
+    data: list[MessageRow]
     has_more: bool

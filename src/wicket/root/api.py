@@ -27,7 +27,11 @@ messages/staging/store/credential paths, turns the one filter given (``domains``
 store's lock (`env.store_lock`) and appends counts and years, never subjects, addresses
 or paths, to the account's log (`log.append_log`: ``log/<account>.log`` under
 ``$XDG_STATE_HOME/wicket``), as events (``fetch.start``, ``fetch.year``, ``fetch.end``).
-The read-side helper `held_messages` (no IMAP, no credentials) lives here too.
+The read-side helper `filter` (no IMAP, no credentials) lives here too.
+
+filter: the stored messages a search matches (`search.build_tree` from ``--query`` and the
+field flags, `search.held` per store), newest first, through the worker `lib.filter`.
+Read-only: no IMAP, no credentials; every store unless ``--mail-account`` names some.
 
 resolve: each Message-ID's normalized form and stored file, by `wicket.lookup`'s rule (the
 one ``wicket pin`` uses), through the worker `lib.resolve`. Read-only: no IMAP, no
@@ -61,11 +65,11 @@ import imaplib
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, cast
+from typing import Any, cast
 
 import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.auth import AuthError, Halted, load_credentials
@@ -97,15 +101,10 @@ from wicket.env import (
     store_lock,
 )
 from wicket.errors import ApiError, refusals, refused, refusing
-from wicket.exclusions import account_excluded, is_excluded
+from wicket.exclusions import account_excluded
 from wicket.filing import AccountFor, build_domain_query
 from wicket.log import event, set_process_account
-from wicket.manifest import (
-    load_store,
-    row_file,
-    scan_store,
-    year_files,
-)
+from wicket.manifest import load_store
 from wicket.provider import (
     Provider,
     Search,
@@ -116,7 +115,7 @@ from wicket.provider import (
     year_span,
 )
 from wicket.records import Row
-from wicket.search import parse_query, row_test, shard_lines
+from wicket.search import FLAG_TAGS, QuerySet, build_tree, held, parse_query
 
 from .lib import report as report_lib
 from .lib.catalog import sweep
@@ -129,6 +128,8 @@ from .lib.events import (
     staged_end,
 )
 from .lib.fetch import COUNT_KEYS, FetchRun, RunHooks, download, download_years
+from .lib.filter import newest_first
+from .lib.filter import rows as message_rows
 from .lib.ingest import Target, ingest_folder, ingest_routed
 from .lib.renderer.plaintext import (
     busy_lines,
@@ -146,6 +147,7 @@ from .lib.results import (
     ByYearView,
     CatalogRoot,
     FetchRoot,
+    FilterRoot,
     IngestRoot,
     ReportCounts,
     ReportRoot,
@@ -162,7 +164,7 @@ __all__ = [
     "bucket_rows",
     "catalog",
     "fetch",
-    "held_messages",
+    "filter",
     "ingest",
     "manifest",
     "report",
@@ -183,7 +185,7 @@ def _named(account: str | None) -> None:
 def _resolve(account: str | None) -> str:
     """`env.resolve_account`, and the result made the process account. Used by the verbs
     whose runs log (catalog, fetch, ingest, the report summary); the read helpers
-    (`report`, `manifest`, `held_messages`...) log nothing and set nothing."""
+    (`report`, `manifest`, `filter`...) log nothing and set nothing."""
     resolved = resolve_account(account)
     set_process_account(resolved)
     return resolved
@@ -439,43 +441,24 @@ def fetch(
     return stats
 
 
-def held_messages(
+def filter(  # pylint: disable=redefined-builtin
     account: str | None = None, query: str | None = None
-) -> Iterator[tuple[Row, Path]]:
-    """Yield ``(row, eml_path)`` for every downloaded message the store keeps that
-    matches ``query`` (docs/SEARCH.md; every message when None).
+) -> QuerySet:
+    """Yield ``(row, eml_path)`` for every stored message (`search.held`) that matches
+    ``query`` (docs/SEARCH.md; every message when None), store by store: the store
+    ``account`` names, else every store. Read-only. A refused query raises
+    `search.BadQuery`, and a malformed map ``ValueError``, both ``ValueError``s."""
+    aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
+    tree = None if query is None else parse_query(query, aliases)
+    for store in _stores([account] if account else []):
+        yield from held(store, tree)
 
-    Read-only (no IMAP, no credentials). The query's domains are folded through
-    ``domain-aliases.json`` (`search.parse_query`, which raises `search.BadQuery`, a
-    ``ValueError``, for a query the grammar refuses). Each shard is scanned as text and
-    only the lines that could match are decoded (`search.shard_lines`), then each row is
-    matched field by field (`search.row_test`). A row is left out by the rule `report`
-    uses (`exclusions.is_excluded`): marked ``excluded``, on a list in
-    ``excluded-lists.json``, or from a sender in ``excluded-senders.json``, as the maps
-    say now (`exclusions.account_excluded`); a malformed map raises ``ValueError``, as it does for
-    `report`. The file is found by the row's ``stem`` under ``messages/<its shard's
-    year>/`` (`manifest.row_file`); a row with no file there is left out. The caller
-    reads and parses the ``.eml``.
-    """
-    resolved = resolve_account(account)
-    store = resolve_store_dir(resolved)
-    find = year_files(resolve_messages_dir(resolved))
-    excluded = account_excluded(resolved)
-    lines: Callable[[bytes], set[int] | None] = lambda _data: None
-    keep_row: Callable[[Row], bool] = lambda _row: True
-    if query is not None:
-        tree = parse_query(
-            query, load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
-        )
-        lines, keep_row = shard_lines(tree), row_test(tree)
-    for year, row in scan_store(store, lines):
-        if not row.get("downloaded") or is_excluded(row, excluded):
-            continue
-        if not keep_row(row):
-            continue
-        path = row_file(find, year, row)
-        if path is not None:
-            yield row, path
+
+def _stores(accounts: Sequence[str]) -> list[str]:
+    """The stores ``accounts`` name, each resolved once; every store when none is named."""
+    if not accounts:
+        return sorted(known_accounts())
+    return list(dict.fromkeys(resolve_account(account) for account in accounts))
 
 
 def _resolver() -> tuple[AccountFor, set[str]]:
@@ -771,15 +754,11 @@ def report_root(
                 "bucket": _bucket_view(bucket),
             }
         if subjects:
-            stores = [mail_account] if mail_account else sorted(known_accounts())
+            stores = _stores([mail_account] if mail_account else [])
             return {
                 "object": "report",
                 "view": "subjects",
-                "subjects": [
-                    {"file": str(path), "subject": str(row.get("subject") or "")}
-                    for store in stores
-                    for row, path in held_messages(store)
-                ],
+                "subjects": message_rows(stores, None),
             }
         if senders:
             return {
@@ -976,12 +955,43 @@ def resolve_root(ids: list[str]) -> ResolveRoot:
     return {"object": "list", "data": rows, "has_more": False}
 
 
+@refusals
+def filter_root(  # pylint: disable=too-many-arguments
+    *,
+    mail_account: list[str] | None = None,
+    query: str | None = None,
+    from_: list[str] | None = None,
+    to: list[str] | None = None,
+    cc: list[str] | None = None,
+    bcc: list[str] | None = None,
+    subject: list[str] | None = None,
+    attachment: list[str | None] | None = None,
+) -> FilterRoot:
+    """The stored messages the one tree of ``query`` and the field flags matches
+    (`search.build_tree`), newest first, in each store ``mail_account`` names, else every
+    store. Read-only. Refuses a refused query, an empty value, no search, an account with
+    no store, and an absent mail root (a locked vault)."""
+    for named in mail_account or []:
+        _named(named)
+    with refusing():
+        require_mail_root()
+        flags = (from_, to, cc, bcc, subject, attachment)
+        fields: dict[str, Sequence[str | None]] = {
+            tag: values or [] for tag, values in zip(FLAG_TAGS, flags)
+        }
+        aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
+        tree = build_tree(query, fields, aliases)
+        found = newest_first(message_rows(_stores(mail_account or []), tree))
+    return {"object": "list", "data": found, "has_more": False}
+
+
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin
 # (`import`, `list`) is a key here rather than a function name; the lexicon reads this
 # literal to find each verb.
 VERBS: dict[str, Callable[..., object]] = {
     "catalog": catalog_root,
     "fetch": fetch_root,
+    "filter": filter_root,
     "ingest": ingest_root,
     "report": report_root,
     "resolve": resolve_root,

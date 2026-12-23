@@ -13,7 +13,7 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
   - `wicket/__main__.py`: the root noun's command line, in the form every noun
     uses (`NounParser`, `verbs(subcommands())`, one `_cmd_<verb>` per verb bound
     with `set_defaults(func=...)`, the `--json` loop, `main(argv)` =
-    `lib.cli.run`). catalog/fetch/report/ingest/resolve are its **verbs**
+    `lib.cli.run`). catalog/fetch/report/ingest/filter/resolve are its **verbs**
     (`python -m wicket <verb> ...`), never separate `wicket.<verb>` dotted CLI
     entries — a dotted path reads as a noun/sub-noun, and none of these are
     things you address, they are actions. The owner-authored maps are nouns,
@@ -37,7 +37,7 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     calls: it takes the command line's arguments, says every refusal as an
     `ApiError` with its code, and returns the verb's TypedDict
     (`root/lib/results.py`). The read helpers
-    `held_messages` and `manifest` live there too. Each worker is
+    `filter` and `manifest` live there too. Each worker is
     `root/lib/<verb>.py`; every line the verbs print is in
     `root/lib/renderer/plaintext.py`, and the api calls the same formatters for
     a run that halts or skips a busy store partway, so its summary is said once.
@@ -100,11 +100,13 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `message.message_stem`, month `message.message_date`), found by the row's `stem`
     (`manifest.message_files`). Never restate a filing rule in a verb.
     `reconcile.py` keeps only the reconcile.
-  - `search.py` (beside `filing`): the archive search `held_messages` runs
-    (`docs/SEARCH.md`): `parse_query` folds a query's domains through their alias
+  - `search.py` (beside `filing`): the archive search (`docs/SEARCH.md`) that
+    `filter`, ``wicket filter`` and ``report --subjects`` run: `build_tree` makes one
+    tree of a query and the field flags, `parse_query` folds a query's domains through their alias
     group, `shard_lines` finds the lines of a shard's raw text that could match
     (`manifest.scan_store` decodes only those), and
-    `row_test` matches a decoded row; `manifest.row_file` finds its file (the one
+    `row_test` matches a decoded row; `held` is the one home of "a store's stored
+    messages that match a tree", and `manifest.row_file` finds each file (the one
     home of a row's file: its shard year, its own month first, by `year_files`).
   - `lookup.py` (beside `filing` and `search`): the one home of the resolve rule,
     a Message-ID to its stored file (`lookup.resolve`), which `wicket resolve`
@@ -161,7 +163,7 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `wicket.exclusions` too: `fetch` drops a match in planning by its `From:` and
     `Subject:` (`FetchRun.excluded_senders`), `ingest` skips it, `catalog`
     records it. `exclusions.sender_excluded` is the one match rule, and
-    `exclusions.is_excluded` the one row rule `report` and `held_messages` leave a
+    `exclusions.is_excluded` the one row rule `report` and `search.held` leave a
     row out by (`excluded`, its `list_id`, or its sender on the maps now;
     `exclusions.Excluded`).
   - `root/lib/catalog.py`, `root/lib/fetch.py`, `root/lib/ingest.py`: per-verb

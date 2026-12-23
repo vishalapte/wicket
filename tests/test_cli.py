@@ -76,6 +76,11 @@ def _needed(verb: argparse.ArgumentParser) -> list[str]:
     return argv
 
 
+# What a read command needs that argparse cannot require: `filter` needs at least one of
+# `--query` and its field flags, and refuses with none (exit 2).
+ALSO_NEEDED = {("wicket", "filter"): ["--query", "x"]}
+
+
 def _reading_commands() -> list[tuple[str, str]]:
     """`(module, verb)` for each command `surface.jsonl` says only reads.
 
@@ -157,7 +162,7 @@ def test_an_unknown_argument_is_reported_under_its_verb(
     )
 
 
-# racecar: pins-existing every read verb already exited 0 with JSON; resolve and pin check join them
+# racecar: pins-existing every read verb already exited 0 with JSON; filter joins, given a search
 @pytest.mark.usefixtures("unlock")
 @pytest.mark.parametrize(("module", "verb"), READS, ids=[f"{m} {v}" for m, v in READS])
 def test_every_command_runs_and_prints_json(
@@ -178,7 +183,8 @@ def test_every_command_runs_and_prints_json(
     if HAS_FLAGS:
         os.chflags(path, os.stat(path).st_flags | stat.UF_IMMUTABLE)
     node = importlib.import_module(f"{module}.__main__")
-    argv = [verb, *_needed(_verbs(node)[verb]), "--json"]
+    argv = [verb, *_needed(_verbs(node)[verb]), *ALSO_NEEDED.get((module, verb), [])]
+    argv.append("--json")
     code, out, err = run_cli(node.main, argv)
     assert (code, err) == (0, ""), err
     assert isinstance(json.loads(out), dict)

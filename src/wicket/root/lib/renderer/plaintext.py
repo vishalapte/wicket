@@ -21,6 +21,7 @@ from ..results import (
     ByYearView,
     CatalogRoot,
     FetchRoot,
+    FilterRoot,
     IngestRoot,
     IngestStore,
     ReportRoot,
@@ -458,8 +459,8 @@ def print_report(result: ReportRoot) -> None:
         for address in result["addresses"]:
             print(address)
     elif result["view"] == "subjects":
-        for subject in result["subjects"]:
-            print(f"{subject['file']}\t{subject['subject']}")
+        for message in result["subjects"]:
+            print(f"{message['file']}\t{message.get('subject') or ''}")
     else:
         counts = result["counts"]
         print(f"manifest: {result['store_dir']}")
@@ -474,6 +475,29 @@ def print_report(result: ReportRoot) -> None:
         )
         print(f"  distinct senders   {counts['senders']:>8}")
         print(f"  distinct addresses {counts['addresses']:>8}")
+
+
+# The widest line `print_filter` prints (owner: a report over 120 characters is "no bueno").
+_FILTER_WIDTH = 120
+
+
+def _one_line(text: str | None) -> str:
+    """``text`` on one line: each ``\r``, ``\n`` and ``\t`` a space; blank for None."""
+    return (text or "").translate({ord(c): " " for c in "\r\n\t"})
+
+
+def print_filter(result: FilterRoot) -> None:
+    """``wicket filter`` as text: one line per message, newest first, ``date  from
+    subject`` (the date in local time, a missing field blank), cut to 120 characters."""
+    for message in result["data"]:
+        line = "  ".join(
+            (
+                _local(message.get("date"))[:10],
+                _one_line(message.get("from")),
+                _one_line(message.get("subject")),
+            )
+        )
+        print(line[:_FILTER_WIDTH])
 
 
 def print_resolve(result: ResolveRoot) -> None:

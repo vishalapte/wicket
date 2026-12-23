@@ -36,7 +36,7 @@ Row = TypedDict(
         "deleted": bool,
         "downloaded": bool,
         "stem": str,
-        "excluded": str | bool,
+        "excluded": str,
     },
     total=False,
 )
