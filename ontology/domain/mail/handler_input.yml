@@ -1,0 +1,7 @@
+depends_on: [mailjobs_row, message]
+required: [mailjobs_json, row_index, row, messages]
+fields:
+  mailjobs_json: path
+  row_index: integer
+  row: mailjobs_row
+  messages: "list[message]"

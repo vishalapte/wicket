@@ -28,7 +28,12 @@ stored file (no IMAP). Every filing rule lives in `wicket.filing`, and the resol
 `python -m wicket.summary refresh` rewrites each store's `summary.txt`, which a plain
 `report` reads, and `python -m wicket.pin` sets, clears and checks the user-immutable
 flag on a Message-ID's stored file (the one write wicket makes to a stored file, its
-flags, never its bytes). The cron jobs are `scripts/cron/*.sh`, scheduled by `make cron`.
+flags, never its bytes), and `python -m wicket.mailjobs` starts the handlers of the
+packages `~/.config/wicket/mailjobs/settings.json` lists, detached, on the mail wicket filed
+within `--last` (each `.eml`'s modified time; wicket keeps no record of what it handed out)
+that their `mailjobs.json` rows match, logs each handler's exit, and names the ones
+that failed (docs/MAILJOBS.md; wicket runs them as executables and never imports an app). The
+cron jobs are `scripts/cron/*.sh`, scheduled by `make cron`.
 It was
 lifted out of `factotum`; its consumers (factotum, meridian) depend on it. Two
 providers, Gmail and Fastmail (`wicket.provider`), chosen by where an account's

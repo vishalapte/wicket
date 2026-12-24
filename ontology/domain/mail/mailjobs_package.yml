@@ -1,0 +1,7 @@
+required: [name, path]
+fields:
+  name: string
+  path: path
+  git: string
+  included: "list[string]"
+  excluded: "list[string]"

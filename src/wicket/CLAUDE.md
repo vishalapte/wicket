@@ -20,8 +20,8 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     each its own node (`wicket/alias/__main__.py`, `wicket/store/__main__.py`),
     and so are the HALT (`wicket/halt/__main__.py`), the account
     (`wicket/account/__main__.py`), each store's summary
-    (`wicket/summary/__main__.py`) and the pin (`wicket/pin/__main__.py`), all
-    listed by `commands()`;
+    (`wicket/summary/__main__.py`), the pin (`wicket/pin/__main__.py`) and the
+    mail jobs (`wicket/mailjobs/__main__.py`), all listed by `commands()`;
     a bare `python -m wicket` prints the nouns and
     verbs (`_print_commands`). Each `_cmd_<verb>` calls one `root/api.py`
     request function and hands its result to `json_renderer.show`, which prints
@@ -106,8 +106,30 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     group, `shard_lines` finds the lines of a shard's raw text that could match
     (`manifest.scan_store` decodes only those), and
     `row_test` matches a decoded row; `held` is the one home of "a store's stored
-    messages that match a tree", and `manifest.row_file` finds each file (the one
-    home of a row's file: its shard year, its own month first, by `year_files`).
+    messages that match a tree" (with `stems`, only those stems: mailjobs' filed window), and
+    `manifest.row_file` finds each file (the one home of a row's file: its shard year,
+    its own month first, by `year_files`). `MessageRow` and `message_row` are the
+    ``message`` record every caller returns, here so `root` and `mailjobs` shape it once.
+  - `mailjobs/` (a noun, docs/MAILJOBS.md): wicket's settings are
+    `~/.config/wicket/mailjobs/settings.json`, owner-written, parsed into its declared
+    shape by `env.read_mailjobs_settings` (`env.MailjobsSettings`; `BadMailjobsSettings`
+    when unreadable or the wrong shape); each package's `~/.config/<name>/mailjobs/handlers.json`
+    (`env.resolve_app_mailjobs_path`), a JSON list of its rows files, is read by
+    `lib/run.py`'s `_handlers`. `list`
+    and `run` share `lib/run.py`'s `plan` (each row `ready` or `skip`, one reason from
+    `results.SKIP_REASONS`, and the stores it reads: what every level includes and none
+    excludes). `run` takes a required `--last AGE` and tests the mail filed within it
+    (`run.from_window`: each store's files from `manifest.message_files`, kept when the
+    `.eml`'s modified time is on or after `provider.last_start`'s first day, 00:00 UTC,
+    then `search.held` with those stems), drops the owner's own mail (`env.account_of`),
+    and with `--apply` starts each matching row's handler through the waiter
+    `mailjobs/exit.py` (`run.start`: `python -c`, in its own session, never waited for),
+    its `handler_input` an unlinked temporary file under the mail root. wicket keeps no
+    record of what a run handed out: a match reaches its handler on every run whose window
+    covers its filing time, and the handler is its own manager. The waiter is a process
+    entry in the faces layer, no CLI command: it starts the handler, waits, and logs
+    `mailjobs.exit`; it never kills it. `failures` reads those lines back
+    (`lib/failures.py`, `log.parse_line`).
   - `lookup.py` (beside `filing` and `search`): the one home of the resolve rule,
     a Message-ID to its stored file (`lookup.resolve`), which `wicket resolve`
     (`root/lib/resolve.py`) and `wicket pin` (`pin/lib`) both call, so no noun
@@ -136,8 +158,8 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     **log dir**, never one dir (`resolve_halt_path`: `$XDG_STATE_HOME/wicket/
     halt/<account>`; `resolve_log_path`: `.../log/<account>.log`, written only by
     `append_log`, the one account-log writer; `resolve_wicket_log_path`:
-    `.../log/wicket.log`, written only by the `wicket.log` handler; each dir made
-    `0700` by its first writer, each log file `0600`)
+    `.../log/wicket.log`, written only by the `wicket.log` handler; each dir made `0700`
+    by its first writer, each log file `0600`)
     and the **store lock** (`store_lock`: `fcntl.flock` on
     `<manifest dir>/.lock`, non-blocking, `StoreBusy` naming the holder's pid; not
     re-entrant, so an api or worker takes each store's lock once). `auth` owns the

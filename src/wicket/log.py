@@ -1,10 +1,10 @@
 """wicket's log: one formatter, two logs, and the end of every request.
 
 Every log line is written here: `LogfmtFormatter` gives its shape and `EVENTS` declares
-every event and its fields. `configure_logging` is what a face's ``main`` calls;
-`append_log` is the one writer of an account's log; `caught` records a failure caught
-and gone past. Where the logs live is `wicket.env`'s (`env.resolve_log_path`,
-`env.resolve_wicket_log_path`), as is every other path.
+every event and its fields; `parse_line` reads one back. `configure_logging` is what a
+face's ``main`` calls; `append_log` is the one writer of an account's log; `caught` records
+a failure caught and gone past. Where the logs live is `wicket.env`'s
+(`env.resolve_log_path`, `env.resolve_wicket_log_path`), as is every other path.
 """
 
 from __future__ import annotations
@@ -144,6 +144,18 @@ EVENTS: dict[str, tuple[str, ...]] = {
     # A failure caught and gone past (`caught`, warning): the error's type, never its
     # text, and the wicket line it passed through.
     "wicket.caught": ("error", "at", "read", "year", "month"),
+    # One mailjobs run: what it tested and did (mailjobs.lib.run).
+    "mailjobs.run": ("messages", "started", "skipped", "dry_run"),
+    # One row's handler started (mailjobs.lib.run): the app, the place of its mailjobs.json
+    # line in the app's settings, the row's index, and how many messages it got; never a
+    # path, a query or a Message-ID.
+    "mailjobs.dispatch": ("app", "file", "row", "messages"),
+    # One started handler ended (mailjobs.exit, the waiter): the same app, file and row,
+    # when it started (RFC 3339), how many seconds it ran, and its exit code (negative: the
+    # signal that ended it; 127: it could not be executed). mailjobs failures reads it.
+    "mailjobs.exit": ("app", "file", "row", "start", "seconds", "code"),
+    # One job skipped, a no-op (mailjobs.lib.run): reason= one of results.SKIP_REASONS.
+    "mailjobs.skip": ("app", "file", "row", "reason", "dry_run"),
     "cron.run": ("verb", "args"),  # scripts/fetch_accounts.sh
     "cron.exit": ("verb", "code"),  # scripts/fetch_accounts.sh
 }
@@ -251,6 +263,65 @@ def _logfmt_value(value: object) -> str:
     if not any(_needs_quotes(c) for c in text):
         return text
     return '"' + "".join(_escaped(c) for c in text) + '"'
+
+
+def parse_line(line: str) -> tuple[datetime, dict[str, str]]:
+    """One `LogfmtFormatter` line read back: its time, and its body's fields as text.
+
+    The inverse of the formatter: the header's time, then each ``key=value`` of the body,
+    a quoted value unescaped (`_escaped`'s inverse). Raises ``ValueError`` for a line not
+    in that shape.
+    """
+    head, sep, body = line.partition("]: ")
+    if not sep:
+        raise ValueError("not a wicket log line: no header")
+    return datetime.fromisoformat(head.split(" ", 1)[0]), _parse_logfmt(body)
+
+
+_UNESCAPED = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+
+
+def _parse_logfmt(body: str) -> dict[str, str]:
+    """A logfmt body's fields: bare values up to the next space, quoted ones unescaped."""
+    fields: dict[str, str] = {}
+    i, end = 0, len(body)
+    while i < end:
+        if body[i] == " ":
+            i += 1
+            continue
+        eq = body.find("=", i)
+        if eq < 0:
+            raise ValueError("not a logfmt body: a field has no =")
+        key, i = body[i:eq], eq + 1
+        if body.startswith('"', i):
+            value, i = _quoted(body, i + 1)
+        else:
+            stop = body.find(" ", i)
+            stop = end if stop < 0 else stop
+            value, i = body[i:stop], stop
+        fields[key] = value
+    return fields
+
+
+def _quoted(body: str, i: int) -> tuple[str, int]:
+    """The quoted value that starts at ``body[i]`` (past its opening quote), unescaped, and
+    the index past its closing quote."""
+    out: list[str] = []
+    try:
+        while body[i] != '"':
+            if body[i] != "\\":
+                out.append(body[i])
+                i += 1
+            elif body[i + 1] == "u":
+                out.append(chr(int(body[i + 2 : i + 6], 16)))
+                i += 6
+            else:
+                out.append(_UNESCAPED[body[i + 1]])
+                i += 2
+    except (IndexError, KeyError) as exc:
+        raise ValueError("not a logfmt body: a quoted value is malformed") from exc
+    text = "".join(out).encode("utf-16", "surrogatepass").decode("utf-16")
+    return text, i + 1
 
 
 class LogfmtFormatter(logging.Formatter):

@@ -1,0 +1,6 @@
+required: [query, handler]
+fields:
+  query: string
+  handler: path
+  included-mail-accounts: "list[string]"
+  excluded-mail-accounts: "list[string]"

@@ -108,7 +108,10 @@ each its own module: `python -m wicket.alias <list|create|update|delete>`,
 each account's `summary.txt`, which a plain `wicket report` reads. A seventh,
 `python -m wicket.pin <set|clear|check> ID...`, locks a stored message's file against
 deletion (the macOS user-immutable flag), unlocks it, or checks it. Linux has no such flag a
-user can set, so there each pin verb refuses (`no_file_flags`) and changes nothing.
+user can set, so there each pin verb refuses (`no_file_flags`) and changes nothing. An
+eighth, `python -m wicket.mailjobs <failures|list|run>`, hands the mail wicket filed within
+`--last` to the packages `~/.config/wicket/mailjobs/settings.json` lists whose `mailjobs.json` rows match
+it, and names the handlers that failed ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)).
 
 | Verb | What it does |
 |---|---|
@@ -125,6 +128,7 @@ user can set, so there each pin verb refuses (`no_file_flags`) and changes nothi
 | `python -m wicket.account` | List, create or delete an account: a folder `~/.config/wicket/accounts/<name>/` holding an `imap.json` link. No IMAP, no mail root. |
 | `python -m wicket.pin` | `set`, `clear` or `check` the user-immutable flag (`chflags uchg`) on each Message-ID's stored file, as `wicket resolve` finds it. set and clear act at once and keep the file's other flags; check writes nothing. Each exits 1 when an ID has no stored file or its flag is not what the verb asks. No IMAP. |
 | `python -m wicket.summary refresh` | Rewrite each account's `summary.txt` whole, from its manifest and `messages/`: the counts and the newest message file. No IMAP; never creates a store. |
+| `python -m wicket.mailjobs` | `list` each listed package's rows, `run` the dispatch: test the mail wicket filed within `--last` (each `.eml`'s modified time, required) against the `mailjobs.json` rows of every package `~/.config/wicket/mailjobs/settings.json` lists and start each matching row's handler once, detached, through a waiter that logs its exit (`mailjobs.exit`); and `failures`, each row whose handler exited non-zero in the last day ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). `run` is a dry run unless `--apply`. No IMAP. |
 
 Each message's state is on its manifest row: two booleans, `deleted` and
 `downloaded`, and `excluded`, a decided removal with its reason. The design is recorded in
@@ -409,6 +413,7 @@ job sends mail.
 | `fetch_last2d` | hourly at :00 | `scripts/fetch_accounts.sh --last 2d`, then `python -m wicket.summary refresh`. |
 | `fetch_full` | daily at 07:30 | `scripts/fetch_accounts.sh`, then `python -m wicket.summary refresh`. |
 | `summary` | hourly at :40 | `python -m wicket.summary refresh`. |
+| `mailjobs` | every 15 minutes | `python -m wicket.mailjobs run --last 2d --apply`, its stdout to `/dev/null`: each match reaches its handler on every run whose window covers its filing time, so every handler must be idempotent ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). |
 | `snapshot` | hourly at :50 | racecar's `.racecar/scripts/cron/snapshot.sh`: commit every change under the mail root, one commit per local day, then `git gc --auto`. |
 
 `scripts/fetch_accounts.sh` clears every HALT older than 720 minutes, then for each account
@@ -427,7 +432,11 @@ store's `manifest/.lock`, out of git.
 ## Settings
 
 wicket reads its settings from environment variables, the account folders under
-`~/.config/wicket/accounts`, and five owner-authored maps at the mail root.
+`~/.config/wicket/accounts`, and five owner-authored maps at the mail root. Besides
+`accounts/` and `mailjobs/` (which holds `settings.json`, [`docs/MAILJOBS.md`](docs/MAILJOBS.md)),
+`~/.config/wicket` holds files only: `cronjobs` (which job `make cron` schedules), and
+racecar's `snapshot` and `syncdata`. `~/.config/wicket/config` and `~/.config/wicket/defaults`
+are no longer read by anything.
 [`defaults.json`](defaults.json) holds wicket's default environment, one variable per
 key. `./install` writes it into `~/.claude/settings.json` "env", so a Claude Code session
 runs wicket with it:
@@ -610,8 +619,8 @@ writes are the **halt dir** and the **log dir**, which hold no mail:
 | `~/.local/state/wicket/log/<account>.log` | The account's log: fetch's counts and years, what each ingest filed, and every HALT set and cleared. Never a subject, another address, a path or a secret. |
 | `~/.local/state/wicket/log/wicket.log` | Every event of every run, from every command, whether a terminal or cron started it ([Logs](#logs)). Never a subject, a message body or a secret. |
 
-Both dirs are created owner-only (`0700`) by their first write, and each log file `0600`;
-neither is a store.
+Each dir is created owner-only (`0700`) by its first write, and each log file `0600`;
+none is a store.
 
 ### Logs
 
@@ -815,6 +824,10 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.pin set   [subcommand] OK
     python -m wicket.pin clear   [subcommand] OK
     python -m wicket.pin check   [subcommand] OK
+  python -m wicket.mailjobs   [Pattern 3 (leaf)] OK
+    python -m wicket.mailjobs failures   [subcommand] OK
+    python -m wicket.mailjobs list   [subcommand] OK
+    python -m wicket.mailjobs run   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK

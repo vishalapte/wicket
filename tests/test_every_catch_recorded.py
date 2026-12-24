@@ -41,6 +41,13 @@ REVIEWED = Counter(
         ("root/lib/ingest.py", "_dedup_folder"): 1,  # ingest.file outcome=unreadable
         ("root/lib/ingest.py", "_file_shares"): 1,  # a busy store: ingest.busy
         ("root/lib/staged.py", "_load_staged"): 1,  # ingest.file outcome=unreadable
+        ("mailjobs/lib/run.py", "plan"): 1,  # a skip: the result, and mailjobs.skip
+        (
+            "mailjobs/lib/run.py",
+            "_file_jobs",
+        ): 1,  # a skip: the result, and mailjobs.skip
+        ("mailjobs/lib/run.py", "_row_job"): 2,  # a skip: the result, and mailjobs.skip
+        ("mailjobs/lib/run.py", "_dispatched"): 1,  # a skip: the result, mailjobs.skip
         # No failure: the exception is the answer "no".
         ("auth.py", "write_halt"): 1,  # a HALT already in force: the first one wins
         ("auth.py", "read_halt"): 1,  # no HALT file: not halted
@@ -55,6 +62,9 @@ REVIEWED = Counter(
         ("root/api.py", "catalog_root"): 1,  # NotLinked: a no-op, by the owner's rule
         ("root/api.py", "fetch_root"): 1,  # NotLinked: a no-op, by the owner's rule
         ("root/lib/report.py", "read_summary"): 1,  # no summary.txt: none written yet
+        ("env.py", "read_mailjobs_settings"): 1,  # no settings.json: no package
+        ("mailjobs/lib/failures.py", "exit_lines"): 1,  # no wicket.log: no exit
+        ("mailjobs/exit.py", "main"): 1,  # no exec: mailjobs.exit code=127
     }
 )
 

@@ -12,4 +12,5 @@ and `wicket report --subjects --json` return it: every key of its
 [`manifest_row`](manifest_row.md) as stored, a missing key left missing, and three more:
 `object` (always `message`), `account` (the store it is in, an account or a bucket) and
 `file` (the path of its `.eml`). It is no stored record: the verbs build it. The code's
-declaration is `results.MessageRow`.
+declaration is `search.MessageRow`, and `mailjobs run` hands it to a handler in
+[`handler_input`](handler_input.md).

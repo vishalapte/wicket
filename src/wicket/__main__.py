@@ -20,9 +20,10 @@ account-aliases.json) and `python -m wicket.exclude` (excluded-lists.json). So a
 HALT, `python -m wicket.halt`, the one door that sets and clears it (each logged), the
 account, `python -m wicket.account`, a folder in ~/.config/wicket/accounts holding an
 imap.json link, each store's summary, `python -m wicket.summary`, and the pin,
-`python -m wicket.pin`, which locks a stored file against deletion. This node lists the
-nouns in `commands()` beside its verbs; a bare
-`python -m wicket` prints them, runnable as printed.
+`python -m wicket.pin`, which locks a stored file against deletion, and the mail jobs,
+`python -m wicket.mailjobs`, which hands recently filed mail to other apps' handlers. This
+node lists the nouns in `commands()` beside its verbs; a bare `python -m wicket` prints
+them, runnable as printed.
 ``main()`` is ``lib.cli.run``: an ``ApiError`` the api raises is printed on stderr and its
 ``exit_code`` returned.
 """
@@ -96,6 +97,14 @@ def commands() -> list[tuple[str, str]]:
             (
                 "Lock a stored message's file against deletion (the macOS "
                 "user-immutable flag), unlock it, or check it, by Message-ID."
+            ),
+        ),
+        (
+            "mailjobs",
+            (
+                "Hand the mail wicket filed within --last to the packages whose "
+                "mailjobs.json rows match it: list their rows, run the dispatch, and "
+                "name the handlers that failed."
             ),
         ),
     ]

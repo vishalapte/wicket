@@ -1,5 +1,5 @@
-"""``--apply``: alias, store, exclude and account write the owner's maps and config only
-when asked.
+"""``--apply``: alias, store, exclude, account and mailjobs write the owner's maps and
+config, and mailjobs run starts its handlers, only when asked.
 
 Without ``--apply`` each writing verb is a dry run: it exits 0, says nothing was written,
 carries ``dry_run`` under ``--json`` and leaves every file as it was. With it the verb
@@ -16,15 +16,18 @@ from __future__ import annotations
 import importlib
 import inspect
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from tests.conftest import stored
 from wicket import env
 from wicket.account import __main__ as account_cli
 from wicket.alias import __main__ as alias_cli
 from wicket.exclude import __main__ as exclude_cli
+from wicket.mailjobs import __main__ as mailjobs_cli
 from wicket.store import __main__ as store_cli
 
 Run = Callable[..., tuple[int, str, str]]
@@ -68,12 +71,16 @@ CASES = {
         ["create", "new@gmail.com", "--config", "GMAIL"],
     ),
     "account delete": (account_cli.main, ["delete", ME]),
+    "mailjobs run": (mailjobs_cli.main, ["run", "--last", "2d"]),
 }
 
 
 @pytest.fixture(name="home")
 def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A scratch mail root with all four maps, and one account whose imap.json links Gmail."""
+    """A scratch mail root with all four maps, one account whose imap.json links Gmail and
+    whose store holds a receipt filed now, and the mailjobs settings.json listing
+    ``oldapp``, whose one row matches the receipt and whose handler writes ``started``
+    beside itself."""
     mail = tmp_path / "mail"
     (mail / ME).mkdir(parents=True)
     (mail / "travel").mkdir()
@@ -92,6 +99,24 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     }
     for name, mapping in maps.items():
         (mail / name).write_text(json.dumps(mapping), encoding="utf-8")
+    stored(mail, ME, "m1", stem="1" * 16, subject="receipt")
+    app = tmp_path / "oldapp"
+    app.mkdir()
+    handler = app / "handler"
+    handler.write_text("#!/bin/sh\ncat > started\n", encoding="utf-8")
+    handler.chmod(0o755)
+    rows = [{"query": "receipt", "handler": str(handler)}]
+    (app / "mailjobs.json").write_text(json.dumps(rows), encoding="utf-8")
+    (app / "mailjobs").mkdir()
+    (app / "mailjobs" / "handlers.json").write_text(
+        json.dumps([str(app / "mailjobs.json")]), encoding="utf-8"
+    )
+    package = {"name": "oldapp", "path": str(tmp_path)}
+    settings = {"included": [ME], "packages": [package]}
+    (tmp_path / "wicket" / "mailjobs").mkdir()
+    (tmp_path / "wicket" / "mailjobs" / "settings.json").write_text(
+        json.dumps(settings), encoding="utf-8"
+    )
     return tmp_path
 
 
@@ -113,7 +138,7 @@ def _snapshot(home: Path) -> dict[str, object]:
     """Every path under ``home``: a link's target, a file's bytes, a directory's name."""
     seen: dict[str, object] = {}
     for path in sorted(home.rglob("*")):
-        key = str(path.relative_to(home))
+        key = str(path)
         if path.is_symlink():
             seen[key] = ("link", str(path.readlink()))
         elif path.is_file():
@@ -121,6 +146,17 @@ def _snapshot(home: Path) -> dict[str, object]:
         else:
             seen[key] = ("dir",)
     return seen
+
+
+def _changed(home: Path, before: dict[str, object], seconds: float = 10.0) -> bool:
+    """Whether ``home`` differs from ``before`` within ``seconds``: ``mailjobs run``'s
+    write is its handler's, a process it starts and never waits for."""
+    deadline = time.monotonic() + seconds
+    while _snapshot(home) == before:
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 @pytest.mark.parametrize("case", APPLY_VERBS)
@@ -140,7 +176,7 @@ def test_apply_writes(case: str, home: Path, run_cli: Run) -> None:
     code, out, err = run_cli(*_argv(case, home, "--apply", "--json"))
     assert (code, err) == (0, "")
     assert json.loads(out)["dry_run"] is False
-    assert _snapshot(home) != before
+    assert _changed(home, before)
 
 
 @pytest.mark.parametrize("case", APPLY_VERBS)

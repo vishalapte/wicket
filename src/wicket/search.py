@@ -5,8 +5,9 @@ through its alias group (step 1). `shard_lines` compiles that tree into a search
 shard's raw text for the lines that could match, so no other line is decoded (step 2),
 and `row_test` compiles the same tree into the exact test on a decoded row (step 3).
 `held` runs them over one store and finds each kept row's file (step 4); the
-callers (`wicket.root.api.filter`, ``wicket filter``, ``report --subjects``) all use it.
-`build_tree` makes the one tree from a query and the field flags.
+callers (`wicket.root.api.filter`, ``wicket filter``, ``report --subjects`` and
+``mailjobs run``) all use it, and `message_row` shapes each answer as the ``message``
+record they return. `build_tree` makes the one tree from a query and the field flags.
 
 A line holding a row `row_test` keeps is always one `shard_lines` finds: each term's
 text is written the way the shard writes it (`json.dumps`, non-ASCII as ``\\uXXXX``),
@@ -20,9 +21,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from wicket.domains import DOMAIN_RE, canonical_domain
 from wicket.env import resolve_messages_dir, resolve_store_dir
@@ -77,6 +79,25 @@ class Node:
 Query = Node | Term
 # What `held` and `wicket.root.api.filter` yield: each stored message's row and file.
 QuerySet = Iterator[tuple[Row, Path]]
+
+
+# A TypedDict class extends `Row`, declared by a call (``from`` is a keyword); pylint
+# reads the call as no class.
+class MessageRow(Row):  # pylint: disable=inherit-non-class
+    """One stored message (ontology/domain/mail/message): every key of its manifest row
+    as stored, a missing key left missing, and ``object``, ``account`` (the store it is
+    in, an account or a bucket) and ``file`` (its ``.eml``). What ``wicket filter`` and
+    ``report --subjects`` return, and each of a ``handler_input``'s ``messages``. Its home
+    is here, beside `held`, so the root verbs and ``mailjobs`` shape it once."""
+
+    object: Literal["message"]
+    account: str
+    file: str
+
+
+def message_row(store: str, row: Row, path: Path) -> MessageRow:
+    """``row`` of ``store``, held at ``path``, as a ``message`` record."""
+    return {**row, "object": "message", "account": store, "file": str(path)}
 
 
 def parse_query(query: str, aliases: dict[str, str]) -> Query:
@@ -491,14 +512,18 @@ def _texts(row: Row) -> list[str]:
 # --- step 4: the stored messages of one store --------------------------------
 
 
-def held(store: str, tree: Query | None) -> QuerySet:
+def held(
+    store: str, tree: Query | None, stems: Collection[str] | None = None
+) -> QuerySet:
     """Yield ``(row, eml_path)`` for every stored message of ``store`` (an account or a
-    bucket, as resolved) that ``tree`` matches (every one when None), in store order.
+    bucket, as resolved) that ``tree`` matches (every one when None), in store order;
+    with ``stems``, only the messages whose ``stem`` is one of them.
 
     A stored message is downloaded, not excluded (`exclusions.is_excluded`, by the maps
     as they are now; a malformed map raises ``ValueError``), and has its file under
     ``messages/<its shard's year>/`` (`manifest.row_file`). Only the lines `shard_lines`
-    keeps are decoded. Read-only: no IMAP, no credentials.
+    keeps, and with ``stems`` only the lines holding one, are decoded. Read-only: no
+    IMAP, no credentials.
     """
     find = year_files(resolve_messages_dir(store))
     excluded = account_excluded(store)
@@ -506,6 +531,8 @@ def held(store: str, tree: Query | None) -> QuerySet:
     keep_row: Callable[[Row], bool] = lambda _row: True
     if tree is not None:
         lines, keep_row = shard_lines(tree), row_test(tree)
+    if stems is not None:
+        lines, keep_row = _stem_lines(stems, lines), _stem_test(stems, keep_row)
     for year, row in scan_store(resolve_store_dir(store), lines):
         if not row.get("downloaded") or is_excluded(row, excluded):
             continue
@@ -514,3 +541,30 @@ def held(store: str, tree: Query | None) -> QuerySet:
         path = row_file(find, year, row)
         if path is not None:
             yield row, path
+
+
+def _stem_lines(
+    stems: Collection[str], lines: Callable[[bytes], set[int] | None]
+) -> Callable[[bytes], set[int] | None]:
+    """``lines``, narrowed to the lines that hold one of ``stems`` (a stem is hex, so it is
+    written as is, and the shard is lower-cased); no line when ``stems`` is empty."""
+    if not stems:
+        return lambda _data: set()
+    pattern = re.compile(
+        b"|".join(re.escape(s.lower().encode()) for s in sorted(stems))
+    )
+
+    def picked(data: bytes) -> set[int] | None:
+        mine = {data.rfind(b"\n", 0, m.start()) + 1 for m in pattern.finditer(data)}
+        other = lines(data)
+        return mine if other is None else mine & other
+
+    return picked
+
+
+def _stem_test(
+    stems: Collection[str], keep_row: Callable[[Row], bool]
+) -> Callable[[Row], bool]:
+    """``keep_row``, and the row's ``stem`` is one of ``stems``."""
+    wanted = set(stems)
+    return lambda row: row.get("stem") in wanted and keep_row(row)

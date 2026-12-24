@@ -1,0 +1,7 @@
+depends_on: [mailjobs_package]
+records: ["settings.json"]
+required: [packages]
+fields:
+  included: "list[string]"
+  excluded: "list[string]"
+  packages: "list[mailjobs_package]"

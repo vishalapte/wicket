@@ -206,6 +206,11 @@ external_surface:
       args: "{list,create --list L,delete --list L} [--mail-account A] [--apply | --dry-run] [--json]"
       behavior: Edit excluded-lists.json at the mail root, the mailing lists never fetched or filed; create/delete write only with --apply. No --mail-account is "*", every account; --mail-account A is that account alone, and must be a folder holding imap.json. fetch leaves each list out of every search, ingest skips its mail, catalog records everything with each row's list_id, and report leaves out a row whose list_id is on the map. No IMAP.
       exit: "0 ok, 2 on a key that is no account folder, a malformed list-id, or an absent root"
+    - verb: python -m wicket.mailjobs
+      module: wicket.mailjobs.__main__
+      args: "{failures [--last AGE],list,run --last AGE [--app A] [--apply | --dry-run]} [--json]"
+      behavior: Hand the mail wicket filed within --last to the packages listed in ~/.config/wicket/mailjobs/settings.json (the allow list; each a name, the folder its handlers must sit in, optional account patterns that only narrow the global ones, an exclusion always winning). Each package's ~/.config/<name>/mailjobs/handlers.json lists its rows files; each row is a query and a handler. list shows each row ready or skipped with one reason and the stores it reads. run takes a required --last AGE and tests every stored message filed within it (its .eml modified on or after AGE's first day, 00:00 UTC; the message's own date is not read) against every ready row, --app limiting the rows to one package; with --apply it starts each matching row's handler once, detached, through the waiter wicket.mailjobs.exit, which logs its exit code (mailjobs.exit). wicket keeps no record of what a run handed out, so a match reaches its handler on every run whose window covers its filing time, and handlers must be idempotent and safe to run concurrently. failures lists each row whose handler exited non-zero in the last day. The owner's own mail is never handed on. No IMAP.
+      exit: "0 ok, 2 on a refused request (a settings.json that cannot be read or is not its shape, run without --last, an absent mail root, a stored file whose modified time cannot be read)"
   library_exports:
     - name: catalog
       module: wicket.root.api
@@ -243,6 +248,9 @@ external_surface:
     - name: 'summary.sh'
       path: 'scripts/cron/summary.sh'
       purpose: 'Cron job, hourly at :40: wicket.summary refresh'
+    - name: 'mailjobs.sh'
+      path: 'scripts/cron/mailjobs.sh'
+      purpose: 'Cron job, every 15 minutes: wicket.mailjobs run --last 2d --apply'
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind
@@ -263,8 +271,8 @@ inventory:
         glob: src/wicket/*/__main__.py
         id_format: "python -m wicket.{parent}"
   - kind: verb-package
-    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the alias, store, halt, account, exclude, summary and pin nouns.
-    members: [account, alias, exclude, halt, pin, root, store, summary]
+    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the alias, store, halt, account, exclude, summary, pin and mailjobs nouns.
+    members: [account, alias, exclude, halt, mailjobs, pin, root, store, summary]
     sources:
       - match: path
         glob: src/wicket/*/api.py
@@ -343,7 +351,7 @@ Sibling local packages: factotum and meridian are *consumers* of wicket, not dep
 
 ### §2.1 Runtime
 
-One runtime: a **CLI, and the library beneath it**. There is no server and no daemon. The scheduled jobs are `scripts/cron/*.sh`, which `make cron` puts in the owner's crontab: two fetch and ingest every account (it is why `--non-interactive` exists), one rewrites each store's `summary.txt`, and one commits the mail root.
+One runtime: a **CLI, and the library beneath it**. There is no server and no daemon. The scheduled jobs are `scripts/cron/*.sh`, which `make cron` puts in the owner's crontab: two fetch and ingest every account (it is why `--non-interactive` exists), one rewrites each store's `summary.txt`, one hands the mail filed in the last two days to the apps' mail jobs (`wicket.mailjobs run --last 2d --apply`), and one commits the mail root.
 
 | Entry point | Form |
 |---|---|

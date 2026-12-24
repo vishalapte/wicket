@@ -16,6 +16,7 @@ import re
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
 # Secrets live OUTSIDE the repo (never committed, never on the command line).
 # One folder per account, ``accounts/<account>/``, holding ``imap.json``: a link to the
@@ -117,7 +118,7 @@ MAIL_ROOT = Path(
 # wicket's state base, ``$XDG_STATE_HOME/wicket``: what a run leaves for the next, never
 # mail and never a secret. XDG's state home, so it sits outside both the vault and
 # ~/.config, which is for configuration. Read at call time, so a test can point it at a
-# temp dir. Two dirs under it, never one: ``halt/<account>`` (present means halted) and
+# temp dir. Two dirs under it, never one: ``halt/<account>`` (present means halted), and
 # ``log/``, which holds ``<account>.log`` (counts, years and HALT causes) and
 # ``wicket.log`` (every event of every run). An account is an address, so no account's
 # log is named ``wicket.log``.
@@ -126,6 +127,13 @@ DEFAULT_STATE_HOME = Path.home() / ".local" / "state"
 HALT_DIRNAME = "halt"
 LOG_DIRNAME = "log"
 WICKET_LOG_FILENAME = "wicket.log"
+
+# The settings of mailjobs (docs/MAILJOBS.md): wicket's own, the JSON file
+# ``~/.config/wicket/mailjobs/settings.json`` (`read_mailjobs_settings`), and each package's
+# ``~/.config/<name>/mailjobs/handlers.json``, a JSON list of its rows files' paths.
+MAILJOBS_FILENAME = "mailjobs"
+MAILJOBS_SETTINGS_FILENAME = "settings.json"
+MAILJOBS_HANDLERS_FILENAME = "handlers.json"
 
 # The logger every module of the package logs under (``logging.getLogger(__name__)`` is a
 # child of it), and the program name in each log line's header.
@@ -643,6 +651,141 @@ def resolve_wicket_log_path() -> Path:
     Beside the account logs, in the same owner-only dir. Never created here.
     """
     return _state_base() / LOG_DIRNAME / WICKET_LOG_FILENAME
+
+
+def resolve_mailjobs_settings_path() -> Path:
+    """``~/.config/wicket/mailjobs/settings.json``: the packages whose rows may run, and the
+    accounts every row may read (`read_mailjobs_settings`).
+
+    Under `DEFAULT_STATE_DIR` (read at call time). Never created here; the owner writes it.
+    """
+    return DEFAULT_STATE_DIR / MAILJOBS_FILENAME / MAILJOBS_SETTINGS_FILENAME
+
+
+def resolve_app_mailjobs_path(app: str) -> Path:
+    """A package's ``~/.config/<app>/mailjobs/handlers.json``: the list of its rows files.
+
+    The package's folder sits beside wicket's own (`DEFAULT_STATE_DIR`'s parent), in a
+    ``mailjobs`` folder like wicket's. Never created here; wicket only reads it.
+    """
+    return (
+        DEFAULT_STATE_DIR.parent / app / MAILJOBS_FILENAME / MAILJOBS_HANDLERS_FILENAME
+    )
+
+
+# `mailjobs_package` and `mailjobs_settings` (ontology/domain/mail/), as JSON holds them.
+# Spelled as calls: this module defers its annotations, and a TypedDict class reads
+# ``NotRequired`` only from an evaluated one.
+MailjobsPackage = TypedDict(
+    "MailjobsPackage",
+    {
+        "name": str,
+        "path": str,
+        "git": NotRequired[str],
+        "included": NotRequired[list[str]],
+        "excluded": NotRequired[list[str]],
+    },
+)
+MailjobsSettings = TypedDict(
+    "MailjobsSettings",
+    {
+        "included": NotRequired[list[str]],
+        "excluded": NotRequired[list[str]],
+        "packages": list[MailjobsPackage],
+    },
+)
+
+_SETTINGS_KEYS = frozenset({"included", "excluded", "packages"})
+_PACKAGE_KEYS = frozenset({"name", "path", "git", "included", "excluded"})
+
+
+class BadMailjobsSettings(ValueError):
+    """``settings.json`` exists and cannot be read, or is not its declared shape.
+
+    The message names the file and the key, never a value the file holds.
+    """
+
+    reason = "bad_mailjobs_settings"
+
+
+def read_mailjobs_settings() -> MailjobsSettings | None:
+    """``~/.config/wicket/mailjobs/settings.json`` as its declared shape, or None when absent.
+
+    Raises `BadMailjobsSettings` when it exists and cannot be read (a folder in its way
+    included), is no JSON, or is not the shape ``ontology/domain/mail/mailjobs_settings``
+    declares: a key it does not declare, a value of the wrong type, a package ``name`` that
+    is not one folder name (`is_folder_name`), or two packages with one ``name``.
+    """
+    path = resolve_mailjobs_settings_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise BadMailjobsSettings(f"{path} cannot be read: {exc.strerror}") from exc
+    try:
+        raw = json.loads(text)
+    except ValueError as exc:
+        raise BadMailjobsSettings(f"{path} is no JSON") from exc
+    _check_mailjobs_settings(path, raw)
+    return cast(MailjobsSettings, raw)
+
+
+def _check_mailjobs_settings(path: Path, raw: object) -> None:
+    """Raise `BadMailjobsSettings` unless ``raw`` is a `MailjobsSettings`."""
+    if not isinstance(raw, dict):
+        raise BadMailjobsSettings(f"{path} is no JSON object")
+    _check_keys(path, "", raw, _SETTINGS_KEYS)
+    if not isinstance(raw.get("packages"), list):
+        raise BadMailjobsSettings(f"{path}: packages is required, a list")
+    _check_lists(path, "", raw)
+    names: set[str] = set()
+    for i, package in enumerate(raw["packages"]):
+        where = f"packages[{i}]"
+        if not isinstance(package, dict):
+            raise BadMailjobsSettings(f"{path}: {where} is no JSON object")
+        _check_keys(path, f"{where}.", package, _PACKAGE_KEYS)
+        for key in ("name", "path"):
+            if not isinstance(package.get(key), str) or not package[key].strip():
+                raise BadMailjobsSettings(
+                    f"{path}: {where}.{key} is required, a string"
+                )
+        if "git" in package and not isinstance(package["git"], str):
+            raise BadMailjobsSettings(f"{path}: {where}.git is no string")
+        _check_lists(path, f"{where}.", package)
+        if not is_folder_name(package["name"]):
+            raise BadMailjobsSettings(
+                f"{path}: {where}.name is not one folder name under ~/.config"
+            )
+        if package["name"] in names:
+            raise BadMailjobsSettings(f"{path}: {where}.name names a package twice")
+        names.add(package["name"])
+
+
+def _check_keys(
+    path: Path, where: str, raw: dict[str, object], keys: frozenset[str]
+) -> None:
+    unknown = sorted(set(raw) - keys)
+    if unknown:
+        raise BadMailjobsSettings(f"{path}: {where}{unknown[0]} is no declared key")
+
+
+def _check_lists(path: Path, where: str, raw: dict[str, object]) -> None:
+    for key in ("included", "excluded"):
+        value = raw.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise BadMailjobsSettings(f"{path}: {where}{key} is no list of strings")
+
+
+def is_folder_name(name: str) -> bool:
+    """Whether ``name`` is one folder name under ``~/.config``: not empty, no surrounding
+    space, no ``/`` and no leading dot, so it can never reach outside ``~/.config``."""
+    return (
+        bool(name)
+        and name == name.strip()
+        and "/" not in name
+        and not name.startswith(".")
+    )
 
 
 class StoreBusy(RuntimeError):

@@ -1,10 +1,11 @@
 """The shapes the wicket api returns: one TypedDict per verb, and its rows.
 
-The one home of every wicket result shape. The api returns them, the renderers read
-them, and ``output()`` publishes them as JSON Schema; nothing restates them. They live in
-``lib`` so the api and the renderers can both import them while nothing in ``lib``
-imports the api. A result holds JSON types only: a date is an ISO string, an exact
-amount a decimal string, never a float.
+The one home of every wicket result shape but the ``message`` row, whose home is
+`search.MessageRow` (``mailjobs`` returns it too, and may not import this). The api
+returns them, the renderers read them, and ``output()`` publishes them as JSON Schema;
+nothing restates them. They live in ``lib`` so the api and the renderers can both import
+them while nothing in ``lib`` imports the api. A result holds JSON types only: a date is
+an ISO string, an exact amount a decimal string, never a float.
 
 A key a result carries only in some cases is ``NotRequired``. This module does not
 defer its annotations (no ``from __future__ import annotations``): a TypedDict class
@@ -14,7 +15,7 @@ every key.
 
 from typing import Literal, NotRequired, TypedDict
 
-from wicket.records import Row
+from wicket.search import MessageRow
 
 
 class DomainCount(TypedDict):
@@ -310,19 +311,6 @@ class IngestRoot(TypedDict):
     linked: NotRequired[int]
     refused: NotRequired[list[str]]
     unrecognized: NotRequired[list[str]]
-
-
-# A TypedDict class extends `Row`, declared by a call (``from`` is a keyword); pylint
-# reads the call as no class.
-class MessageRow(Row):  # pylint: disable=inherit-non-class
-    """One stored message (ontology/domain/mail/message): every key of its manifest row
-    as stored, a missing key left missing, and ``object``, ``account`` (the store it is
-    in, an account or a bucket) and ``file`` (its ``.eml``). What ``wicket filter`` and
-    ``report --subjects`` return."""
-
-    object: Literal["message"]
-    account: str
-    file: str
 
 
 class ReportRoot(TypedDict):
