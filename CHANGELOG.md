@@ -10,6 +10,22 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.28.0 - 2026-12-24
+
+### Added
+
+- feat(search)!: add wicket filter, and rename held_messages to filter (`d9212ba`)
+- feat(mailjobs): hand each app's handlers.json rows the mail wicket filed (`59f6748`)
+- feat(provider): accept weeks in every --last AGE (`6ff7132`)
+
+### Fixed
+
+- fix(summary): write last_message relative to the store folder (`d6b2963`)
+
+### Documentation
+
+- docs(attachments): say a row lists a forwarded message's files too (`848438f`)
+
 ## 0.27.0 - 2026-12-22
 
 ### Added

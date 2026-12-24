@@ -6,7 +6,7 @@ generator:
 target:
   repo: wicket
   date: 2026-12-14
-  version: "0.27.0"
+  version: "0.28.0"
 bundle:
   - WICKET.md
   - WICKET-DOSSIER.md
