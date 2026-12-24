@@ -13,5 +13,6 @@ observation fields (`id` to `list_id`, and `deleted`); filing writes the settlem
 
 Every key is optional: a settlement merge carries only the fields it writes, and `list_id`
 is absent, never null, when a message has no `List-Id`. `size`, `labels` and `attachments`
-may be null: not known. `attachments` names the files attached to the message itself.
+may be null: not known. `attachments` names the files in the row's own message, a carried
+(forwarded) message's files included; a reply that does not reattach them names none.
 The code's declaration is `records.Row`.

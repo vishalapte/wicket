@@ -41,9 +41,10 @@ A query is one or more terms.
 - **`attachment:EXT`** matches a row with an attachment whose file name ends with `.EXT`,
   ignoring case; a leading dot is dropped, so `attachment:pdf` and `attachment:.pdf` are
   one term. `x.pdf.txt` is not a `pdf`.
-- An attachment is a file attached to the message itself, as its row's `attachments`
-  lists it. A row whose `attachments` is missing or null has none: `has:attachment` and
-  `attachment:EXT` are false for it, and `NOT has:attachment` is true.
+- A row's attachments are the files in its own message, as its `attachments` lists
+  them, a carried (forwarded) message's files included. A reply that does not reattach
+  the files lists none of them. A row whose `attachments` is missing or null has none:
+  `has:attachment` and `attachment:EXT` are false for it, and `NOT has:attachment` is true.
 - A tag followed by a quoted phrase takes the phrase as its value:
   `subject:"do not reply"`. A bare tag (`subject:`, `attachment:`, `attachment:.`) is
   refused.
