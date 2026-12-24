@@ -97,6 +97,16 @@ def test_each_provider_orders_its_messages(
             id="gmail since",
         ),
         pytest.param(
+            lambda: GMAIL.since_search("2w", date(2026, 10, 29)),
+            GMAIL.raw_search("newer_than:14d"),
+            id="gmail since weeks as days",
+        ),
+        pytest.param(
+            lambda: FASTMAIL.since_search("2w", date(2026, 3, 31)),
+            ("SINCE", "17-Mar-2026"),
+            id="fastmail since weeks",
+        ),
+        pytest.param(
             lambda: FASTMAIL.year_search(2025),
             ("SINCE", "1-Jan-2025", "BEFORE", "1-Jan-2026"),
             id="fastmail year",

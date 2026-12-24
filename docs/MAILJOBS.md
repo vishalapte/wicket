@@ -171,8 +171,8 @@ Mail from one of the owner's own addresses (`env.account_of`: an address in
 
 wicket keeps no record of what any handler has seen: no handled list and no last-run time.
 Each `run` takes `--last AGE` and tests every stored message filed within it: its
-`.eml`'s modified time is on or after AGE's first day, 00:00 UTC. AGE is N then `d`, `m` or
-`y`, and its first day is counted back from today in UTC by `provider.last_start`, the one
+`.eml`'s modified time is on or after AGE's first day, 00:00 UTC. AGE is N then `d`, `w`,
+`m` or `y`, and its first day is counted back from today in UTC by `provider.last_start`, the one
 home of what `--last` spans: `--last 2d` on 2026-12-24 means filed on or after 2026-12-22
 00:00 UTC.
 

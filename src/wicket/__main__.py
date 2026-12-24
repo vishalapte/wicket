@@ -279,7 +279,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "--last",
         metavar="AGE",
         default=None,
-        help="Sweep the messages of the last AGE: N then d, m or y (7d, 3m, 1y), "
+        help="Sweep the messages of the last AGE: N then d, w, m or y (7d, 2w, 3m, 1y), "
         "counted back from today in UTC. The default, with no --last, --years or "
         "--full, is 30d.",
     )
@@ -346,7 +346,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
     filter_group.add_argument(
         "--last",
         metavar="AGE",
-        help="Messages newer than AGE: N then d, m or y (2d, 3m, 1y): Gmail's "
+        help="Messages newer than AGE: N then d, w, m or y (2d, 2w, 3m, 1y): Gmail's "
         "newer_than:AGE, Fastmail's SINCE that date. Anything else exits 2.",
     )
     filter_group.add_argument(

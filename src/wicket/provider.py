@@ -25,8 +25,8 @@ from typing import NamedTuple
 Search = tuple[str, ...]
 
 
-# ``--last``: N, then d (days), m (months) or y (years).
-LAST_RE = re.compile(r"^([1-9][0-9]*)([dmy])$")
+# ``--last``: N, then d (days), w (weeks), m (months) or y (years).
+LAST_RE = re.compile(r"^([1-9][0-9]*)([dwmy])$")
 
 # A staged body's time: its INTERNALDATE in UTC.
 _STAGED_DATE = "%Y%m%dT%H%M%SZ"
@@ -69,14 +69,16 @@ def year_span(year: int) -> Span:
 
 
 def last_start(last: str, today: date) -> date:
-    """The first day of ``--last`` (``2d``, ``3m``, ``1y``) counted back from ``today``.
+    """The first day of ``--last`` (``2d``, ``2w``, ``3m``, ``1y``) counted back from
+    ``today``.
 
-    The one home of what ``--last`` spans: N days back, or N calendar months back
-    (`months_back`). Raises ``ValueError`` for a malformed ``last`` (`parse_last`).
+    The one home of what ``--last`` spans: N days or N weeks (7N days) back, or N calendar
+    months back (`months_back`). Raises ``ValueError`` for a malformed ``last``
+    (`parse_last`).
     """
     n, unit = parse_last(last)
-    if unit == "d":
-        return date.fromordinal(today.toordinal() - n)
+    if unit in ("d", "w"):
+        return date.fromordinal(today.toordinal() - (7 * n if unit == "w" else n))
     return months_back(today, n if unit == "m" else 12 * n)
 
 
@@ -88,7 +90,9 @@ def parse_last(last: str) -> tuple[int, str]:
     """
     match = LAST_RE.fullmatch(last)
     if match is None:
-        raise ValueError(f"--last takes N then d, m or y (2d, 3m, 1y), not {last!r}")
+        raise ValueError(
+            f"--last takes N then d, w, m or y (2d, 2w, 3m, 1y), not {last!r}"
+        )
     return int(match.group(1)), match.group(2)
 
 
@@ -264,7 +268,11 @@ class Gmail(Provider):
         return self.raw_search(f"after:{year}/01/01 before:{year + 1}/01/01")
 
     def since_search(self, last: str, today: date) -> Search:
-        return self.raw_search(f"newer_than:{last}")
+        # Gmail's newer_than takes d, m and y only: N weeks is 7N days.
+        n, unit = parse_last(last)
+        return self.raw_search(
+            f"newer_than:{7 * n}d" if unit == "w" else f"newer_than:{last}"
+        )
 
     def exclude_list(self, list_id: str) -> Search:
         return ("NOT", "X-GM-RAW", imap_quote(f"list:{list_id}"))

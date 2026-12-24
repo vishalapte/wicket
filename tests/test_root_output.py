@@ -834,7 +834,8 @@ def test_ingest_src_into_a_mistyped_account_is_refused(
             ["catalog", "--mail-account", ME, "--last", "7x"],
             lambda mp, at: _catalog(mp, _raises(AssertionError("swept"))),
             2,
-            "--last takes N then d, m or y (2d, 3m, 1y), not '7x'\n" + FIX_BAD_REQUEST,
+            "--last takes N then d, w, m or y (2d, 2w, 3m, 1y), not '7x'\n"
+            + FIX_BAD_REQUEST,
             id="catalog_bad_last",
         ),
         *[

@@ -682,12 +682,12 @@ def test_two_filters_are_refused(
 
 
 @pytest.mark.parametrize("bad", ["2h", "0d", "02d", "2D", "2dd", "d", "2"])
-def test_last_refuses_anything_but_n_days_months_or_years(
+def test_last_refuses_anything_but_n_days_weeks_months_or_years(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], bad: str
 ) -> None:
     seen = _fetched(monkeypatch)
     code = root.main(["fetch", "--mail-account", ME, "--last", bad])
-    assert code == 2 and "--last takes N then d, m or y" in capsys.readouterr().err
+    assert code == 2 and "--last takes N then d, w, m or y" in capsys.readouterr().err
     assert seen == []
 
 

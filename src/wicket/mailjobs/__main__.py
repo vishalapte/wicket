@@ -98,7 +98,7 @@ def parser() -> argparse.ArgumentParser:
         "--last",
         metavar="AGE",
         help=(
-            "Read the exits logged in the last AGE (2d, 3m, 1y; UTC) instead of the "
+            "Read the exits logged in the last AGE (2d, 2w, 3m, 1y; UTC) instead of the "
             "last day."
         ),
     )
@@ -114,7 +114,7 @@ def parser() -> argparse.ArgumentParser:
         metavar="AGE",
         required=True,
         help=(
-            "Test every stored message filed in the last AGE (2d, 3m, 1y; UTC): its "
+            "Test every stored message filed in the last AGE (2d, 2w, 3m, 1y; UTC): its "
             ".eml modified on or after AGE's first day, 00:00 UTC."
         ),
     )

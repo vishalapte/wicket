@@ -207,7 +207,7 @@ updates rows; it marks a row deleted only under `--delete`.
 | `--store-dir DIR` | Override the manifest store dir. Default `<mail-root>/<account>/manifest/`. |
 | `--state-dir DIR` | The base holding `accounts/<account>/imap.json`. Default `~/.config/wicket/`. |
 | `--mailbox NAME` | IMAP mailbox to sweep. Default `"[Gmail]/All Mail"`. Needs `--store-dir`, else exit 2. |
-| `--last AGE` | Sweep the last AGE: N then `d`, `m` or `y` (`7d`, `3m`, `1y`), counted back from today in UTC. Default `30d`. |
+| `--last AGE` | Sweep the last AGE: N then `d`, `w`, `m` or `y` (`7d`, `2w`, `3m`, `1y`), counted back from today in UTC. Default `30d`. |
 | `--years Y,Y` | Comma-separated years to sweep, e.g. `2025, 2026`; four digits, 1970 or later. |
 | `--full` | Sweep every year from the oldest message through now: a new store's history. |
 | `--delete` | Also mark deleted (or drop, if never downloaded) each row the sweep proves gone: dated inside a span swept with every reply read. Never removes an `.eml`. |
@@ -284,7 +284,7 @@ their summary on stderr with the refusal.
 |---|---|
 | `--domains A,B` | Comma-separated domains; builds the Gmail from/to search. (mutually exclusive with `--query`, `--last` and `--years`; omit all four to fetch everything) |
 | `--query EXPR` | Raw Gmail search expression (escape hatch). |
-| `--last AGE` | Messages newer than AGE: N then `d`, `m` or `y` (`2d`, `3m`, `1y`), run as the Gmail search `newer_than:AGE`. Anything else exits 2. |
+| `--last AGE` | Messages newer than AGE: N then `d`, `w`, `m` or `y` (`2d`, `2w`, `3m`, `1y`), run as the Gmail search `newer_than:AGE` (weeks as days: `2w` is `newer_than:14d`). Anything else exits 2. |
 | `--years Y,Y` | Walk only these years, oldest first, each as the no-filter run walks a year (`2021,2022`), for a backfill that does not re-list recent years. Four digits, 1970 or later; anything else exits 2. |
 | `--max N` | Stop after N new messages this run (after store dedup and sender exclusions), across every year of an unfiltered run. |
 | `--mail-account ACCOUNT` | Scopes the staging dir and the manifest store. Default `$WICKET_ACCOUNT`, else the only account folder. |
@@ -752,7 +752,7 @@ another name:
 | `msgid` / `thread_id` | `X-GM-MSGID` (hex) / `X-GM-THRID` | `EMAILID` / `THREADID` (RFC 8474) |
 | Archived file name | `<msgid>.eml` | a lowercase 16-hex digest of the `EMAILID` (it is mixed case) |
 | Staged name | `<thread>/<msgid>@<date>.eml` | `fastmail/<thread hex>/<emailid hex>@<date>.eml` |
-| `--last N{d,m,y}` | `newer_than:N…` | `SINCE <date>` |
+| `--last N{d,w,m,y}` | `newer_than:N…` (weeks as `7N` days) | `SINCE <date>` |
 | `--domains`, `--query`, `catalog --mailbox` | Gmail search | refused, exit 2 |
 
 The two providers do not share a search dialect; the portable query grammar that
