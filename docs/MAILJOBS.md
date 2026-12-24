@@ -24,9 +24,10 @@ order. Each step's detail is in the section named.
 
 1. It reads `settings.json`: the packages, and the included and excluded accounts
    ([settings.json](#settingsjson)).
-2. For each package it reads `~/.config/<app>/mailjobs/handlers.json`, then each rows file
-   that lists ([The files](#the-files)). A package whose `handlers.json` lists no file is
-   passed over; one whose `handlers.json` is broken is reported and passed over.
+2. For each package it reads `~/.config/<app>/settings` for its `mailjobs` switch, then
+   `~/.config/<app>/mailjobs/handlers.json`, then each rows file that lists
+   ([The files](#the-files)). A package switched off, or whose `handlers.json` lists no file,
+   is passed over; one whose settings or `handlers.json` is broken is reported and passed over.
 3. For each row it works out the stores it reads: the included minus the excluded, at every
    level ([Which stores a row reads](#which-stores-a-row-reads)).
 4. It gathers every message filed in the last 2 days by its file's time, leaving out the
@@ -59,7 +60,7 @@ What wicket's owner controls:
 
 What a package controls:
 
-- whether it takes part: a `handlers.json` that is absent, blank, `null` or `[]` lists no file;
+- whether it takes part: `mailjobs = off` in its `~/.config/<app>/settings` switches it off;
 - which rows files it has, their names and places: `handlers.json`;
 - what to look for: each row's `query`;
 - what does the work: each row's `handler`, which may be relative to its rows file;
@@ -74,6 +75,7 @@ What a package controls:
 | File | Written by | Holds |
 |---|---|---|
 | `~/.config/wicket/mailjobs/settings.json` | the owner | the packages whose rows may run, and the account patterns every row reads through |
+| `~/.config/<app>/settings` | the app or the owner | the app's own `key = value` settings; wicket reads only `mailjobs = on` or `off` |
 | `~/.config/<app>/mailjobs/handlers.json` | the app or the owner | a JSON list of the full paths of its rows files (a leading `~` is expanded) |
 | `<anywhere>/mailjobs.json` | the app | its jobs: a JSON list of rows |
 | `~/.config/wicket/cronjobs` | the owner | `mailjobs = on` schedules `scripts/cron/mailjobs.sh` (`mailjobs run --last 2d --apply`), every 15 minutes |
@@ -92,6 +94,16 @@ does not matter. A `handlers.json` that is absent, blank, `null` or `[]` lists n
 the package is skipped as `no_handlers_json`; one that cannot be read, or holds anything else,
 is skipped as `bad_handlers_json`. wicket reads nothing else there; a package's account lists
 are in `settings.json`.
+
+A package switches its own mailjobs off with a `mailjobs = off` line in its
+`~/.config/<app>/settings`, beside its `mailjobs/` folder: wicket then skips the package as
+`mailjobs_off`, its `handlers.json` and rows files unread. `mailjobs run` leaves it out: no
+job, no `mailjobs.skip` line, no count. `mailjobs list` prints no line for it; only
+`mailjobs list --json` names it. wicket reads only that line of the file, as racecar reads `cronjobs`: `#` at the start
+of a word begins a comment, and the first `mailjobs = on` or `mailjobs = off` line counts; a
+`mailjobs` line with any other value is a no-op. No file, or no such line, leaves the package
+on. A `~/.config/<app>/settings` that exists but cannot be read, or is not UTF-8 text, skips
+the package as `bad_settings`.
 
 ## settings.json
 
@@ -207,6 +219,8 @@ other rows run. The reasons:
 
 | reason | the row's |
 |---|---|
+| `mailjobs_off` | package's `~/.config/<app>/settings` says `mailjobs = off`; in `list --json` only, since `run` leaves the package out |
+| `bad_settings` | package's `~/.config/<app>/settings` exists but cannot be read |
 | `no_handlers_json` | package's `~/.config/<app>/mailjobs/handlers.json` lists no file: it is absent, blank, `null` or `[]` |
 | `bad_handlers_json` | package's `handlers.json` cannot be read, is not JSON, or is neither `null` nor a JSON list of strings |
 | `not_full_path` | rows file's path in `handlers.json` is not absolute, after `~` |
@@ -226,8 +240,8 @@ time cannot be read.
 
 `mailjobs list` prints one line per rows file: its app, how many of its rows a run would start
 (Pass), would skip (Fail) and both (Total), with `-` for none, and the file's path, the home
-folder written `~`. An app whose `handlers.json` lists no file, and a rows file with no row,
-get no line. `mailjobs list --json` gives every row, the stores it reads, and why one would be
+folder written `~`. An app switched off in its `~/.config/<app>/settings`, an app whose
+`handlers.json` lists no file, and a rows file with no row, get no line. `mailjobs list --json` gives every row, the stores it reads, and why one would be
 skipped. It starts nothing.
 
 ## The exit log, and `wicket mailjobs failures`

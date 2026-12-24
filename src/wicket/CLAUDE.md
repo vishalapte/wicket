@@ -115,7 +115,8 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     shape by `env.read_mailjobs_settings` (`env.MailjobsSettings`; `BadMailjobsSettings`
     when unreadable or the wrong shape); each package's `~/.config/<name>/mailjobs/handlers.json`
     (`env.resolve_app_mailjobs_path`), a JSON list of its rows files, is read by
-    `lib/run.py`'s `_handlers`. `list`
+    `lib/run.py`'s `_handlers`, after `_switched_on` reads the package's own
+    `~/.config/<name>/settings` (`env.resolve_app_settings_path`) for `mailjobs = off`. `list`
     and `run` share `lib/run.py`'s `plan` (each row `ready` or `skip`, one reason from
     `results.SKIP_REASONS`, and the stores it reads: what every level includes and none
     excludes). `run` takes a required `--last AGE` and tests the mail filed within it

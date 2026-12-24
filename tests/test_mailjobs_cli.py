@@ -101,6 +101,14 @@ def test_list_prints_no_line_for_an_app_with_no_rows(
     assert "emptyapp" not in out
 
 
+def test_list_prints_no_line_for_an_app_switched_off(
+    run_cli: Run, tmp_path: Path
+) -> None:
+    (tmp_path / "myapp" / "settings").write_text("mailjobs = off\n", encoding="utf-8")
+    code, out, err = run_cli(cli.main, ["list"])
+    assert (code, out, err) == (0, "no row listed\n", "")
+
+
 def test_run_without_last_is_refused_with_exit_2(run_cli: Run) -> None:
     code, out, err = run_cli(cli.main, ["run", "--app", "myapp", "--apply"])
     assert (code, out) == (2, "")

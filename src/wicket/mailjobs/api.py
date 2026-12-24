@@ -106,7 +106,8 @@ def run_mailjobs(
         if app is not None:
             name = _app(app)
             listed = [package for package in listed if package.name == name]
-        planned = plan(listed, ctx)
+        # A package switched off in its settings is a non-event: no job, log line or count.
+        planned = [p for p in plan(listed, ctx) if p.job["reason"] != "mailjobs_off"]
         reads = {
             store
             for item in planned

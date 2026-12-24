@@ -46,12 +46,13 @@ def _home(path: str) -> str:
 
 def print_list(result: ListMailjobs) -> None:
     """``mailjobs list`` as text: one line per rows file, with its rows a run would start
-    (Pass), would skip (Fail) and both (Total), ``-`` for none. An app whose handlers.json
-    lists no file, and a rows file with no row, have no line; ``--json`` lists every job.
+    (Pass), would skip (Fail) and both (Total), ``-`` for none. An app switched off in its
+    settings, an app whose handlers.json lists no file, and a rows file with no row, have
+    no line; ``--json`` lists every job.
     """
     counts: dict[tuple[str, str | None], list[int]] = {}
     for job in result["data"]:
-        if job["reason"] == "no_handlers_json":
+        if job["reason"] in ("mailjobs_off", "no_handlers_json"):
             continue
         tally = counts.setdefault((job["app"], job["mailjobs_json"]), [0, 0])
         tally[1 if job["status"] == "skip" else 0] += 1

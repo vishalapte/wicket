@@ -37,6 +37,7 @@ from wicket.env import (
     account_of,
     normalize_account,
     resolve_app_mailjobs_path,
+    resolve_app_settings_path,
     resolve_messages_dir,
 )
 from wicket.log import event
@@ -203,6 +204,7 @@ def plan(listed: Iterable[Package], ctx: Context) -> list[Planned]:
     planned: list[Planned] = []
     for package in listed:
         try:
+            _switched_on(package.name)
             files = _handlers(package.name)
         except _Skip as skip:
             planned.append(_skipped(package.name, skip.reason))
@@ -210,6 +212,36 @@ def plan(listed: Iterable[Package], ctx: Context) -> list[Planned]:
         for place, raw in enumerate(files, 1):
             planned += _file_jobs(package, place, raw, ctx)
     return planned
+
+
+def _switched_on(app: str) -> None:
+    """Return when ``~/.config/<app>/settings`` leaves the package's mailjobs on.
+
+    Read as racecar reads ``cronjobs`` (``switch()`` in ``.racecar/scripts/install_cron.sh``,
+    the rule this copies): ``#`` at the start of a word begins a comment, and
+    the first ``mailjobs = on|off`` line counts; a ``mailjobs`` line with another value is
+    a no-op. No file, or no such line, is on. Raises `_Skip`: ``mailjobs_off`` for
+    ``off``, ``bad_settings`` when the file exists but cannot be read (a folder among them)
+    or is not UTF-8 text.
+    """
+    path = resolve_app_settings_path(app)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except (OSError, ValueError) as exc:
+        raise _Skip("bad_settings") from exc
+    for line in text.splitlines():
+        words = []
+        for word in line.split():
+            if word.startswith("#"):
+                break
+            words.append(word)
+        key, _, value = " ".join(words).partition("=")
+        if key.strip() == "mailjobs" and value.strip() in ("on", "off"):
+            if value.strip() == "off":
+                raise _Skip("mailjobs_off")
+            return
 
 
 def _handlers(app: str) -> list[str]:

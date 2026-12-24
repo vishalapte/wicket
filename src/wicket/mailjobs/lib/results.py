@@ -126,6 +126,8 @@ class FailuresMailjobs(TypedDict):
 
 # Why a job is skipped: the one closed list, which docs/MAILJOBS.md explains.
 SKIP_REASONS = (
+    "mailjobs_off",  # package's ~/.config/<app>/settings says mailjobs = off
+    "bad_settings",  # that settings file exists but cannot be read
     "no_handlers_json",  # ~/.config/<app>/mailjobs/handlers.json lists no file:
     # absent, blank, null or []
     "bad_handlers_json",  # it cannot be read, is not JSON, or is no list of strings

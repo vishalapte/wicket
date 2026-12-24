@@ -134,6 +134,9 @@ WICKET_LOG_FILENAME = "wicket.log"
 MAILJOBS_FILENAME = "mailjobs"
 MAILJOBS_SETTINGS_FILENAME = "settings.json"
 MAILJOBS_HANDLERS_FILENAME = "handlers.json"
+# A package's own ``~/.config/<name>/settings``, ``key = value`` lines; wicket reads only
+# its ``mailjobs = on|off`` switch.
+APP_SETTINGS_FILENAME = "settings"
 
 # The logger every module of the package logs under (``logging.getLogger(__name__)`` is a
 # child of it), and the program name in each log line's header.
@@ -671,6 +674,12 @@ def resolve_app_mailjobs_path(app: str) -> Path:
     return (
         DEFAULT_STATE_DIR.parent / app / MAILJOBS_FILENAME / MAILJOBS_HANDLERS_FILENAME
     )
+
+
+def resolve_app_settings_path(app: str) -> Path:
+    """A package's ``~/.config/<app>/settings``, beside its ``mailjobs`` folder. Never
+    created here; wicket only reads it, for the ``mailjobs`` switch."""
+    return DEFAULT_STATE_DIR.parent / app / APP_SETTINGS_FILENAME
 
 
 # `mailjobs_package` and `mailjobs_settings` (ontology/domain/mail/), as JSON holds them.

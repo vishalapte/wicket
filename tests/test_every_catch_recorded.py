@@ -46,6 +46,10 @@ REVIEWED = Counter(
             "mailjobs/lib/run.py",
             "_file_jobs",
         ): 1,  # a skip: the result, and mailjobs.skip
+        (
+            "mailjobs/lib/run.py",
+            "_switched_on",
+        ): 1,  # no settings file: the package is on
         ("mailjobs/lib/run.py", "_row_job"): 2,  # a skip: the result, and mailjobs.skip
         ("mailjobs/lib/run.py", "_dispatched"): 1,  # a skip: the result, mailjobs.skip
         # No failure: the exception is the answer "no".

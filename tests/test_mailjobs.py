@@ -391,6 +391,85 @@ def test_an_unreadable_handlers_json_is_bad_not_absent(
         path.chmod(0o600)
 
 
+@pytest.mark.parametrize(
+    ("text", "off"),
+    [
+        ("mailjobs = off\n", True),
+        ("other = 1\nmailjobs=off  # until June\n", True),
+        ("mailjobs = of\nmailjobs = off\n", True),
+        ("mailjobs = on\nmailjobs = off\n", False),
+        ("# mailjobs = off\n", False),
+        ("mailjobs = on\n", False),
+        ("other = off\n", False),
+        ("", False),
+    ],
+)
+def test_a_package_switched_off_in_its_settings_is_skipped(
+    text: str, off: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``mailjobs = off`` in ``~/.config/<app>/settings`` skips the package as
+    ``mailjobs_off``, read as racecar reads ``cronjobs``: ``#`` starts a comment, the first
+    ``mailjobs = on|off`` line counts, another value is a no-op. Anything else leaves the
+    package as it is without the file."""
+    mail_root(tmp_path, monkeypatch, ME)
+    _register(tmp_path, "app", [{"query": "x", "handler": "/bin/true"}])
+    without = [job["reason"] for job in api.list_mailjobs()["data"]]
+    (tmp_path / "app" / "settings").write_text(text, encoding="utf-8")
+    got = [job["reason"] for job in api.list_mailjobs()["data"]]
+    assert got == (["mailjobs_off"] if off else without)
+
+
+@pytest.mark.parametrize(
+    ("make", "reason"),
+    [
+        (lambda p: p.mkdir(), "bad_settings"),
+        (lambda p: p.write_bytes(b"mailjobs = \xff\n"), "bad_settings"),
+    ],
+    ids=["a folder", "not utf-8"],
+)
+def test_a_settings_path_that_is_no_text_file_is_bad_settings(
+    make: Any, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``~/.config/<app>/settings`` that is a folder, or is not UTF-8 text, is
+    ``bad_settings``, never a crash of the whole run."""
+    mail_root(tmp_path, monkeypatch, ME)
+    _register(tmp_path, "app", [{"query": "x", "handler": "/bin/true"}])
+    make(tmp_path / "app" / "settings")
+    assert [job["reason"] for job in api.list_mailjobs()["data"]] == [reason]
+
+
+def test_a_settings_file_under_a_file_is_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``~/.config/<app>`` being a file (``NotADirectoryError``) is no settings file: on."""
+    mail_root(tmp_path, monkeypatch, ME)
+    jobs = _register(tmp_path, "solo", [{"query": "x", "handler": "/bin/true"}])
+    without = [job["reason"] for job in api.list_mailjobs()["data"]]
+    monkeypatch.setattr(
+        run_lib, "resolve_app_settings_path", lambda app: jobs / "settings"
+    )
+    assert [job["reason"] for job in api.list_mailjobs()["data"]] == without
+
+
+def test_an_unreadable_settings_file_is_bad_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``~/.config/<app>/settings`` that exists but cannot be read is ``bad_settings``."""
+    mail_root(tmp_path, monkeypatch, ME)
+    _register(tmp_path, "app", [{"query": "x", "handler": "/bin/true"}])
+    path = tmp_path / "app" / "settings"
+    path.write_text("mailjobs = on\n", encoding="utf-8")
+    path.chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("running as a user who reads a mode-000 file")
+        assert [job["reason"] for job in api.list_mailjobs()["data"]] == [
+            "bad_settings"
+        ]
+    finally:
+        path.chmod(0o600)
+
+
 def test_the_old_settings_file_is_not_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -405,6 +484,21 @@ def test_the_old_settings_file_is_not_read(
     assert [job["reason"] for job in api.list_mailjobs()["data"]] == [
         "no_handlers_json"
     ]
+
+
+def test_a_run_leaves_out_a_package_switched_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A package switched off in its settings is a non-event in ``mailjobs run``: no job,
+    no ``mailjobs.skip`` line, not counted as skipped."""
+    mail_root(tmp_path, monkeypatch, ME)
+    _register(tmp_path, "app", [{"query": "x", "handler": "/bin/true"}])
+    (tmp_path / "app" / "settings").write_text("mailjobs = off\n", encoding="utf-8")
+    result = api.run_mailjobs(last="2d", apply=True)
+    assert (result["data"], result["skipped"]) == ([], 0)
+    log = env.resolve_wicket_log_path()
+    lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    assert not [line for line in lines if " event=mailjobs.skip " in line]
 
 
 # --- RULES 10-12: the run, and the exit log -----------------------------------------
