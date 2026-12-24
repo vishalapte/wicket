@@ -58,7 +58,7 @@ def _store(mail: Path, tmp_path: Path) -> Path:
 def test_refresh_writes_each_store_summary(
     mail: Path, tmp_path: Path, run_cli: Run
 ) -> None:
-    newest = _store(mail, tmp_path)
+    _store(mail, tmp_path)
     code, out, err = run_cli(main, ["refresh"])
     assert (code, err) == (0, "")
     assert out == (
@@ -66,7 +66,8 @@ def test_refresh_writes_each_store_summary(
     )
     assert (mail / ME / "summary.txt").read_text() == (
         "cataloged=5\ndownloaded=2\nexcluded=1\ndeleted_on_server=1\n"
-        f"last_downloaded={WHEN.isoformat()}\nlast_message={newest}\n"
+        f"last_downloaded={WHEN.isoformat()}\n"
+        "last_message=messages/2026/10/0123456789abcdef.eml\n"  # relative to the store
     )
     assert not (mail / WORK).exists()  # never creates a store
 
@@ -123,18 +124,22 @@ def _local(iso: str) -> list[str]:
     return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M").split()
 
 
-LAST = ("2026-11-03T17:01:00+00:00", "/m/2026/11/0123456789abcdef.eml")
+LAST = ("2026-11-03T17:01:00+00:00", "messages/2026/11/0123456789abcdef.eml")
 AS_OF = datetime(2026, 11, 3, 18, 0, tzinfo=timezone.utc)
 
 
 def _summarized(mail: Path, tmp_path: Path) -> None:
-    """ME's store with a summary written at ``AS_OF``; WORK's account folder, no store."""
-    path = mail / ME / "summary.txt"
+    """ME's store with a summary written under another machine's mail root and synced here
+    at ``AS_OF``; WORK's account folder, no store."""
+    there = tmp_path / "elsewhere" / ME / "summary.txt"
+    there.parent.mkdir(parents=True)
     report_lib.write_summary(
-        path,
+        there,
         {"cataloged": 3255, "downloaded": 2987, "excluded": 7, "deleted_on_server": 7},
-        LAST,
+        (LAST[0], str(there.parent / LAST[1])),
     )
+    path = mail / ME / "summary.txt"
+    path.write_bytes(there.read_bytes())
     os.utime(path, (AS_OF.timestamp(), AS_OF.timestamp()))
     (tmp_path / "wicket" / "accounts" / WORK).mkdir()
 
@@ -219,7 +224,7 @@ def test_report_json_carries_each_summary(
             "deleted_on_server": 7,
             "not_downloaded": 254,
             "last_downloaded": LAST[0],
-            "last_message": LAST[1],
+            "last_message": str(mail / ME / LAST[1]),  # this machine's store folder
             "as_of": AS_OF.isoformat(),
         },
     ]

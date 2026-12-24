@@ -303,7 +303,8 @@ summary was written), account, last downloaded (when the newest `.eml` in the ac
 catalog has recorded, the manifest's rows; the other four add up to it). Each row is in exactly one of four states: excluded (a row you
 excluded, or one on an excluded list or from an excluded sender), else downloaded, else
 deleted (the server deleted it before it was downloaded), else other (not downloaded). Times
-are `YYYY-MM-DD HH:MM` in local time. The newest file's path is in `--json` (`last_message`),
+are `YYYY-MM-DD HH:MM` in local time. The newest file's path is in `--json` (`last_message`,
+joined to the local store folder; an absolute value an older wicket wrote is kept as it is),
 not in the table. The five count columns share one width, with comma-separated thousands.
 `python -m wicket.summary refresh` writes every summary; the hourly cron jobs run it (see
 [Scheduled jobs](#scheduled-jobs)). An account with no summary shows blank cells and the
@@ -395,8 +396,10 @@ can see exactly what landed where, and every second copy whose `Subject` differs
 **`python -m wicket.summary refresh`** rewrites `<mail-root>/<store>/summary.txt` whole for
 every account folder whose store exists, six `key=value` lines: `cataloged`, `downloaded`,
 `excluded`, `deleted_on_server`, then `last_downloaded` (UTC ISO-8601) and `last_message`
-(an absolute path), both empty when `messages/` holds no `.eml`. An account with no store
-gets none. It takes no store lock: a refresh that races an ingest is set right by the next.
+(the path relative to the store folder, `messages/YYYY/MM/<stem>.eml`, so the file reads
+the same on every machine it syncs to), both empty when `messages/` holds no `.eml`. An
+account with no store gets none. It takes no store lock: a refresh that races an ingest is
+set right by the next.
 
 ### Scheduled jobs
 

@@ -130,7 +130,8 @@ def by_year(
     return {year: (cell[0], cell[1]) for year, cell in sorted(cells.items())}
 
 
-# summary.txt's lines, in order: four counts, then the newest message file's time and path.
+# summary.txt's lines, in order: four counts, then the newest message file's time and path,
+# the path relative to the store folder (summary.txt's own), so it reads the same anywhere.
 COUNT_KEYS = ("cataloged", "downloaded", "excluded", "deleted_on_server")
 SUMMARY_KEYS = (*COUNT_KEYS, "last_downloaded", "last_message")
 
@@ -170,9 +171,13 @@ def write_summary(
     path: Path, counts: dict[str, int], last: tuple[str, str] | None
 ) -> None:
     """Replace ``path`` with one ``key=value`` line per `SUMMARY_KEYS`, whole (an atomic
-    rename). A store with no message file leaves the last two values empty."""
+    rename). ``last_message`` is written relative to ``path``'s folder, the store folder
+    (``messages/YYYY/MM/<stem>.eml``): summary.txt syncs between machines whose mail roots
+    differ. A store with no message file leaves the last two values empty."""
     values: dict[str, object] = {**counts}
-    values["last_downloaded"], values["last_message"] = last or ("", "")
+    when, file = last or ("", "")
+    values["last_downloaded"] = when
+    values["last_message"] = file and os.path.relpath(file, path.parent)
     text = "".join(f"{key}={values[key]}\n" for key in SUMMARY_KEYS)
     write_atomic(path, text.encode("utf-8"), 0o600)
 
@@ -180,6 +185,8 @@ def write_summary(
 def read_summary(path: Path) -> dict[str, Any] | None:
     """``path``'s values by `SUMMARY_KEYS`, the counts as ints and an empty value as None,
     and ``as_of``, the file's mtime as UTC ISO-8601; None when there is no file.
+    ``last_message`` is joined to ``path``'s folder, the local store folder, so it is a
+    full path; an absolute value (written by an older wicket) is kept as it is.
 
     A file missing a key, or with a count that is not a number, raises ``ValueError``.
     """
@@ -197,8 +204,9 @@ def read_summary(path: Path) -> dict[str, Any] | None:
         if not pairs[key].isdigit():
             raise ValueError(f"{path}: {key}={pairs[key]!r} is not a count")
         values[key] = int(pairs[key])
-    for key in ("last_downloaded", "last_message"):
-        values[key] = pairs[key] or None
+    values["last_downloaded"] = pairs["last_downloaded"] or None
+    file = pairs["last_message"]
+    values["last_message"] = str(path.parent / file) if file else None
     values["as_of"] = datetime.fromtimestamp(mtime, timezone.utc).isoformat(
         timespec="seconds"
     )

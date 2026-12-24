@@ -282,20 +282,35 @@ COUNTS = {"cataloged": 9, "downloaded": 5, "excluded": 2, "deleted_on_server": 1
 
 
 def test_a_summary_reads_back_what_was_written(tmp_path: Path) -> None:
+    """last_message is written relative to the store folder and read back joined to it."""
     path = tmp_path / "summary.txt"
-    write_summary(path, COUNTS, ("2026-10-30T09:05:00+00:00", "/m/a.eml"))
+    newest = tmp_path / "messages" / "2026" / "10" / "a.eml"
+    write_summary(path, COUNTS, ("2026-10-30T09:05:00+00:00", str(newest)))
     assert path.read_text() == (
         "cataloged=9\ndownloaded=5\nexcluded=2\ndeleted_on_server=1\n"
-        "last_downloaded=2026-10-30T09:05:00+00:00\nlast_message=/m/a.eml\n"
+        "last_downloaded=2026-10-30T09:05:00+00:00\nlast_message=messages/2026/10/a.eml\n"
     )
     assert path.stat().st_mode & 0o777 == 0o600
     os.utime(path, (0, 86400))
     assert read_summary(path) == {
         **COUNTS,
         "last_downloaded": "2026-10-30T09:05:00+00:00",
-        "last_message": "/m/a.eml",
+        "last_message": str(newest),
         "as_of": "1970-01-02T00:00:00+00:00",
     }
+
+
+# racecar: pins-existing an older wicket's absolute last_message must still be read as it is
+def test_a_summary_with_an_absolute_last_message_keeps_it(tmp_path: Path) -> None:
+    path = tmp_path / "summary.txt"
+    path.write_text(
+        "cataloged=9\ndownloaded=5\nexcluded=2\ndeleted_on_server=1\n"
+        "last_downloaded=2026-10-30T09:05:00+00:00\n"
+        "last_message=/elsewhere/me/messages/2026/10/a.eml\n"
+    )
+    found = read_summary(path)
+    assert found is not None
+    assert found["last_message"] == "/elsewhere/me/messages/2026/10/a.eml"
 
 
 def test_a_summary_with_no_message_file_reads_none(tmp_path: Path) -> None:
