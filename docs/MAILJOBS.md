@@ -19,7 +19,7 @@ One more switch is the owner's, once per machine: `mailjobs = on` in
 
 ## One run, start to end
 
-What one scheduled run (`wicket mailjobs run --last 2d --apply`, every 15 minutes) does, in
+What one scheduled run (`wicket mailjobs run --last 2d --apply`, hourly at :30) does, in
 order. Each step's detail is in the section named.
 
 1. It reads `settings.json`: the packages, and the included and excluded accounts
@@ -46,7 +46,7 @@ order. Each step's detail is in the section named.
 What wicket's owner controls:
 
 - whether the job runs at all: `mailjobs = on` in `~/.config/wicket/cronjobs`, then `make cron`;
-- how often and how far back: every 15 minutes, `--last 2d`, in `scripts/cron/mailjobs.sh`;
+- how often and how far back: hourly at :30, after the :00 fetch, `--last 2d`, in `scripts/cron/mailjobs.sh`;
 - which packages may run: `settings.json` `packages`; a package not listed never runs;
 - where a package's handlers may live: its `path`; a handler outside it is refused
   (`outside_package`);
@@ -78,7 +78,7 @@ What a package controls:
 | `~/.config/<app>/settings` | the app or the owner | the app's own `key = value` settings; wicket reads only `mailjobs = on` or `off` |
 | `~/.config/<app>/mailjobs/handlers.json` | the app or the owner | a JSON list of the full paths of its rows files (a leading `~` is expanded) |
 | `<anywhere>/mailjobs.json` | the app | its jobs: a JSON list of rows |
-| `~/.config/wicket/cronjobs` | the owner | `mailjobs = on` schedules `scripts/cron/mailjobs.sh` (`mailjobs run --last 2d --apply`), every 15 minutes |
+| `~/.config/wicket/cronjobs` | the owner | `mailjobs = on` schedules `scripts/cron/mailjobs.sh` (`mailjobs run --last 2d --apply`), hourly at :30 |
 | `~/.local/state/wicket/log/wicket.log` | every run; the waiter (`wicket.mailjobs.exit`) | one `mailjobs.exit` line per handler that ended |
 
 `~/.config/wicket` holds, besides `accounts/` and the `mailjobs/` folder, files only:
@@ -288,9 +288,9 @@ it, and "daily" is its default window.
   logs only its exit code. It is its own manager: its own log, its own failures, its own
   retries.
 - It must be idempotent: a match reaches it on every run whose window covers the message's
-  filing time, not once. At `--last 2d` every 15 minutes that is about 192 to 288 times
-  (the window keeps a message for 48 to 72 hours, by the time of day it was filed, at four
-  runs an hour). A message filed in two stores reaches it from each.
+  filing time, not once. At `--last 2d` hourly that is about 48 to 72 times
+  (the window keeps a message for 48 to 72 hours, by the time of day it was filed, at one
+  run an hour). A message filed in two stores reaches it from each.
 - It must be safe to run concurrently with itself: two runs of one handler can overlap, since
   the next run starts it again whether or not the last one has ended, and a handler named by
   several rows is started once per row.

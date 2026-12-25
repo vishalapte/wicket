@@ -250,7 +250,7 @@ external_surface:
       purpose: 'Cron job, hourly at :40: wicket.summary refresh'
     - name: 'mailjobs.sh'
       path: 'scripts/cron/mailjobs.sh'
-      purpose: 'Cron job, every 15 minutes: wicket.mailjobs run --last 2d --apply'
+      purpose: 'Cron job, hourly at :30: wicket.mailjobs run --last 2d --apply'
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind

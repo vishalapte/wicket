@@ -416,7 +416,7 @@ job sends mail.
 | `fetch_last2d` | hourly at :00 | `scripts/fetch_accounts.sh --last 2d`, then `python -m wicket.summary refresh`. |
 | `fetch_full` | daily at 07:30 | `scripts/fetch_accounts.sh`, then `python -m wicket.summary refresh`. |
 | `summary` | hourly at :40 | `python -m wicket.summary refresh`. |
-| `mailjobs` | every 15 minutes | `python -m wicket.mailjobs run --last 2d --apply`, its stdout to `/dev/null`: each match reaches its handler on every run whose window covers its filing time, so every handler must be idempotent ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). |
+| `mailjobs` | hourly at :30 | `python -m wicket.mailjobs run --last 2d --apply`, its stdout to `/dev/null`: each match reaches its handler on every run whose window covers its filing time, so every handler must be idempotent ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). |
 | `snapshot` | hourly at :50 | racecar's `.racecar/scripts/cron/snapshot.sh`: commit every change under the mail root, one commit per local day, then `git gc --auto`. |
 
 `scripts/fetch_accounts.sh` clears every HALT older than 720 minutes, then for each account
