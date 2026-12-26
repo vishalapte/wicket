@@ -71,8 +71,7 @@ mailbox owns, and topical grouping of mailbox-owned mail is a *view*
 
 ## Conventions
 
-- **Do not commit.** `git commit` is blocked at the tool level; the owner
-  commits manually.
+- **An agent can commit.** Pushing stays the owner's.
 - **No secrets in the repo.** The IMAP app password lives outside the tree under
   the per-source state dir (mode `0600`). Never write it into the repo, log it, or
   accept it as a CLI argument.
