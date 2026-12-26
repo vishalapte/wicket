@@ -23,7 +23,8 @@ from lib.lexicon._corpora import (
     lexicon_corpora,
 )
 from lib.shared import _frontmatter, _markdown
-from lib.shared._node import VALUE_TYPES, fields_of, unknown_types
+from lib.shared._meta_ontology import default
+from lib.shared._node import fields_of, unknown_types
 from lib.shared._root import find_repo_root, package_dir, project_name
 
 # The three exit codes, beside the error. A check decides which one a run earns.
@@ -106,20 +107,10 @@ def term_nodes(lexicon: Lexicon) -> dict[str, list[tuple[Path, dict[str, Any]]]]
     return out
 
 
-# What a kind node contributes to its kind's spec: the closed set declared at
-# `architecture/ontology/ontology/kind.md`, so both ontology shapes yield the same dict.
-KIND_SPEC_KEYS = (
-    "required",
-    "optional",
-    "depends_on",
-    "precedence",
-    "container",
-    "abstract",
-    "versioned",
-    "fields",
-    "key",
-    "records",
-)
+# What a kind node contributes to its kind's spec: the kind keys of meta-ontology v1, the rule
+# set for a kind declared outside an ontology root (`lib.shared._meta_ontology.default`), so
+# both ontology shapes yield the same dict. `architecture/ontology/ontology/kind.md` lists them.
+KIND_SPEC_KEYS = default().words("kind_key")
 
 #: The directory an ontology lives in, and whose name is what marks a graph-shaped one.
 ONTOLOGY_DIRNAME = "ontology"
@@ -155,7 +146,7 @@ def _refuse_unknown_types(path: Path, spec: Any) -> None:
     if bad:
         raise ValueError(
             f"{path}: `fields:` names a type that is not a value type ({'; '.join(bad)}); "
-            f"a value type is one of {VALUE_TYPES}"
+            f"a value type is one of {default().value_types}"
         )
 
 

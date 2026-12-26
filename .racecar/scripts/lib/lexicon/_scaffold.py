@@ -26,7 +26,7 @@ from lib.lexicon._nodes import (
     shared_param,
     verb_node,
 )
-from lib.shared import _frontmatter, _spec
+from lib.shared import _frontmatter, _meta_ontology, _spec
 
 #: What `create` says when given neither of its two forms; a bare `create` is refused.
 CREATE_FORMS = (
@@ -128,9 +128,40 @@ def _home_parent(lexicon: Lexicon, depth: int) -> str:
     return "../" * (depth + 2) + "README.md"
 
 
-def _root_node(lexicon: Lexicon, root: Path) -> list[str]:
-    """Get-or-create the primary root noun's README, with the home's README, else the
-    repo's, as its parent.
+def _home_readme(lexicon: Lexicon, *, apply: bool = True) -> list[str]:
+    """Get-or-create the home's own README, the root that names the meta-ontology version
+    the home's nodes are written in: the newest one. Without `apply`, the path it would
+    write, and nothing written."""
+    readme = lexicon.own / "README.md"
+    if readme.is_file():
+        return []
+    if apply:
+        readme.parent.mkdir(parents=True, exist_ok=True)
+        name = lexicon.own.name
+        readme.write_text(
+            "\n".join(
+                [
+                    "---",
+                    f"name: {name}",
+                    f"{_meta_ontology.ROOT_KEY}: {_meta_ontology.newest().name}",
+                    f"summary: TODO — what this repo's `{name}` holds",
+                    "pnode: [../../README.md]",
+                    "bearing: draft",
+                    "---",
+                    "",
+                    f"# {name}",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+    return [str(readme)]
+
+
+def _root_node(lexicon: Lexicon, root: Path, *, apply: bool = True) -> list[str]:
+    """Get-or-create the primary root noun's README, with the home's README as its parent,
+    writing that first when the home has none (`_home_readme`). Without `apply`, the paths
+    it would write, and nothing written.
 
     The root noun is named for the one package under `src/`, else for `[project].name`,
     never for the directory, which varies per checkout.
@@ -147,11 +178,13 @@ def _root_node(lexicon: Lexicon, root: Path) -> list[str]:
     readme = lexicon.own / name / "README.md"
     if readme.is_file():
         return []
-    readme.parent.mkdir(parents=True, exist_ok=True)
-    readme.write_text(
-        _declaration(name, "noun", _home_parent(lexicon, 1)), encoding="utf-8"
-    )
-    return [str(readme)]
+    home = _home_readme(lexicon, apply=apply)
+    if apply:
+        readme.parent.mkdir(parents=True, exist_ok=True)
+        readme.write_text(
+            _declaration(name, "noun", _home_parent(lexicon, 1)), encoding="utf-8"
+        )
+    return [*home, str(readme)]
 
 
 def _declaration(name: str, kind: str, pnode: str, **extra: str) -> str:
@@ -174,11 +207,11 @@ def _declaration(name: str, kind: str, pnode: str, **extra: str) -> str:
     return "\n".join(lines)
 
 
-def _add_params(node: Path, params: list[str]) -> list[Path]:
+def _add_params(node: Path, params: list[str], *, apply: bool = True) -> list[Path]:
     """Touch a zero-byte file beside a verb's README for each param it does not take yet.
 
     A zero-byte file uses the shared param of its name; an existing file, empty or not, is
-    left as it is. Returns the files written.
+    left as it is. Returns the files written, or without `apply` the files it would write.
     """
     have = set(params_of(node))
     written: list[Path] = []
@@ -186,7 +219,10 @@ def _add_params(node: Path, params: list[str]) -> list[Path]:
         if name in have:
             continue
         path = node.parent / f"{name}.md"
-        path.write_text("", encoding="utf-8")
+        if path.exists():
+            continue
+        if apply:
+            path.write_text("", encoding="utf-8")
         written.append(path)
         have.add(name)
     return written
@@ -199,8 +235,12 @@ def declare(
     params: tuple[str, ...] | list[str] = (),
     *,
     root: Path | None = None,
+    apply: bool = True,
 ) -> list[str]:
     """Declare a noun, a verb of it, and the verb's params: get-or-create. Returns what changed.
+
+    Without `apply`, returns what it would change and writes nothing: `create` without
+    `--apply`.
 
     With `root`, it also gets-or-creates the lexicon's root node and each verb's row in
     `surface.jsonl` there (`proposed`, with the lexicon's params, until a face builds it).
@@ -213,7 +253,13 @@ def declare(
     """
     if params and verb is None:
         raise LexiconError(f"{noun}: a param belongs to a verb; name one with --verb")
-    changed: list[str] = [] if root is None else _root_node(lexicon, root)
+    for name in params:
+        # A param is the file `<name>.md` beside the verb's README, so this name is the README.
+        if f"{name}.md".lower() == "readme.md":
+            raise LexiconError(
+                f"`{name}` names no param: its file would be the verb's own README.md"
+            )
+    changed: list[str] = [] if root is None else _root_node(lexicon, root, apply=apply)
     parts = list(chain_of_noun(lexicon, noun))
     if parts and parts[0] in reserved_nouns(lexicon):
         raise LexiconError(
@@ -224,34 +270,48 @@ def declare(
     for depth in range(2, len(dirs) + 1):
         readme = lexicon.own.joinpath(*dirs[:depth], "README.md")
         if not readme.is_file():
-            readme.parent.mkdir(parents=True, exist_ok=True)
-            readme.write_text(
-                _declaration(dirs[depth - 1], "noun", "../README.md"),
-                encoding="utf-8",
-            )
+            if apply:
+                readme.parent.mkdir(parents=True, exist_ok=True)
+                readme.write_text(
+                    _declaration(dirs[depth - 1], "noun", "../README.md"),
+                    encoding="utf-8",
+                )
             changed.append(str(readme))
     if verb is not None:
         node = verb_node(lexicon, noun, verb)
         if not node.is_file():
-            node.parent.mkdir(parents=True, exist_ok=True)
-            node.write_text(
-                _declaration(verb, "verb", "../README.md"),
-                encoding="utf-8",
-            )
+            if apply:
+                node.parent.mkdir(parents=True, exist_ok=True)
+                node.write_text(
+                    _declaration(verb, "verb", "../README.md"),
+                    encoding="utf-8",
+                )
             changed.append(str(node))
-        changed += [str(path) for path in _add_params(node, list(params))]
-        changed += [str(path) for path in _param_nodes(lexicon, list(params))]
+        # What the verb takes once its param files are written: the files already there
+        # and the params named, so a dry run proposes the row an applied run writes.
+        takes = sorted({*params_of(node), *params})
+        changed += [str(path) for path in _add_params(node, list(params), apply=apply)]
+        changed += [
+            str(path) for path in _param_nodes(lexicon, list(params), apply=apply)
+        ]
         if root is not None:
-            changed += _spec_row(lexicon, root, noun, verb, node)
+            changed += _spec_row(lexicon, root, noun, verb, takes, apply=apply)
     return changed
 
 
 def _spec_row(
-    lexicon: Lexicon, root: Path, noun: str, verb: str, node: Path
+    lexicon: Lexicon,
+    root: Path,
+    noun: str,
+    verb: str,
+    params: list[str],
+    *,
+    apply: bool = True,
 ) -> list[str]:
     """Get-or-create the verb's row in the repo's `surface.jsonl`.
 
-    A `proposed` row takes the params the lexicon declares; a built row is left alone.
+    A `proposed` row takes `params`, the ones the lexicon declares for the verb; a built
+    row is left alone. Without `apply`, the row it would write, and nothing written.
     """
     group = _spec.ROOT_GROUP if noun == root_noun(lexicon) else noun
     spec = _spec.spec_path(root)
@@ -260,10 +320,9 @@ def _spec_row(
     row = next((r for r in rows if r.get("id") == ident), None)
     if row is not None and row.get("status") != "proposed":
         return []
-    params = params_of(node)
     return (
         [f"{spec}: {ident}"]
-        if _spec.upsert_row(spec, ident, group, {"params": params})
+        if _spec.upsert_row(spec, ident, group, {"params": params}, apply=apply)
         else []
     )
 
@@ -281,24 +340,28 @@ def _known_type(lexicon: Lexicon, name: str) -> str | None:
     return None
 
 
-def _param_tree(lexicon: Lexicon, tree: Path) -> list[Path]:
+def _param_tree(lexicon: Lexicon, tree: Path, *, apply: bool = True) -> list[Path]:
     """The `params/` tree's own README, written the first time a shared param lands in it.
 
     Every shared param names it as its parent (`check_doc_graph.py`). It carries no index
-    table.
+    table. Without `apply`, the path it would write, and nothing written.
     """
     readme = tree / "README.md"
     if readme.exists():
         return []
-    readme.write_text(
-        _declaration(PARAMS_DIR, "index", _home_parent(lexicon, 1)),
-        encoding="utf-8",
-    )
+    if apply:
+        readme.write_text(
+            _declaration(PARAMS_DIR, "index", _home_parent(lexicon, 1)),
+            encoding="utf-8",
+        )
     return [readme]
 
 
-def _param_nodes(lexicon: Lexicon, params: list[str]) -> list[Path]:
-    """Write `params/<name>.md` for each param no shared node resolves. Returns what it wrote.
+def _param_nodes(
+    lexicon: Lexicon, params: list[str], *, apply: bool = True
+) -> list[Path]:
+    """Write `params/<name>.md` for each param no shared node resolves. Returns what it
+    wrote, or without `apply` what it would write, each path once.
 
     A shared node in any home -- the repo's own, or racecar's delivered one -- is left as it
     is. A new node is a guess: `defined: false`, and `type: string` unless a node the lexicon
@@ -307,19 +370,25 @@ def _param_nodes(lexicon: Lexicon, params: list[str]) -> list[Path]:
     written: list[Path] = []
     for name in params:
         node = lexicon.own / PARAMS_DIR / f"{name}.md"
-        if node.exists() or shared_param(lexicon, name) is not None:
+        if node in written or node.exists() or shared_param(lexicon, name) is not None:
             continue
-        node.parent.mkdir(parents=True, exist_ok=True)
-        written += _param_tree(lexicon, node.parent)
-        node.write_text(
-            _declaration(
-                name,
-                "param",
-                "README.md",
-                type=_known_type(lexicon, name) or "string",
-                defined="false",
-            ),
-            encoding="utf-8",
-        )
+        if apply:
+            node.parent.mkdir(parents=True, exist_ok=True)
+        written += [
+            path
+            for path in _param_tree(lexicon, node.parent, apply=apply)
+            if path not in written
+        ]
+        if apply:
+            node.write_text(
+                _declaration(
+                    name,
+                    "param",
+                    "README.md",
+                    type=_known_type(lexicon, name) or "string",
+                    defined="false",
+                ),
+                encoding="utf-8",
+            )
         written.append(node)
     return written

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Commit each folder named in the owner's snapshot settings, one commit per UTC day.
 
-The settings are ``~/.config/<repo>/snapshot``, one ``key = value`` per line::
+The settings are the job's own file, ``~/.config/<repo>/cronjobs/snapshot``, one
+``key = value`` per line (``lib/shared/_job_settings.py`` reads it)::
 
-    schedule = 0 * * * *          (when `make cron` runs the snapshot job, once `snapshot = on`
-                                  in ~/.config/<repo>/cronjobs switches it on)
+    switch = on                   (make cron's: the job is off without it)
+    schedule = 0 * * * *          (make cron's: when it runs the snapshot job)
     location = ~/.data/<repo>     (a folder to snapshot; one line per folder)
     location = ~/.data/entity/*   (a glob: every matching folder that holds .git)
 
@@ -90,15 +91,15 @@ class Step:
     changes: int
 
 
-def settings(path: Path) -> tuple[str, list[Path]]:
-    """The ``schedule`` and every ``location`` in the settings file at ``path``."""
+def settings(path: Path) -> list[Path]:
+    """Every ``location`` in the settings file at ``path``."""
     if not path.is_file():
         raise Refused(f"no settings file {path}")
     found = read_settings(path)
     locations = [Path(os.path.expanduser(v)) for v in found.get("location", [])]
     if not locations:
         raise Refused(f"{path} names no location")
-    return (found.get("schedule") or [""])[-1], locations
+    return locations
 
 
 def expand(location: Path) -> tuple[list[Path], list[Path]]:
@@ -251,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument(
-        "--repo", help="the repo's name: reads ~/.config/<repo>/snapshot"
+        "--repo", help="the repo's name: reads ~/.config/<repo>/cronjobs/snapshot"
     )
     where.add_argument("--config", type=Path, help="the settings file to read")
     parser.add_argument(
@@ -264,14 +265,17 @@ def main(argv: list[str] | None = None) -> int:
         help="the UTC date (for tests)",
     )
     args = parser.parse_args(argv)
-    path = args.config or Path.home() / ".config" / args.repo / "snapshot"
+    path = args.config or Path.home() / ".config" / args.repo / "cronjobs" / "snapshot"
     # UTC, not the machine's local date: a machine that changes time zone would
     # otherwise go back a day and start a second commit for a day it already has.
     today = args.today or datetime.now(timezone.utc).date()
     try:
-        _, locations = settings(path)
+        locations = settings(path)
     except Refused as exc:
-        print(f"snapshot: {exc}")
+        # The default file is new since cronjobs became a folder; make cron-list names
+        # what moves into it.
+        hint = "; run make cron-list" if args.repo and not path.is_file() else ""
+        print(f"snapshot: {exc}{hint}")
         return 1
     status = 0
     for location in locations:

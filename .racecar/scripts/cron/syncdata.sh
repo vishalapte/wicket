@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 #
-# syncdata.sh — make each folder named in ~/.config/<repo>/syncdata an exact copy of the
-# host's (.racecar/scripts/syncdata.py --apply). Delivered by racecar, identical in
+# syncdata.sh — make each folder named in ~/.config/<repo>/cronjobs/syncdata an exact copy of
+# the host's (.racecar/scripts/syncdata.py --apply). Delivered by racecar, identical in
 # every repo at .racecar/scripts/cron/syncdata.sh: a sync overwrites any edit made there.
 #
-# `make cron` schedules it at the `schedule` line of ~/.config/<repo>/syncdata (racecar's
-# install_cron.sh); it runs only when `syncdata = on` in
-# ~/.config/<repo>/cronjobs switches it on (install_cron.sh's header). Output is appended to
+# `make cron` schedules it at the `schedule` line of that same file, and only while its
+# `switch = on` (racecar's install_cron.sh, whose header says the rule). Output is appended to
 # ~/.local/state/<repo>/cron.log under a `<UTC time> syncdata` line. When the repo has an
 # executable scripts/after_job.sh, it is called after every run with `syncdata` and the
 # exit status, for whatever the repo does with a result (a failure email, a TODO item).

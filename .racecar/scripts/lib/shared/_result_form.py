@@ -1,10 +1,13 @@
 """What a function declares it returns, read against the Stripe form (P-08 §5.1, I7).
 
-One home for two readers: `check_surface` grades each `surface.jsonl` row's `fn`, and
-`surface update` lists each built verb's result as a `result-form` item. Both run the
-repo's own interpreter, because reading a return type means importing the repo's code, and
-both load this file and `_returns.py` into that process by path: the repo's own `lib`
-package could shadow `lib.shared` there. So it imports only the standard library.
+One home for three readers: `check_surface` grades each `surface.jsonl` row's `fn`,
+`surface update` lists each built verb's result as a `result-form` item, and the REST and
+MCP server generator (`src/racecar/lib/_server.py`) publishes each served verb's schema
+from `declared`. The first two run the repo's own interpreter, because reading a return
+type means importing the repo's code, and load this file and `_returns.py` into that
+process by path: the repo's own `lib` package could shadow `lib.shared` there. The
+generator loads both as `lib.shared` from racecar's own `scripts/`. So it imports only the
+standard library.
 
 Complexity: O(n) in the fields of the schemas read.
 """

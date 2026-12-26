@@ -26,6 +26,8 @@ import re
 import tomllib
 from pathlib import Path
 
+from lib.shared import _frontmatter
+
 TYPES = (
     "feat",
     "fix",
@@ -124,3 +126,22 @@ def version_home(root: Path) -> tuple[str, str] | None:
             if value is not None:
                 return home, value
     return None
+
+
+_ROLE_INVENTORY_RE = re.compile(r"\Arole:\s*inventory\s*$", re.M)
+_SECTION_RECORD_RE = re.compile(r"^<!--\s*\{\s*version:", re.M)
+
+
+def release_stamps(text: str) -> bool:
+    """Whether a release moves this brief member's `target.version`: in a two-file bundle.
+
+    A member whose `bundle:` names a generated `*-INVENTORY.md` is authored, and its stamp
+    is moved by whoever re-reads it; the inventory itself is never committed. A member whose
+    sections record their own reviews takes its stamp from the oldest of them
+    (check_brief.py), and a release reads none of them. Read with a regex so the scripts
+    that ask stay stdlib-only.
+    """
+    head = _frontmatter.block(text) or ""
+    if _ROLE_INVENTORY_RE.search(head) or "-INVENTORY.md" in head:
+        return False
+    return not _SECTION_RECORD_RE.search(text)

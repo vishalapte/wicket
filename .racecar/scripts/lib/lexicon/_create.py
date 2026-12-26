@@ -39,15 +39,16 @@ def run(
 ) -> dict[str, list[str]]:
     """Declare what the flags name: `--noun [--verb [--param]]`, or one `--tuple`.
 
-    The record is `{"declared": paths}` for the first form, and `{"would_create": paths}`
-    or, with `apply`, `{"created": paths}` for the second. The lexicon writes entries, never
-    code, so `create` with neither form is refused. Raises `LexiconError` on a refusal.
+    Neither form writes without `apply`: each returns `{"would_create": paths}`, the paths
+    it would write. With `apply` the record is `{"declared": paths}` for the first form and
+    `{"created": paths}` for the second. The lexicon writes entries, never code, so
+    `create` with neither form is refused. Raises `LexiconError` on a refusal.
     """
     if noun or verb or params:
         if not noun:
             raise LexiconError("--verb/--param needs --noun")
-        written = declare(lexicon, noun, verb, params or [], root=root)
-        return {"declared": list(written)}
+        written = declare(lexicon, noun, verb, params or [], root=root, apply=apply)
+        return {"declared" if apply else "would_create": list(written)}
     if not tuples:
         raise LexiconError(CREATE_FORMS)
     listed = graph(root, lexicon, selected)

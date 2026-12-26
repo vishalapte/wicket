@@ -201,27 +201,47 @@ def derive(record: dict[str, list[str]], *, apply: bool = False) -> str:
 
 
 def move(record: dict[str, Any]) -> str:
-    """`move`: each move, param file, deletion, rewritten link and leftover, then the count."""
+    """`move`: each move, param file, deletion, rewritten link, leftover and verb word that
+    holds prose, then the count."""
     lines = [f"  move      {src} -> {dst}" for src, dst in record["moves"]]
     lines += [f"  empty     {path}" for path in record["empty"]]
     lines += [f"  write     {path}" for path in record["written"]]
     lines += [f"  delete    {path}" for path in record["deleted"]]
     lines += [f"  relink    {path}" for path in record["relinked"]]
     lines += [f"  leftover  {path}" for path in record["leftovers"]]
+    lines += [f"  prose     {path} ({count} lines)" for path, count in record["prose"]]
     changes = sum(
         len(record[key]) for key in ("moves", "empty", "written", "deleted", "relinked")
     )
-    if not changes:
+    if not changes and not record["prose"]:
         lines.append("lexicon move: nothing to move")
         return "\n".join(lines)
+    if record["prose"]:
+        tail = (
+            f", {len(record['prose'])} verb word(s) with prose — nothing written; "
+            "--apply refuses while a verb word holds prose: move the prose into the verb "
+            "READMEs or another doc, then delete the word"
+        )
+    else:
+        tail = "" if record["applied"] else " — nothing written; --apply makes them"
     lines.append(
         f"lexicon move: {len(record['moves'])} moved, {len(record['empty'])} zero-byte "
         f"param file(s), {len(record['written'])} written, {len(record['deleted'])} "
         f"deleted, {len(record['relinked'])} relinked, {len(record['leftovers'])} "
-        "leftover(s)"
-        + ("" if record["applied"] else " — nothing written; --apply makes them")
+        "leftover(s)" + tail
     )
     return "\n".join(lines)
+
+
+def prose_words(held: list[tuple[str, int]], command: str) -> str:
+    """Why `move --apply` refused: verb words that hold prose, each with its line count."""
+    named = ", ".join(f"{path} ({count} lines)" for path, count in held)
+    return (
+        f"the move would delete verb word(s) that hold prose, so it moved nothing: {named}. "
+        "The new layout has no place for a word several nouns share. Move the prose into "
+        f"the verb READMEs or another doc, delete each file, then run `{command} --apply` "
+        "again"
+    )
 
 
 def legacy_lexicon(where: str, held: int, command: str) -> str:

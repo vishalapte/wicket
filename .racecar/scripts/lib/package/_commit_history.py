@@ -91,8 +91,8 @@ def sections_at(rev: str, root: Path | None = None) -> dict[str, str]:
 def _lagged_brief(sha: str, new: str, root: Path | None = None) -> list[str]:
     """Why each `docs/summary/` member at `sha` is stamped with a version other than `new`.
 
-    When a generated inventory exists, only it is checked; an authored member's stamp may
-    lag.
+    Only the stamps a release moves are read (`_commits.release_stamps`): an authored
+    member beside a generated inventory may lag.
     """
     brief = _git("show", f"{sha}:docs/summary", root=root)
     if (
@@ -107,13 +107,10 @@ def _lagged_brief(sha: str, new: str, root: Path | None = None) -> list[str]:
         ).split()
         if path.endswith(".md")
     }
-    generated = {
-        path: raw
-        for path, raw in members.items()
-        if re.search(r"\A---\n(?:.*\n)*?role: inventory\n", raw)
-    }
     lagged: list[str] = []
-    for path, raw in (generated or members).items():
+    for path, raw in members.items():
+        if not _commits.release_stamps(raw):
+            continue
         stamp = re.search(r"^target:\n(?:.*\n)*?  version: \"([^\"]+)\"", raw, re.M)
         if stamp and stamp.group(1) != new:
             lagged.append(

@@ -44,6 +44,7 @@ def main(
     noun: str | None = None,
     verb: str | None = None,
     as_json: bool = False,
+    each: bool = False,
     api: Any = None,
 ) -> int:
     """Run `upgrade` on each face through `api`, then print what changed and what is left;
@@ -65,7 +66,7 @@ def main(
     if as_json:
         print(json.dumps(result, indent=2))
     else:
-        for line in text.upgrade(result, len(done)):
+        for line in text.upgrade(result, len(done), each):
             print(line)
         print(text.upgrade_tally(result), file=sys.stderr)
     warning = text.upgrade_warning(result)

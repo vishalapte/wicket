@@ -8,6 +8,8 @@ its constraints, used by name as a field's type.
 
 Every folder under `ontology/domain/` is a namespace, indexed by its `README.md`. A repo's
 own `ontology/domain/` is read first, then racecar's delivered `.racecar/ontology/domain/`.
+The keys a record type, a field and a named scalar may carry are the run's meta-ontology rule
+set (`lib.shared._meta_ontology`); the own home's `README.md` names its version (`meta: v1`).
 
 Complexity: O(T) in the type files read, once per run
 """
@@ -15,34 +17,47 @@ Complexity: O(T) in the type files read, once per run
 from __future__ import annotations
 
 import dataclasses
+import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
 from lib import not_a_command
-from lib.lexicon._nodes import KIND_SPEC_KEYS
 from lib.shared import _frontmatter
+from lib.shared._meta_ontology import RuleSet, default
 
 #: A repo's own record types, and racecar's delivered ones, in lookup order.
 DOMAIN_HOMES: tuple[str, ...] = ("ontology/domain", ".racecar/ontology/domain")
 
-#: The keys a named scalar's `.yml` may carry.
-SCALAR_KEYS: tuple[str, ...] = ("type", "pattern", "min", "max", "values", "doc")
+#: The own home's index, the root that names the meta-ontology version.
+ROOT_README = f"{DOMAIN_HOMES[0]}/README.md"
 
-#: The keys a field's map may carry: a value type, and how a value of it is held.
-FIELD_KEYS: tuple[str, ...] = (
-    "type",
-    "null",
-    "default",
-    "values",
-    "pattern",
-    "min",
-    "max",
-    "doc",
+_BOOL_TAG = "tag:yaml.org,2002:bool"
+
+
+class _Yaml12Loader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
+    """`yaml.SafeLoader` with YAML 1.2's booleans: only `true` and `false`.
+
+    PyYAML follows YAML 1.1, where a bare `yes`, `no`, `on` or `off` is a boolean, so a field
+    named `yes` would be declared as `True`, and `yes` and `on` would collide as one key.
+    """
+
+
+_Yaml12Loader.yaml_implicit_resolvers = {
+    first: [(tag, regexp) for tag, regexp in resolvers if tag != _BOOL_TAG]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_Yaml12Loader.add_implicit_resolver(
+    _BOOL_TAG, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
 )
 
-#: The kind keys a record type's `.yml` may carry: the meta-kind's closed set.
-RECORD_KEYS: tuple[str, ...] = KIND_SPEC_KEYS
+
+def load_yaml(text: str) -> Any:
+    """`text` read as YAML, with only `true` and `false` as booleans.
+
+    Raises `yaml.YAMLError` when `text` is not YAML.
+    """
+    return yaml.load(text, Loader=_Yaml12Loader)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -92,6 +107,10 @@ class Domain:
     findings: list[Finding]
     #: One line per repo type that shadows a racecar type: info, never a finding.
     shadowed: list[str]
+    #: The rule set the types were read under.
+    rules: RuleSet = dataclasses.field(default_factory=default)
+    #: Each file that uses a form `rules` does not declare (`_meta_ontology.root_version`).
+    rejected: set[str] = dataclasses.field(default_factory=set)
 
     def resolve(self, name: str, namespace: tuple[str, ...]) -> Type | None:
         """The type `name` means from `namespace`, or None.
@@ -133,7 +152,7 @@ def homes(root: Path) -> list[Path]:
 def _load_yml(path: Path) -> tuple[Any, str | None]:
     """A `.yml`'s value, or None and why it cannot be read."""
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8")), None
+        return load_yaml(path.read_text(encoding="utf-8")), None
     except (OSError, yaml.YAMLError) as err:
         return None, f"cannot be read as YAML: {err}"
 
@@ -212,9 +231,10 @@ def _read_pair(
             )
             return
         spec = loaded
-        allowed = SCALAR_KEYS if "type" in spec else RECORD_KEYS
+        allowed = domain.rules.words("scalar_key" if "type" in spec else "kind_key")
         unknown = sorted(set(spec) - set(allowed))
         if unknown:
+            domain.rejected.add(str(yml.relative_to(root)))
             domain.findings.append(
                 Finding(
                     "Major",
@@ -231,9 +251,10 @@ def _read_pair(
     )
 
 
-def load(root: Path) -> Domain:
-    """Every type under `root`'s domain homes, with what loading them found."""
-    domain = Domain(root, {}, [], [])
+def load(root: Path, rules: RuleSet | None = None) -> Domain:
+    """Every type under `root`'s domain homes, read under `rules` (v1 when None), with what
+    loading them found."""
+    domain = Domain(root, {}, [], [], rules or default())
     found = homes(root)
     for index, rel in enumerate(DOMAIN_HOMES):
         home = root / rel

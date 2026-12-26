@@ -35,6 +35,7 @@ from lib.lexicon._nodes import (
     verb_node,
 )
 from lib.shared import _frontmatter
+from lib.shared._meta_ontology import RootVersion, RuleSet, root_version
 from lib.shared._root import package_dir, packages
 
 
@@ -123,6 +124,9 @@ class Graph(NamedTuple):
     flag_canon: dict[str, Node]
     flag_local: dict[str, Node]
     verb_args: dict[tuple[str, str], tuple[dict[str, Any], ...]]
+    #: The meta-ontology version the repo's own lexicon nodes are held to, and the Major the
+    #: home's `meta:` earns, if any (`version_of`).
+    version: RootVersion
 
 
 class Finding(NamedTuple):
@@ -385,6 +389,42 @@ def graph(root: Path, lexicon: Lexicon, selected: list[str]) -> Graph:
         flag_canon=canonical,
         flag_local=local,
         verb_args=_audit.cli_args(root) if _audit.has_cli(root) else {},
+        version=version_of(lexicon),
+    )
+
+
+def _shown(lexicon: Lexicon, path: Path) -> str:
+    """`path` as a finding names it: from the repo root when it is under it."""
+    return (
+        str(path.relative_to(lexicon.root))
+        if lexicon.root in path.parents
+        else str(path)
+    )
+
+
+def rejects(lexicon: Lexicon, rules: RuleSet) -> list[str]:
+    """The repo's own lexicon nodes whose `type:` is no value type a param may name in `rules`.
+
+    The one form a node under the home carries; the kinds it is held to are declared outside
+    the home and read under v1 (`_nodes.kind_nodes`).
+    """
+    out = []
+    for entry in lexicon.nodes(origins=OWN_ONLY):
+        path = lexicon.path(entry)
+        if entry.filename == "README.md" or not _frontmatter.load(path).get("type"):
+            continue
+        if _audit.type_problem(_audit.node_of(lexicon, path), rules):
+            out.append(_shown(lexicon, path))
+    return sorted(out)
+
+
+def version_of(lexicon: Lexicon) -> RootVersion:
+    """The meta-ontology version the home's `README.md` names, held strictly, or the Major
+    a home that names none, or one that does not exist, earns."""
+    return root_version(
+        lexicon.own / "README.md",
+        _shown(lexicon, lexicon.own),
+        lambda rules: rejects(lexicon, rules),
     )
 
 

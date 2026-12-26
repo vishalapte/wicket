@@ -27,7 +27,7 @@ from lib.lexicon._nodes import (
 )
 from lib.shared import _frontmatter
 from lib.shared._files import repo_files
-from lib.shared._node import SCALAR_TYPES
+from lib.shared._meta_ontology import RuleSet, default
 from lib.shared._root import not_present, package_dir
 
 
@@ -496,8 +496,10 @@ def declared_flag_types(root: Path) -> dict[str, set[str]]:
     return seen
 
 
-def _well_formed(node: Node) -> str | None:
-    """The node's own frontmatter, before anything is compared to the code."""
+def _well_formed(node: Node, rules: RuleSet | None = None) -> str | None:
+    """The node's own frontmatter, before anything is compared to the code: a bare `name`,
+    and a `type:` the meta-ontology rule set `rules` lets a param name (`type_problem`).
+    """
     if not node.name or node.name.startswith("-"):
         return (
             f"{node.where}: frontmatter `name` is the flag's NAME and carries no leading "
@@ -505,10 +507,17 @@ def _well_formed(node: Node) -> str | None:
             "added when the name is spelled on a command line; argparse agrees, since "
             "`dest` is `dry_run`."
         )
-    if node.kind not in SCALAR_TYPES:
+    return type_problem(node, rules)
+
+
+def type_problem(node: Node, rules: RuleSet | None = None) -> str | None:
+    """`<where>: why` when the node's `type:` is not a value type a param may name in the
+    meta-ontology rule set `rules` (v1 when None); None when it is one."""
+    allowed = (rules or default()).param_types
+    if node.kind not in allowed:
         return (
             f"{node.where}: `type: {node.kind}` is not one of "
-            f"{', '.join(sorted(SCALAR_TYPES))}"
+            f"{', '.join(sorted(allowed))}"
         )
     return None
 

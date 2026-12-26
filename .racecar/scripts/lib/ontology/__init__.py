@@ -11,6 +11,8 @@ One verb, one module, each with a `main` that `scripts/ontology.py` dispatches t
   `_derive`    infer it, and write it to `--meta`
   `_check`     score a corpus against the ontology declared at `--meta`
   `_validate`  hold every stored record under `--data` to its type in `ontology/domain/`
+  `_rewrite`   turn each record file keyed by id into a list of records, with `--apply`
+  `_mirror`    hold each record model in code to the record type it mirrors
 
 and beneath them `_domain` (read the record types) and `_records` (hold records to them), and
 `_kinds`: reading a declared ontology, sampling a corpus, scoring the one

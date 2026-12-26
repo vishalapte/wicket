@@ -20,12 +20,16 @@ old code and run on the new, a flag or verb the edit removed shows up as a diffe
 declared line runs only where its spec row lets it (`_invocations`).
 
 Each line runs isolated, in its own copy of the tree: every file git sees, copied into a
-fresh repo, so what a `write` line writes lands in the copy and never in the tree being
-compared, and no line sees what another wrote. `HOME` and `TMPDIR` point at a scratch
-directory, bytecode is not written, and every variable that names a credential -- a token, a
-key, a password, an agent socket -- is left out of the environment, so no line can reach a
-tracker, a bucket or a host that needs one. A declared fixture is the directory inside the copy
-the line runs from.
+fresh repo, so what a `write` line writes under its working directory lands in the copy and
+never in the tree being compared, and no line sees what another wrote. The line's environment
+is built, not inherited: of the caller's variables it keeps only `PATH`, the locale (`LANG`,
+`LC_ALL`, `LC_CTYPE`), `TZ` and `TERM`; `HOME` and `TMPDIR` point at a scratch directory,
+`PYTHONPATH` at the copy's `src/`, and bytecode is not written. So no credential reaches a
+line, and no variable that names a data folder -- `<PKG>_DATA_DIR`, `XDG_DATA_HOME` -- points
+it at a real store: a command that falls back to a folder under `~` writes into the scratch
+home. A path written into the code itself, such as `/srv/data`, still reaches the real folder;
+no environment can stop that. A declared fixture is the directory inside the copy the line
+runs from.
 
 Output is normalised before it is compared: the tree roots, the scratch paths, dates, times,
 durations and hex ids. A line whose transcripts differ runs again on both trees, and every
@@ -58,12 +62,8 @@ from ._error import SurfaceError
 from ._form import _lexicon, audit_tree, package_of
 from ._invocations import Invocation, declared_half, parser_half
 
-#: An environment variable that may carry a credential, by name; matched broadly on purpose.
-_CREDENTIAL = re.compile(
-    r"TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY|AUTH"
-    r"|^AWS_|^GH_|^GITHUB_|^SSH_|^GNUPGHOME$|^GIT_ASKPASS$|^ANTHROPIC_|^OPENAI_",
-    re.IGNORECASE,
-)
+#: The only variables a command line inherits from the caller; every other one is left out.
+_KEPT = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM")
 _NORMALISE = (
     (re.compile(r"\d{4}-\d{2}-\d{2}"), "<date>"),
     (re.compile(r"\b\d{1,2}:\d{2}(:\d{2})?(\.\d+)?\b"), "<time>"),
@@ -275,8 +275,8 @@ def copy_tree(tree: Path, dest: Path) -> Path:
 
 
 def environment(home: Path, tmp: Path, src: Path) -> dict[str, str]:
-    """The scratch environment one line runs in, with every credential left out."""
-    kept = {k: v for k, v in os.environ.items() if not _CREDENTIAL.search(k)}
+    """The scratch environment one line runs in: `_KEPT` from the caller, and nothing else."""
+    kept = {k: os.environ[k] for k in _KEPT if k in os.environ}
     return {
         **kept,
         "HOME": str(home),

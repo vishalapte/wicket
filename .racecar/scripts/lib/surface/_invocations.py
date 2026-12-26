@@ -12,9 +12,10 @@ The run half is declared in the lexicon, on the verb's README, as `invocations:`
 one entry per command line, the arguments after the verb and, optionally, the directory inside
 the tree it runs from. It is authored apart from the code it grades (P-07). Every declared
 line of a built verb runs, whatever its kind: `_transcript` runs each one in its own copy of
-the tree, with a scratch home and no
-credentials, so what a `write` line writes lands in the copy and nothing it does can reach a
-tracker, a bucket or a host that needs a key.
+the tree, with a scratch home and only `PATH`, the locale, `TZ` and `TERM` kept from the
+caller's environment. So no credential reaches it, and no variable can point it at a real data
+store: what a `write` line writes lands in the copy or the scratch home. A path written into
+the code itself still reaches the real folder.
 
 A built `read` or `write` verb with no declared entry is a finding, and `update` proposes the
 entries it lacks from its parser: one per switch, one per choice value, a `<value>` where a

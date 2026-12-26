@@ -77,9 +77,12 @@ def new_row(ident: str, group: str) -> dict[str, Any]:
     }
 
 
-def upsert_row(spec: Path, ident: str, group: str, fields: dict[str, Any]) -> bool:
+def upsert_row(
+    spec: Path, ident: str, group: str, fields: dict[str, Any], *, apply: bool = True
+) -> bool:
     """Get-or-create the spec and its row `ident`, then set `fields` on the row; every
-    field not named keeps its value. True when the file changed.
+    field not named keeps its value. True when the file changed, or without `apply` when
+    it would change; without `apply` nothing is written.
 
     `lexicon create` writes a row with what the lexicon knows; `surface create` fills the
     fields its face builds. Neither clears what the other wrote.
@@ -105,7 +108,8 @@ def upsert_row(spec: Path, ident: str, group: str, fields: dict[str, Any]) -> bo
         if lines and not lines[-1].endswith("\n"):
             lines[-1] += "\n"
         lines.append(json.dumps({**new_row(ident, group), **fields}) + "\n")
-    spec.write_text("".join(lines), encoding="utf-8")
+    if apply:
+        spec.write_text("".join(lines), encoding="utf-8")
     return True
 
 

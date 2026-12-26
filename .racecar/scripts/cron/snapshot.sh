@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 #
-# snapshot.sh — commit each folder named in ~/.config/<repo>/snapshot, keeping one commit
-# per UTC day (.racecar/scripts/snapshot.py --apply). Delivered by racecar, identical in
+# snapshot.sh — commit each folder named in ~/.config/<repo>/cronjobs/snapshot, keeping one
+# commit per UTC day (.racecar/scripts/snapshot.py --apply). Delivered by racecar, identical in
 # every repo at .racecar/scripts/cron/snapshot.sh: a sync overwrites any edit made there.
 #
-# `make cron` schedules it at the `schedule` line of ~/.config/<repo>/snapshot (racecar's
-# install_cron.sh); it runs only when `snapshot = on` in
-# ~/.config/<repo>/cronjobs switches it on (install_cron.sh's header). Output is appended to
+# `make cron` schedules it at the `schedule` line of that same file, and only while its
+# `switch = on` (racecar's install_cron.sh, whose header says the rule). Output is appended to
 # ~/.local/state/<repo>/cron.log under a `<UTC time> snapshot` line. When the repo has an
 # executable scripts/after_job.sh, it is called after every run with `snapshot` and the
 # exit status, for whatever the repo does with a result (a failure email, a TODO item).

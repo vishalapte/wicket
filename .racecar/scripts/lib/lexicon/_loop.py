@@ -302,6 +302,15 @@ def checked(g: Graph, *, apply: bool = False) -> Checked:
     extra += _checks.check_index(g.lexicon, "params", "type", apply)
     extra += _checks.check_index(g.lexicon, "", "kind", apply)
     out += [record("Major", _short(f.where, g.root), f.method, f.what) for f in extra]
+    if g.version.problem:
+        out.append(
+            record(
+                "Major",
+                _short(str(g.lexicon.own / "README.md"), g.root),
+                "meta",
+                g.version.problem,
+            )
+        )
     out += [
         record("Minor", _short(where, g.root), "flag-type", what)
         for where, what in _audit.flag_clashes(g.lexicon)

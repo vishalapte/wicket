@@ -9,10 +9,13 @@ Complexity: O(R) in the record's rows
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Callable
 from typing import Any
 
 from lib import not_a_command
 
+from .._conform import ONE_REMEDY, REFUSING_KINDS
 from .._record import face_line
 
 
@@ -21,9 +24,49 @@ def notes(said: list[str]) -> list[str]:
     return [f"surface: {line}" for line in said]
 
 
-def tally(count: int, what: str) -> str:
-    """The closing stderr line of `check` and `update`: how many, or OK when none."""
-    return f"surface: {count} {what}" if count else "surface: OK"
+def kinds(records: list[dict[str, str]]) -> str:
+    """How many records of each kind, most first: `13 invocation-absent, 3 result-form`."""
+    counted = Counter(record["kind"] for record in records)
+    return ", ".join(f"{count} {kind}" for kind, count in counted.most_common())
+
+
+def tally(found: list[dict[str, str]], what: str) -> str:
+    """The closing stderr line of `check` and `update`: how many of each kind, or OK."""
+    return f"surface: {len(found)} {what}: {kinds(found)}" if found else "surface: OK"
+
+
+def _grouped(
+    records: list[dict[str, str]],
+    line: Callable[[dict[str, str]], str],
+    faces: int,
+    each: bool,
+) -> list[str]:
+    """One line per record, except one line per face, action and kind in `ONE_REMEDY`.
+
+    That line stands where the kind's first record would, and gives the count and the one
+    remedy. A kind with one record prints the record itself; `each` prints every record.
+    """
+    if each:
+        return [line(r) for r in records]
+
+    def key(r: dict[str, str]) -> tuple[str, str, str]:
+        return (r["surface"], r.get("action", ""), r["kind"])
+
+    counted = Counter(key(r) for r in records if r["kind"] in ONE_REMEDY)
+    printed: set[tuple[str, str, str]] = set()
+    out: list[str] = []
+    for r in records:
+        k = key(r)
+        if counted[k] < 2:
+            out.append(line(r))
+            continue
+        if k in printed:
+            continue
+        printed.add(k)
+        action = f"{r['action']:<9} " if "action" in r else ""
+        said = f"{counted[k]} {ONE_REMEDY[r['kind']]} (--each lists them)"
+        out.append(face_line(r["surface"], f"{action}{r['kind']}: {said}", faces))
+    return out
 
 
 def change_line(record: dict[str, str], faces: int = 1) -> str:
@@ -50,42 +93,49 @@ def create_refused(count: int) -> str:
     )
 
 
-def check(found: list[dict[str, str]], faces: int) -> list[str]:
-    """`check`: one line per finding."""
-    return [
-        face_line(f["surface"], f"{f['kind']}: {f['finding']}", faces) for f in found
-    ]
+def check(found: list[dict[str, str]], faces: int, each: bool = False) -> list[str]:
+    """`check`: one line per finding, or per kind of one remedy (`_grouped`)."""
+    return _grouped(
+        found,
+        lambda f: face_line(f["surface"], f"{f['kind']}: {f['finding']}", faces),
+        faces,
+        each,
+    )
 
 
-def update(due: list[dict[str, str]], faces: int) -> list[str]:
-    """`update`: one line per change due."""
-    return [change_line(r, faces) for r in due]
+def update(due: list[dict[str, str]], faces: int, each: bool = False) -> list[str]:
+    """`update`: one line per change due, or per kind of one remedy (`_grouped`)."""
+    return _grouped(due, lambda r: change_line(r, faces), faces, each)
 
 
-def upgrade(result: dict[str, list[dict[str, str]]], faces: int) -> list[str]:
-    """`upgrade`: one line per change made, then one per change left."""
+def upgrade(
+    result: dict[str, list[dict[str, str]]], faces: int, each: bool = False
+) -> list[str]:
+    """`upgrade`: one line per change made, then what is left, as `update` prints it."""
     lines = [
         face_line(change["surface"], f"{change['status']:<9} {change['detail']}", faces)
         for change in result["changed"]
     ]
-    return lines + [change_line(record, faces) for record in result["remaining"]]
+    return lines + update(result["remaining"], faces, each)
 
 
 def upgrade_tally(result: dict[str, list[dict[str, str]]]) -> str:
-    """`upgrade`'s stderr line: how many changes were made, and how many are left."""
-    return (
-        f"surface: {len(result['changed'])} change(s) made, "
-        f"{len(result['remaining'])} left"
+    """`upgrade`'s stderr line: how many changes were made, how many are left, and of
+    which kinds."""
+    left = result["remaining"]
+    return f"surface: {len(result['changed'])} change(s) made, {len(left)} left" + (
+        f": {kinds(left)}" if left else ""
     )
 
 
 def upgrade_warning(result: dict[str, list[dict[str, str]]]) -> str | None:
-    """`upgrade`'s closing WARNING when the cli still does not conform, else None.
+    """`upgrade`'s closing WARNING while a left item makes `create` refuse, else None.
 
-    It warns and stops nothing.
+    Only a kind in `REFUSING_KINDS` does; a judgment item that blocks nothing, such as
+    `result-form`, is left without it. It warns and stops nothing.
     """
     left = len(result["remaining"])
-    if not left:
+    if not any(r["kind"] in REFUSING_KINDS for r in result["remaining"]):
         return None
     return (
         f"WARNING: the cli does not conform to racecar's canonical form ({left} item(s) "

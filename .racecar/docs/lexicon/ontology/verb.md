@@ -39,8 +39,10 @@ inside the tree's copy that the line runs from).
     invocations: ["", "--json", {before: "--root examples", args: ""}]
 
 It is authored apart from the code it exercises (P-07). Every entry of a built verb runs, in
-its own copy of the tree, with a scratch home and no credentials in its environment, so a
-`write` line writes only into the copy. The parser's own lines — the bare node, `-h`, an
+its own copy of the tree, with a scratch home, and keeps only `PATH`, the locale, `TZ` and
+`TERM` from the caller's environment. So no credential reaches it, and no variable can point a
+`write` line at a real data store; a path written into the code itself still can. The parser's
+own lines — the bare node, `-h`, an
 unknown verb and flag, `<verb> -h` — are derived and never declared. `python3
 .racecar/scripts/surface.py check` reports a built `read` or `write` verb with no entry, and
 `update` proposes one from its parser for the author to prune. A `job` verb owes none.

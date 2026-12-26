@@ -37,7 +37,8 @@ Checks performed:
      - ``## Confidence`` carries ≥3 bullets after a ``**Least confident**``
        marker and ≥1 bullet after a ``**Not in this brief**`` marker.
      - ``bundle:`` frontmatter list exactly matches the set of ``*.md`` files
-       in the bundle directory — no orphans, no missing.
+       in the bundle directory — no orphans, no missing. The generated inventory
+       may be absent: it is built when a brief is shared, and never committed.
      - §2.4 frontmatter surface keys: any key with >5 entries must be a
        first-class recognized kind (``http_routes``, ``cli_verbs``,
        ``mcp_tools``, ``library_exports``, ``webhooks``, ``signals``).
@@ -292,6 +293,18 @@ def _tracked_files(repo_root: Path) -> frozenset[str] | None:
     filesystem. Scope is what is committed.
     """
     out = git_ls(repo_root, "-z")
+    if out is None:
+        return None
+    return frozenset(p for p in out.split("\0") if p)
+
+
+def _untracked_files(repo_root: Path) -> frozenset[str] | None:
+    """Every path on disk that git neither tracks nor ignores; None if it cannot say.
+
+    These still do not count (scope is what is committed). They are read only to word a
+    finding about one of them truthfully: on disk and untracked, rather than absent.
+    """
+    out = git_ls(repo_root, "-z", "--others", "--exclude-standard")
     if out is None:
         return None
     return frozenset(p for p in out.split("\0") if p)
@@ -933,11 +946,15 @@ def _report_kind(
     kind: str,
     declared: list[str],
     yielded: dict[str, tuple[str, int]],
-    context: tuple[dict[str, Any], str, list[str], int],
+    context: tuple[dict[str, Any], str, list[str], int, frozenset[str]],
     f: Findings,
 ) -> None:
-    """Diff one kind's declared set against the tree's, both directions."""
-    entry, brief_name, raw_lines, anchor = context
+    """Diff one kind's declared set against the tree's, both directions.
+
+    A declared member no source yields that is on disk, untracked and not ignored is
+    still an error, worded as what it is rather than as absent.
+    """
+    entry, brief_name, raw_lines, anchor, untracked = context
     exempt = {
         e.strip()
         for e in (entry.get("exempt") or [])
@@ -951,11 +968,20 @@ def _report_kind(
                 f"kind '{kind}' declares '{member}' twice"
             )
         seen.add(member)
-        if member not in yielded:
+        if member in yielded:
+            continue
+        where = f"{brief_name}:{_brief_line_of(raw_lines, member, anchor)}"
+        if member in untracked:
             f.error(
-                f"{brief_name}:{_brief_line_of(raw_lines, member, anchor)}: inventory "
-                f"kind '{kind}' declares '{member}', which no source for that kind "
-                f"yields — the brief names something the tree does not have."
+                f"{where}: inventory kind '{kind}' declares '{member}', which exists "
+                f"but git does not track — the check counts only tracked files. Run "
+                f"`git add -N {member}`, then check again."
+            )
+        else:
+            f.error(
+                f"{where}: inventory kind '{kind}' declares '{member}', which no "
+                f"source for that kind yields — the brief names something the tree "
+                f"does not have."
             )
     for member, (src_file, src_line) in sorted(yielded.items()):
         if member in seen or member in exempt:
@@ -1001,6 +1027,7 @@ def check_inventory(
         f.error("frontmatter: inventory must not be empty")
         return
     kinds: set[str] = set()
+    untracked = _untracked_files(repo_root) or frozenset()
     for i, entry in enumerate(inventory):
         where = f"inventory[{i}]"
         if not require_mapping(entry, where, f):
@@ -1032,7 +1059,13 @@ def check_inventory(
                 repo_root, source, f"{where}.sources[{j}]", f
             ):
                 yielded.setdefault(member, (src_file, src_line))
-        _report_kind(kind, declared, yielded, (entry, brief_name, raw_lines, anchor), f)
+        _report_kind(
+            kind,
+            declared,
+            yielded,
+            (entry, brief_name, raw_lines, anchor, untracked),
+            f,
+        )
 
 
 def check_frontmatter_paths(
@@ -1085,9 +1118,10 @@ def check_frontmatter_paths(
 # The generated inventory — a third bundle member no person edits
 # ---------------------------------------------------------------------------
 #
-# `--apply` renders `<REPO>-INVENTORY.md` from the dossier's `inventory` declarations;
-# the default run renders it in memory and fails when the committed bytes differ.
-# Generating and checking share the extractor above.
+# `--apply` renders `<REPO>-INVENTORY.md` from the dossier's `inventory` declarations,
+# when a brief is shared. No repo keeps it: every branch would render it differently. The
+# default run renders it in memory for the errors the declarations hold, and compares no
+# copy on disk. Generating and checking share the extractor above.
 #
 # The generator reads and never runs the repo's code (llm-summary/SPEC.md). A column is
 # one of three sources: a key of the matched JSON Lines row, the first docstring line of
@@ -1445,24 +1479,26 @@ def check_generated_inventory(
     bundle: list[str],
     f: Findings,
 ) -> None:
-    """Render the inventory in memory and fail when the committed copy differs by a byte."""
+    """Render the inventory in memory for its errors; warn when git tracks a copy.
+
+    A copy on disk is built by `--apply` when the brief is shared, so it is never compared:
+    absent or stale is not a finding.
+    """
     name = inventory_member(bundle)
     if name is None:
         return
-    rendered = render_inventory(data, repo_root, bundle, f)
-    path = dossier_path.parent / name
+    render_inventory(data, repo_root, bundle, f)
     try:
-        on_disk = path.read_text(encoding="utf-8")
-    except OSError:
-        on_disk = None
-    if on_disk == rendered:
-        return
-    state = "is missing" if on_disk is None else "differs from a fresh render"
-    f.error(
-        f"{name}: {state} of the dossier's inventory against this tree. It is generated "
-        f"and no person edits it; regenerate it with `{REGENERATE}` in the commit that "
-        f"moved the tree."
-    )
+        rel = (dossier_path.parent / name).resolve().relative_to(repo_root.resolve())
+    except ValueError:
+        return  # a bundle outside the repo has no copy git could track
+    if git_ls(repo_root, "--", rel.as_posix()):
+        f.warning(
+            f"{name}: git tracks it. It is built by `{REGENERATE}` when the brief is "
+            f"shared, and every branch would render it differently, so no repo keeps it: "
+            f"run `git rm --cached {rel.as_posix()}` and add "
+            f"`docs/summary/*{INVENTORY_SUFFIX}` to .gitignore."
+        )
 
 
 def apply_inventory(brief_path: Path, f: Findings) -> int:
@@ -1944,14 +1980,17 @@ def check_dotted_names(body: str, repo_root: Path, f: Findings) -> None:
 def check_bundle_membership(
     brief_path: Path, declared_bundle: list[str], f: Findings
 ) -> None:
-    """`bundle:` list must exactly match the sibling `.md` files in the dir."""
+    """`bundle:` list must exactly match the sibling `.md` files in the dir.
+
+    The generated inventory may be absent: `--apply` builds it when the brief is shared.
+    """
     if not declared_bundle:
         return
     on_disk = {
         p.name for p in brief_path.parent.iterdir() if p.is_file() and p.suffix == ".md"
     }
     declared = set(declared_bundle)
-    missing = declared - on_disk
+    missing = declared - on_disk - {inventory_member(declared_bundle)}
     orphans = on_disk - declared
     for name in sorted(missing):
         f.error(
@@ -2475,9 +2514,8 @@ def validate_member(brief_path: Path, f: Findings, is_entry: bool) -> list[str]:
     data = validate_frontmatter(frontmatter_text, f, repo_root)
     role = member_role(data)
     if role == "inventory":
-        # Generated: graded by the byte comparison the dossier runs.
-        if data is not None:
-            check_version_stamp(data, repo_root, f)
+        # Built by `--apply` when the brief is shared and never kept, so a copy on disk is
+        # as old as the run that wrote it: nothing here grades it.
         return validate_bundle(data["bundle"], f) if data and "bundle" in data else []
     if role == "dossier":
         # The §N.M spine is the dossier's shape; a summary is not held to it.
@@ -2488,7 +2526,10 @@ def validate_member(brief_path: Path, f: Findings, is_entry: bool) -> list[str]:
         if data is not None and "external_paths" in data
         else []
     )
-    check_repo_paths(body, repo_root, external_paths, f)
+    # A bundle member is named by its bare filename, and the inventory may not be built yet.
+    members = data.get("bundle") if data is not None else None
+    named = [str(n) for n in members] if isinstance(members, list) else []
+    check_repo_paths(body, repo_root, [*external_paths, *named], f)
     check_dotted_names(body, repo_root, f)
     if data is not None:
         check_sections(brief_path, text, data, repo_root, f)
@@ -2600,9 +2641,9 @@ def check_version_stamp(data: dict[str, Any], root: Path, f: Findings) -> None:
     """Fail when the brief's ``target.version`` has fallen behind the version home.
 
     Compares ``target.version`` (the described repo's version), never
-    ``generator.version`` (racecar's). Called only on the stamps a release writes: a
-    generated inventory's and a two-file bundle's. A lag is an error. An authored member
-    beside a generated inventory is never passed here.
+    ``generator.version`` (racecar's). Called only on the stamps a release writes, a
+    two-file bundle's. A lag is an error. A member beside a generated inventory, the
+    inventory included, is never passed here.
     """
     target = data.get("target")
     if not isinstance(target, dict):

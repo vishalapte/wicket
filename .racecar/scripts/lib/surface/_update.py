@@ -39,6 +39,7 @@ def main(
     noun: str | None = None,
     verb: str | None = None,
     as_json: bool = False,
+    each: bool = False,
     api: Any = None,
 ) -> int:
     """Run `update` on each face through `api`, then print what is due; exit 1 on any."""
@@ -52,9 +53,9 @@ def main(
     if as_json:
         print(json.dumps(shown, indent=2))
     else:
-        for line in text.update(shown, len(faces)):
+        for line in text.update(shown, len(faces), each):
             print(line)
-        print(text.tally(len(shown), "change(s) due"), file=sys.stderr)
+        print(text.tally(shown, "change(s) due"), file=sys.stderr)
     return FINDINGS if shown else OK
 
 

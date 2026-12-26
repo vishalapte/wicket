@@ -16,7 +16,9 @@ names them is refused, so a stale copy cannot get in.
 A plan commit with `release: X.Y.Z` is a release commit: its message is
 `chore(release): X.Y.Z`, its files are what the delivered `bump_version.py --release` writes,
 and it is the plan's last commit. A plan `{"fold": "<branch>"}` lands that branch on the branch
-this checkout holds, the main checkout for `main`, by `git merge --ff-only` after the gate.
+this checkout holds, the main checkout for `main`, by `git merge --ff-only` after the gate. When
+that branch moved past the folded one, the candidate replays the folded branch onto it, so it
+stays linear; `"merge": true` asks for a merge commit instead.
 
 Exit: the runbook's own code; 2 for a plan or staged set the runbook cannot be built from.
 
@@ -110,7 +112,11 @@ def _released(root: Path, commits: list[dict[str, Any]]) -> list[dict[str, Any]]
 
 
 def _fold(root: Path, branch: str, fold: str) -> str:
-    """The tip of `fold`, the branch a fold plan lands on `branch`; refused when it cannot."""
+    """The tip of `fold`, the branch a fold plan lands on `branch`; refused when it cannot.
+
+    Nothing to fold when `branch` holds every commit of `fold`, or every one's patch: a fold
+    that replayed the branch leaves copies on `branch`, not the branch's own commits.
+    """
     if fold == branch:
         raise PackageError(
             f"commit: {fold} is the branch this checkout holds; fold another"
@@ -122,14 +128,7 @@ def _fold(root: Path, branch: str, fold: str) -> str:
     if not sha:
         raise PackageError(f"commit: fold {fold!r} is not a local branch")
     head = _git(root, "rev-parse", "HEAD")[0]
-    if (
-        subprocess.run(
-            ["git", "-C", str(root), "merge-base", "--is-ancestor", sha[0], head],
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
-    ):
+    if not any(line.startswith("+") for line in _git(root, "cherry", head, sha[0])):
         raise PackageError(
             f"commit: {branch} already holds {fold}; nothing to fold", OK
         )
@@ -153,6 +152,13 @@ def runbook(root: Path, plan: dict[str, Any]) -> dict[str, object]:
         "branch": branch[0],
         "cwd": str(root),
     }
+    if "merge" in plan and (
+        plan.get("fold") is None or not isinstance(plan["merge"], bool)
+    ):
+        raise PackageError(
+            "commit: merge is true or false, and only in a fold plan; it asks for a merge "
+            "commit when the target moved past the branch"
+        )
     if plan.get("fold") is not None:
         if plan.get("commits"):
             raise PackageError(

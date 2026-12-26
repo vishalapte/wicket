@@ -14,7 +14,7 @@ verb words sat in `verb/`. `move` files each of them where the position rules pu
     a `params:` entry <p>                 .../<verb>/<p>.md, zero bytes: the shared <p>
     docs/lexicon/param/<p>.md             ontology/lexicon/params/<p>.md, or, when one verb
                                           takes it, that verb's own .../<verb>/<p>.md
-    docs/lexicon/verb/*                   deleted: each verb's README states its meaning
+    docs/lexicon/verb/*                   deleted, when it holds nothing but headings
 
 A shared param that was `required: true`, or gave a `position:` that covers the verb (its
 `<noun>.<verb>`, or a position in any other form, such as `[1]`), carried a per-verb fact;
@@ -32,9 +32,17 @@ report names it, with every link that pointed at a deleted file. When the only l
 are the `ontology/` and `topology/` declarations, they declare the kinds of nothing, and
 they are deleted with the rest, also in a repo that has already moved everything else.
 
+A brief under `docs/summary` whose `inventory` globs or lists a path under `docs/lexicon` is
+a leftover too: the report names the brief, the line and the old text, and leaves it as it
+was. A verb file became a directory, so which files the kind counts now is the owner's choice.
+
+A verb word shared by several nouns can hold prose no verb README states, and the new layout
+has no place for it. Where it goes is the owner's choice, so a word with any text line that
+is not a heading is not deleted: the report names it under `prose`, and `apply` refuses.
+
 Without `apply` it writes nothing and returns what it would do. With `apply` it does exactly
-that, and a second run finds nothing to move. A destination that already exists refuses
-the whole move before anything is written.
+that, and a second run finds nothing to move. A destination that already exists, or a verb
+word that holds prose, refuses the whole move before anything is written.
 
 Complexity: O(L + M*K), L = files under docs/lexicon, M = markdown files in the repo,
 K = links per file
@@ -62,6 +70,7 @@ from lib.lexicon._emit import emit
 from lib.lexicon._nodes import (
     OK,
     UNMET,
+    _has_prose,
     package_name,
     primary_root,
     roots,
@@ -71,6 +80,7 @@ from lib.lexicon._scaffold import _declaration, _home_parent
 from lib.lexicon.renderer import text
 from lib.shared import _files, _frontmatter, _markdown
 from lib.shared._constants import DELIVERY_DIR
+from lib.shared._slug import BRIEF_DIR
 
 #: Where a command lexicon was filed before it moved, and the two buckets it held.
 LEGACY_REL = DECLARATIONS_REL
@@ -79,8 +89,9 @@ LEGACY_VERBS = "verb"
 #: The legacy folders that declare the kinds of the other files under `docs/lexicon`.
 _DECLARATIONS = ("ontology", "topology")
 
-#: The command a repo runs to move its lexicon, as a person types it.
-MOVE_COMMAND = f"python3 {DELIVERY_DIR}/lexicon.py move"
+#: The command a repo runs to move its lexicon, as a person types it: the repo's venv, which
+#: has the move's dependencies, not the system `python3`.
+MOVE_COMMAND = f".venv/bin/python {DELIVERY_DIR}/lexicon.py move"
 
 #: The frontmatter keys the move drops: a verb's params are the files in its directory, and a
 #: node's domain is the root folder it sits under.
@@ -290,6 +301,8 @@ class Plan(NamedTuple):
     relinked: dict[str, str]
     """A file that stays, with its links rewritten."""
     leftovers: list[str]
+    prose: list[tuple[str, int]]
+    """A verb word that holds prose, and its line count: the move refuses while one is held."""
 
 
 class _Draft:  # pylint: disable=too-many-instance-attributes  # one field per Plan list
@@ -308,6 +321,7 @@ class _Draft:  # pylint: disable=too-many-instance-attributes  # one field per P
         self.deleted: list[str] = []
         self.relinked: dict[str, str] = {}
         self.leftovers: list[str] = []
+        self.prose: list[tuple[str, int]] = []
         # Each legacy shared param's text, before the move drops its per-verb facts, and the
         # file it is read from.
         self.shared: dict[str, str] = {}
@@ -347,6 +361,7 @@ class _Draft:  # pylint: disable=too-many-instance-attributes  # one field per P
             self.deleted,
             self.relinked,
             self.leftovers,
+            self.prose,
         )
 
 
@@ -462,13 +477,18 @@ def _stub(param: str) -> str:
 
 
 def _file(draft: _Draft, found: list[Found]) -> None:
-    """Step 1: give each legacy file its place: moved, deleted, or left where it is."""
+    """Step 1: give each legacy file its place: moved, deleted, held for its prose, or left
+    where it is."""
     old = LEGACY_REL.as_posix()
     for item in found:
         path = draft.root / item.rel
         rel = PurePosixPath(item.rel).relative_to(old)
         if item.role == "word":
-            draft.deleted.append(item.rel)
+            if rel.suffix == ".md" and _has_prose(path):
+                lines = len(path.read_text(encoding="utf-8").splitlines())
+                draft.prose.append((item.rel, lines))
+            else:
+                draft.deleted.append(item.rel)
         elif item.role == "param":
             raw = path.read_text(encoding="utf-8")
             if rel.name == "README.md":
@@ -620,24 +640,69 @@ def _links(draft: _Draft) -> None:
         ]
 
 
+def _inventory_paths(entry: dict[str, Any]) -> list[tuple[str, str]]:
+    """One inventory kind's paths, each with how the kind holds it: `globs` for its inline
+    `glob` and each `sources[].glob`, `lists` for each `members` entry."""
+    sources = entry.get("sources")
+    globs = [entry.get("glob")] + [
+        source.get("glob")
+        for source in (sources if isinstance(sources, list) else [])
+        if isinstance(source, dict)
+    ]
+    members = entry.get("members")
+    listed = members if isinstance(members, list) else []
+    return [("globs", g.strip()) for g in globs if isinstance(g, str)] + [
+        ("lists", m.strip()) for m in listed if isinstance(m, str)
+    ]
+
+
+def _briefs(draft: _Draft) -> None:
+    """Step 5: each brief inventory path under `docs/lexicon`, named as a leftover at its
+    brief line. Named, never rewritten: the kind's new glob is the owner's to write."""
+    old = LEGACY_REL.as_posix()
+    summary = draft.root.joinpath(*BRIEF_DIR)
+    if not summary.is_dir():
+        return
+    for path in sorted(summary.rglob("*.md")):
+        raw = path.read_text(encoding="utf-8")
+        inventory = _frontmatter.load(raw).get("inventory")
+        brief = path.relative_to(draft.root).as_posix()
+        lines = raw.splitlines()
+        for entry in inventory if isinstance(inventory, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            for how, value in _inventory_paths(entry):
+                if not value.startswith(old + "/"):
+                    continue
+                at = next((n for n, line in enumerate(lines, 1) if value in line), 1)
+                draft.leftovers.append(
+                    f"{brief}:{at}: inventory kind '{entry.get('kind')}' {how} "
+                    f"'{value}' under {old}; point it at {draft.home}"
+                )
+
+
 def plan(root: Path) -> Plan:
     """What moving `docs/lexicon` to `ontology/lexicon` would do, writing nothing."""
     found = _walk(root)
     if not any(f.role != "leftover" for f in found):
         rest = [f.rel for f in found]
         if _govern_nothing(rest):
-            return Plan([], {}, [], [], rest, {}, [])
-        return Plan([], {}, [], [], [], {}, rest)
+            return Plan([], {}, [], [], rest, {}, [], [])
+        return Plan([], {}, [], [], [], {}, rest, [])
     draft = _Draft(root)
     _file(draft, found)
     _params(draft)
     _readmes(draft)
     _links(draft)
+    _briefs(draft)
     return draft.plan()
 
 
 def _apply(root: Path, planned: Plan) -> None:
-    """Make every change the plan names; refuse first when a destination exists."""
+    """Make every change the plan names; refuse first when a verb word holds prose or a
+    destination exists."""
+    if planned.prose:
+        raise LexiconError(text.prose_words(planned.prose, MOVE_COMMAND))
     taken = [dst for dst in planned.contents if (root / dst).exists()]
     if taken:
         raise LexiconError(
@@ -662,11 +727,13 @@ def _apply(root: Path, planned: Plan) -> None:
 
 
 def run(root: Path, *, apply: bool = False) -> dict[str, Any]:
-    """The move's record: `{moves, empty, written, deleted, relinked, leftovers, applied}`.
+    """The move's record: `{moves, empty, written, deleted, relinked, leftovers, prose,
+    applied}`.
 
-    `moves` is `[source, destination]` pairs; every other list is repo-relative paths, and
-    `leftovers` also names each link that still points at a deleted file. With `apply` the
-    changes are made. Raises `LexiconError` when the move cannot be made.
+    `moves` is `[source, destination]` pairs and `prose` is `[path, lines]` pairs, one per
+    verb word that holds prose; every other list is repo-relative paths, and `leftovers` also
+    names each link that still points at a deleted file. With `apply` the changes are made.
+    Raises `LexiconError` when the move cannot be made.
     """
     planned = plan(root)
     if apply:
@@ -678,6 +745,7 @@ def run(root: Path, *, apply: bool = False) -> dict[str, Any]:
         "deleted": planned.deleted,
         "relinked": sorted(planned.relinked),
         "leftovers": planned.leftovers,
+        "prose": [list(pair) for pair in planned.prose],
         "applied": apply,
     }
 

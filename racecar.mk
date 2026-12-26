@@ -310,7 +310,7 @@ export RC_CORES
 
 .DEFAULT_GOAL := help
 .PHONY: help venv install install-dev check _check check-full fix fmt fmt-check lint \
-        test test-fast test-slow test-macro check-full-full check-tests lint-tests _check_static check-red coverage typecheck arch arch-imports _arch audit docs clean distclean sync system-deps \
+        test test-fast test-slow test-macro test-django check-full-full check-tests lint-tests _check_static check-red coverage typecheck arch arch-imports _arch audit docs clean distclean sync system-deps \
         check-overrides cron cron-list
 
 help: ## Show this help
@@ -326,6 +326,27 @@ help: ## Show this help
 # racecar.mk and the value is computed from the layout, so only Make can resolve it.
 print-%:
 	@echo '$($*)'
+
+# `venv` and every install act on RC_VENV, and an editable install records the tree it ran in.
+# A venv that sits in another work tree, such as a worktree's .venv linked to the main
+# checkout's, would be pointed at this tree, or emptied by `venv`'s --clear. So `venv`, and
+# through it every install, first refuses such a venv. One not built yet, and one in no work
+# tree (../venv), pass. arch-python/MAKEFILE.md §6 is the one home for the rule. GIT_DIR and
+# GIT_WORK_TREE are dropped so a make run from a git hook reads the venv's own tree.
+.PHONY: _venv_is_ours
+_venv_is_ours:
+	@unset GIT_DIR GIT_WORK_TREE; \
+	real=$$(cd "$(RC_VENV)" 2>/dev/null && pwd -P) || exit 0; \
+	owner=$$(git -C "$$real" rev-parse --show-toplevel 2>/dev/null) || exit 0; \
+	here=$$(git rev-parse --show-toplevel 2>/dev/null || pwd -P); \
+	[ "$$owner" = "$$here" ] && exit 0; \
+	goal='$(or $(firstword $(MAKECMDGOALS)),install)'; \
+	echo "$$goal: $(RC_VENV) is $$real, which belongs to $$owner." >&2; \
+	echo "  An editable install here would point that venv at this tree." >&2; \
+	echo "  Run: cd $$owner && make $$goal" >&2; \
+	if [ -L "$(RC_VENV)" ]; then echo "  Or give this tree its own venv: rm $(RC_VENV) && make $$goal" >&2; \
+	else echo "  Or give this tree its own venv: make $$goal RC_VENV=.venv" >&2; fi; \
+	exit 1
 
 # `make venv` makes the venv's pip run, since pip is what every install needs. A working
 # venv is left alone. Where Python runs and only pip is missing (a `uv venv`, a run
@@ -344,7 +365,7 @@ print-%:
 _RC_REQUIRES_PYTHON = $(shell sed -n "/^\[project\]/,/^\[/{s/^requires-python *= *[\"']\([^\"']*\)[\"'].*/\1/p;}" $(LIB_PYPROJECT) 2>/dev/null | head -n 1)
 _RC_PY_MIN = $(shell printf '%s' '$(_RC_REQUIRES_PYTHON)' | sed -n 's/.*>= *3\.\([0-9][0-9]*\).*/\1/p')
 _RC_PY_MAX = $(shell printf '%s' '$(_RC_REQUIRES_PYTHON)' | sed -n 's/.*< *3\.\([0-9][0-9]*\).*/\1/p')
-venv: ## Create the venv (RC_VENV, default .venv) if its pip does not run
+venv: _venv_is_ours ## Create the venv (RC_VENV, default .venv) if its pip does not run
 	@lo='$(_RC_PY_MIN)'; hi='$(_RC_PY_MAX)'; \
 	p=; IFS=:; for d in $$PATH; do [ "$$d" -ef "$(RC_VENV)/bin" ] || p="$${p:+$$p:}$$d"; done; unset IFS; \
 	minor() { env PATH="$$p" "$$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null; }; \
@@ -367,9 +388,22 @@ install: venv system-deps ## Bootstrap: editable library install + system deps
 system-deps: ## Install system dependencies outside pip (see scripts/install_system_deps.sh)
 	bash scripts/install_system_deps.sh
 
+# install-dev's note when it runs in a worktree. A worktree's hooks dir is the main checkout's
+# (`--git-common-dir`), every worktree of the repo runs the hooks in it, and each hook names the
+# Python of the venv that wrote it. So in a worktree each outcome, written, left as it is or
+# refused, says the hooks are shared; a written one also names that Python, read from the hook.
+_RC_SHARED_HOOKS = shared_hooks() { \
+  c=$$(cd "$$(git rev-parse --git-common-dir)" && pwd -P); \
+  [ "$$c" = "$$(cd "$$(git rev-parse --git-dir)" && pwd -P)" ] && return 0; \
+  line="install-dev: $$c/hooks belongs to the main checkout, and every worktree of this repo runs its hooks"; \
+  if [ "$$1" = written ]; then \
+    py=$$(sed -n 's/^INSTALL_PYTHON=//p' "$$c/hooks/commit-msg" 2>/dev/null | head -n 1); \
+    echo "$$line$${py:+; they now run $$py}"; \
+  else echo "$$line" >&2; fi; }
+
 install-dev: install ## install + PEP 735 dev group + pre-commit hooks (requires pip >= 25.1)
 	$(RC_PIP) install -q --group $(LIB_PYPROJECT):dev
-	@if ! git rev-parse --git-dir >/dev/null 2>&1; then echo "install-dev: skipping pre-commit install (not a git repo)"; elif out=$$($(RC_VENV)/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg 2>&1); then echo "$$out"; else REFUSED="$$out" $(MAKE) --no-print-directory _hooks_in_git_dir; fi
+	@$(_RC_SHARED_HOOKS); if ! git rev-parse --git-dir >/dev/null 2>&1; then echo "install-dev: skipping pre-commit install (not a git repo)"; elif out=$$($(RC_VENV)/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg 2>&1); then echo "$$out"; shared_hooks written; else REFUSED="$$out" $(MAKE) --no-print-directory _hooks_in_git_dir; fi
 	@if grep -qi '"django' $(LIB_PYPROJECT); then $(RC_PIP) install -q --group $(LIB_PYPROJECT):django; fi
 
 # install-dev's fallback when `pre-commit install` refuses, as it does while git has a global
@@ -379,17 +413,18 @@ install-dev: install ## install + PEP 735 dev group + pre-commit hooks (requires
 # here. REFUSED carries what `pre-commit install` printed, shown when this fails too.
 .PHONY: _hooks_in_git_dir
 _hooks_in_git_dir:
-	@dir=$$(git rev-parse --git-common-dir); \
+	@$(_RC_SHARED_HOOKS); dir=$$(git rev-parse --git-common-dir); \
 	for h in pre-commit commit-msg; do \
 	  if [ -e "$$dir/hooks/$$h" ] && ! grep -q 'File generated by pre-commit' "$$dir/hooks/$$h"; then \
 	    echo "$$REFUSED" >&2; \
-	    echo "install-dev: $$dir/hooks/$$h is not pre-commit's; left as it is" >&2; exit 1; fi; \
+	    echo "install-dev: $$dir/hooks/$$h is not pre-commit's; left as it is" >&2; shared_hooks; exit 1; fi; \
 	done; \
 	if ! more=$$($(RC_VENV)/bin/pre-commit init-templatedir --no-allow-missing-config \
 	    -t pre-commit -t commit-msg "$$dir" 2>&1); then \
-	  echo "$$REFUSED" >&2; echo "$$more" >&2; exit 1; fi; \
+	  echo "$$REFUSED" >&2; echo "$$more" >&2; shared_hooks; exit 1; fi; \
 	echo "install-dev: pre-commit refused a global hooks path, so its hooks went to $$dir/hooks;" \
-	  "they run when that path's hooks call them"
+	  "they run when that path's hooks call them"; \
+	shared_hooks written
 
 # RC_CLI_AUDIT: one gate run's store of CLI audits. `lexicon.py check`, `surface.py generate
 # --docs` and check_cli_commands.py each read the CLI tree, and each read is a process per
@@ -439,6 +474,12 @@ check-full-full: ## check-full plus the macro tier — a cadence you choose, not
 # silently run none of the four gates this repo adds locally.
 # CHECK_FULL_LEGS: the legs `check-full` runs, named once. `time_check.py` reads them too.
 CHECK_FULL_LEGS = _check lint-tests test-slow _check_static
+# A server shape holds a Django project beside the library, and pytest runs only the library's
+# tests, so `check-full` also runs each project's own suite (`test-django`). The `django` shape
+# gains no leg: its `test` already is `manage.py test`, run by `_check`.
+ifneq ($(filter src+server flat+server server,$(SHAPE)),)
+CHECK_FULL_LEGS += test-django
+endif
 
 _check_full:
 	@$(MAKE) --no-print-directory -k $(CHECK_FULL_LEGS); status=$$?; rm -f "$$RC_CLI_AUDIT"; \
@@ -449,33 +490,44 @@ _check_full:
 _check_static: typecheck _arch
 
 # ACCEPTANCE A3, red before green: every test this branch adds or changes must FAIL in the tree
-# the branch started from (check_red.py rebuilds that tree in a scratch worktree). In `_check`,
-# so the Test step's `make check` and the commit runbook's `make check-full` both run it, and
-# no step has to remember to. A test that passes without its change is a Major defect and fails
-# the target, unless that test carries the `pins-existing` mark (shared/RESULT.md A3).
-# A run that could not decide is an error: it exits 2.
+# the branch started from (check_red.py rebuilds that tree in a scratch worktree). Off by
+# default: the target prints nothing and exits 0. A repo switches it on with
+# `RACECAR_CHECK_RED := true` in its owned Makefile. It is in `_check`, so then the Test step's
+# `make check` and the commit runbook's `make check-full` both run it, and no step has to
+# remember to. A test that passes without its change is a Major defect and fails the target,
+# unless that test carries the `pins-existing` mark (shared/RESULT.md A3). A run that could
+# not decide is an error: it exits 2.
 #
-# The base is the merge-base of HEAD with the first branch in RC_TRUNK that has one, tried
-# locally and then as origin/<name>: the runbook's trial clone of a worktree holds the trunk
-# only as origin/main. On the trunk itself the merge-base is HEAD, so only uncommitted work
+# The base is RC_RED_BASE: the merge-base of HEAD with the first branch in RC_TRUNK that has
+# one, tried locally and then as origin/<name>: the runbook's trial clone of a worktree holds
+# the trunk only as origin/main. The commit runbook keys a gate's pass record on it too
+# (shared/COMMITS.md "Releases"), so it is named once, here. On the trunk itself the merge-base is HEAD, so only uncommitted work
 # is graded. With no merge-base at all (another trunk name, a shallow clone) the run says so
 # and grades against HEAD; set RC_TRUNK. Before the first commit there is no pre-fix tree.
 #
-# CHECK_RED_ARGS reaches check_red.py's own options. A repo whose tests are not pytest sets
+# CHECK_RED_ARGS reaches check_red.py's own options. The pre-fix tests run under RC_PYTHON,
+# with this change's dependencies. When the change bumps a dependency that removes a name the
+# pre-fix tree imports, the run cannot decide (an ImportError, exit 2). Then pass
+# `make check CHECK_RED_ARGS='--python <a Python with the base's dependencies>'`.
+# A repo whose tests are not pytest sets
 # `CHECK_RED_ARGS := --runner make --tests '<glob>'` and adds a `test-build:` target. The
 # django shape tests with `manage.py test`, which pytest cannot load without settings, so there
 # it runs only when CHECK_RED_ARGS is set.
 RC_TRUNK ?= main master
+RC_RED_BASE = $(shell for t in $(RC_TRUNK); do \
+  git merge-base "$$t" HEAD 2>/dev/null && break; \
+  git merge-base "origin/$$t" HEAD 2>/dev/null && break; done)
 CHECK_RED_ARGS ?=
-check-red: ## A3: fail on a test that passes without the change it tests (a Major defect)
+RACECAR_CHECK_RED ?= false
+check-red: ## A3: fail on a test that passes without the change it tests (off unless RACECAR_CHECK_RED := true)
 ifeq ($(SHAPE)$(strip $(CHECK_RED_ARGS)),django)
-	@echo "check_red: info: the django shape runs manage.py test; to grade A3 set CHECK_RED_ARGS := --runner make and add a 'test-build: ;' line"
+	@if [ "$(RACECAR_CHECK_RED)" = "true" ]; then \
+	  echo "check_red: info: the django shape runs manage.py test; to grade A3 set CHECK_RED_ARGS := --runner make and add a 'test-build: ;' line"; fi
 else
-	@if ! git rev-parse --verify -q HEAD >/dev/null 2>&1; then \
+	@[ "$(RACECAR_CHECK_RED)" = "true" ] || exit 0; \
+	if ! git rev-parse --verify -q HEAD >/dev/null 2>&1; then \
 	  echo "check_red: info: no commit yet, so no pre-fix tree; nothing to grade"; exit 0; fi; \
-	base=; for t in $(RC_TRUNK); do \
-	  base=$$(git merge-base "$$t" HEAD 2>/dev/null || git merge-base "origin/$$t" HEAD 2>/dev/null) && break; \
-	done; \
+	base='$(RC_RED_BASE)'; \
 	if [ -z "$$base" ]; then \
 	  echo "check_red: info: no merge-base with RC_TRUNK ($(RC_TRUNK)); grading against HEAD"; base=HEAD; fi; \
 	$(RC_PYTHON) $(call racecar_script,check_red.py) --base "$$base" $(CHECK_RED_ARGS)
@@ -499,8 +551,9 @@ fix: fmt ## Auto-fix formatting (isort + black; djhtml for Django templates)
 PYFILES_GIT = git ls-files -z --cached --others --exclude-standard -- '*.py' ':!.racecar/templates/'
 PYFILES_FILTER = $(RC_PYTHON) $(call racecar_script,check_content_blind.py) --exclude-delivered
 # The Django projects' own files of one suffix, as git lists them: never a walk of $(RC_DJANGO),
-# which in the django shape is `.` and would reach an in-tree .venv.
-_RC_DJANGO_FILES = git ls-files -z --cached --others --exclude-standard -- $(foreach d,$(RC_DJANGO),'$(d)/*.$(1)')
+# which in the django shape is `.` and would reach an in-tree .venv. $(2), when given, names the
+# folders instead; `lint` passes one shell variable, which the double quotes expand.
+_RC_DJANGO_FILES = git ls-files -z --cached --others --exclude-standard -- $(foreach d,$(or $(2),$(RC_DJANGO)),"$(d)/*.$(1)")
 
 # The same delivered set as a regex, because pylint and mypy take a scope as DIRECTORIES and
 # subtract by pattern where the formatters take a file list. Lazily assigned: it costs a
@@ -843,20 +896,31 @@ endef
 # Usage: $(RC_PYTHON) -c "$(PYLINT_ON_LIST)" <nul-list-file> <pylint args...>
 PYLINT_ON_LIST = import os, sys; paths = [p for p in open(sys.argv[1], encoding='utf-8').read().split(chr(0)) if p]; os.execv(sys.executable, [sys.executable, '-m', 'pylint', *sys.argv[2:], *paths])
 
+# The Django pass runs once per RC_DJANGO folder, because pylint_django configures Django once
+# per process, and gives each run its settings module: RC_DJANGO_SETTINGS when an owned
+# Makefile sets it, else the DJANGO_SETTINGS_MODULE default the folder's manage.py names.
+# Without one the plugin falls back to Django's defaults and reports E5110 on a clean project
+# (issue #206). An exported DJANGO_SETTINGS_MODULE still wins: the plugin reads it first.
+RC_DJANGO_SETTINGS ?=
+# _RC_SETTINGS_OF: the settings module the manage.py at $(1) names, from `setdefault(...)` or
+# an assignment; empty when it names none.
+_RC_SETTINGS_OF = sed -n -e "s/.*DJANGO_SETTINGS_MODULE[\"'][^\"']*[\"']\([^\"']*\)[\"'].*/\1/p" $(1) 2>/dev/null | head -n 1
+
 lint: ## pylint (summary view: count by message code)
 	@printf 'lint: running pylint on %s ...\n' '$(call scope_brief,$(LINT_PATHS))'
 	@case '$(LINT_IGNORE_PATHS)$(LINT_IGNORE_PATTERNS)' in *$(_RC_IGNORE_UNREADABLE)*) \
 	  printf 'lint: could not read ignore-paths from %s -- refusing to lint with a partial exclusion list\n' '$(LIB_PYPROJECT)' >&2; exit 1;; esac
 	@out=$$($(RC_PYTHON) -m pylint -j $(LINT_JOBS) --rcfile $(LIB_PYPROJECT) $(if $(LINT_IGNORE_ALL),--ignore-paths='$(LINT_IGNORE_ALL)') $(if $(LINT_IGNORE_PATTERNS),--ignore-patterns='$(LINT_IGNORE_PATTERNS)') $(LINT_PATHS) 2>&1); status=$$?; \
-	  if [ -n "$(RC_DJANGO)" ]; then \
-	    printf 'lint: running pylint on %s (django plugin) ...\n' '$(strip $(RC_DJANGO))'; \
-	    djlist=$$(mktemp); $(call _RC_DJANGO_FILES,py) >"$$djlist"; \
+	  for d in $(RC_DJANGO); do \
+	    settings='$(RC_DJANGO_SETTINGS)'; [ -n "$$settings" ] || settings=$$($(call _RC_SETTINGS_OF,"$$d/manage.py")); \
+	    printf 'lint: running pylint on %s (django plugin, settings %s) ...\n' "$$d" "$${settings:-none}"; \
+	    djlist=$$(mktemp); $(call _RC_DJANGO_FILES,py,$$d) >"$$djlist"; \
 	    if [ -s "$$djlist" ]; then \
-	      djout=$$($(RC_PYTHON) -c "$(PYLINT_ON_LIST)" "$$djlist" --rcfile $(LIB_PYPROJECT) --load-plugins=pylint_django $(if $(LINT_IGNORE_ALL),--ignore-paths='$(LINT_IGNORE_ALL)') $(if $(LINT_IGNORE_PATTERNS),--ignore-patterns='$(LINT_IGNORE_PATTERNS)') 2>&1); \
+	      djout=$$($(RC_PYTHON) -c "$(PYLINT_ON_LIST)" "$$djlist" --rcfile $(LIB_PYPROJECT) --load-plugins=pylint_django $${settings:+--django-settings-module="$$settings"} $(if $(LINT_IGNORE_ALL),--ignore-paths='$(LINT_IGNORE_ALL)') $(if $(LINT_IGNORE_PATTERNS),--ignore-patterns='$(LINT_IGNORE_PATTERNS)') 2>&1); \
 	      status=$$(( status | $$? )); \
 	      out=$$(printf '%s\n%s' "$$out" "$$djout"); \
 	    fi; rm -f "$$djlist"; \
-	  fi; \
+	  done; \
 	  $(call pylint_codes); \
 	  if [ $$(( status & $(PYLINT_FATAL_BITS) )) -ne 0 ]; then \
 	    printf 'lint: pylint DID NOT COMPLETE (exit %s: fatal or usage error). No score below is meaningful. Full output:\n' "$$status"; \
@@ -1004,6 +1068,19 @@ coverage: ## pytest with branch coverage; HTML report at htmlcov/index.html
 	  --cov=$(or $(PKG),$(SRC)) --cov-branch \
 	  --cov-report=term-missing --cov-report=html
 endif
+
+# The Django projects' own suites: for each folder in RC_DJANGO, `manage.py test` run from that
+# folder, which is where Django's runner discovers tests and where manage.py names its settings.
+# TEST_ARGS reaches the runner, as it does in the `django` shape. Every folder runs; the target
+# fails when any failed. The interpreter is made absolute, because the recipe leaves the root.
+# `check-full` runs it in the server shapes (CHECK_FULL_LEGS above).
+_RC_DJANGO_PYTHON := $(or $(abspath $(_RC_PYTHON)),$(RC_PYTHON))
+test-django: ## manage.py test in each RC_DJANGO folder; scope via TEST_ARGS=...
+	@if [ -z "$(strip $(RC_DJANGO))" ]; then echo "test-django: no Django project (RC_DJANGO is empty)"; exit 0; fi; \
+	status=0; for d in $(RC_DJANGO); do \
+	  printf 'test-django: running manage.py test in %s ...\n' "$$d"; \
+	  (cd "$$d" && $(_RC_DJANGO_PYTHON) manage.py test $(TEST_ARGS)) || { status=1; printf 'test-django: %s failed\n' "$$d"; }; \
+	done; exit $$status
 
 # TYPECHECK_PATHS: what mypy grades. Everything the repo commits, same rule as LINT_PATHS,
 # and tests are IN unconditionally -- RACECAR_TEST_LINT governs pylint only, because the
@@ -1247,12 +1324,12 @@ docs: ## doc-coherence pre-pass (links / §N / vocab) + doc graph + placement + 
 	fi
 
 # A cron job is an executable in scripts/cron/, or racecar's snapshot and syncdata in
-# .racecar/scripts/cron/. It runs where ~/.config/<repo>/cronjobs says `<job> = on`, at the
-# `schedule =` line of ~/.config/<repo>/<job> or else its script's `# schedule:` line
-# (install_cron.sh's header). A crontab edited by hand is per-machine, unreviewed, and
-# drifts silently from what anyone believes is running; `cron` rewrites only its own
-# managed block, so unrelated entries survive and re-running is safe.
-cron: ## Write the jobs cronjobs switches on into the user crontab
+# .racecar/scripts/cron/. It runs where its own ~/.config/<repo>/cronjobs/<job> says
+# `switch = on`, at that file's `schedule =` line (install_cron.sh's header). A crontab
+# edited by hand is per-machine, unreviewed, and drifts silently from what anyone believes is
+# running; `cron` rewrites only its own managed block, so unrelated entries survive and
+# re-running is safe.
+cron: ## Write the jobs ~/.config/<repo>/cronjobs/ switches on into the user crontab
 	bash $(call racecar_script,install_cron.sh)
 
 cron-list: ## Show each job, on or off and why; never touches crontab
@@ -1280,7 +1357,13 @@ racecar-sync: ## Pull racecar's canon into this repo (racecar.mk + the check scr
 	@# reaching `racecar.lib.delivery._sync` would have every adopter depending on a private
 	@# leaf module, which is the layering this repo forbids -- and `-m` over a file path is
 	@# why a rename cannot outlive the call, the failure that broke this target in 0.80.0.
-	@if $(RC_PYTHON) -c "import racecar" >/dev/null 2>&1; then \
+	@#
+	@# In racecar itself (its Makefile sets RACECAR_ROOT to its own directory) there is
+	@# nothing to pull: `racecar sync` refuses racecar's own checkout, and racecar keeps its
+	@# `.racecar/` with `make relink-delivery`. So the target says so and succeeds.
+	@if [ "$(realpath $(RACECAR_ROOT))" = "$(realpath $(CURDIR))" ]; then \
+	  echo "racecar-sync: skipped -- this is racecar's own checkout, the source of what sync delivers; make relink-delivery keeps its .racecar/"; \
+	elif $(RC_PYTHON) -c "import racecar" >/dev/null 2>&1; then \
 	  $(RC_PYTHON) -m racecar sync --dest .; \
 	elif [ -n "$(RACECAR_ROOT)" ]; then \
 	  PYTHONPATH="$(RACECAR_ROOT)/src" $(_RC_RACECAR_PYTHON) -m racecar sync --dest .; \

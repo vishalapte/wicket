@@ -300,18 +300,14 @@ def _is_delivered(path: Path) -> bool:
 def _exempt_from_citations(path: Path) -> bool:
     """True when a dead citation in this file is not drift.
 
-    Untracked files, delivered files, the brief's generated inventory, and the homes in
-    CITATION_EXEMPT.
+    Untracked files (the brief's generated inventory among them), delivered files, and the
+    homes in CITATION_EXEMPT.
     """
     rel = path.relative_to(REPO_ROOT).as_posix()
     tracked = _tracked()
     if tracked is not None and rel not in tracked:
         return True
     if _is_delivered(path):
-        return True
-    if rel.startswith("docs/summary/") and rel.endswith("-INVENTORY.md"):
-        # The brief's generated inventory: enumerated from the tree by
-        # `check_brief.py --apply`, not cited by a person.
         return True
     return any(
         rel == part or rel.startswith(part) or f"/{part}" in f"/{rel}"

@@ -1,8 +1,8 @@
 """The `generate` verb: project this repo's graphs into the README's `## Graphs` block.
 
-Every count comes from the artifact that already owns it. Which graph feeds which is
-authored in each graph node's `edges:`; every edge names the file that implements it,
-and a missing file is a finding.
+Each row comes from the graph's own declaration, and holds no count. Which graph feeds
+which is authored in each graph node's `edges:`; every edge names the file that
+implements it, and a missing file is a finding.
 
 Part of `lib.graph`; `scripts/graph.py` parses the command line and calls `main`. `run`
 grades the declarations and either reads the graphs (`--json`) or renders, compares and,
@@ -30,7 +30,6 @@ from lib.graph._render import (
     GRAPHS_BEGIN,
     GRAPHS_END,
     graph_names,
-    narrow,
     render_graphs_section,
 )
 from lib.graph.renderer import text
@@ -133,7 +132,8 @@ def _write_block(
 ) -> dict[str, bool]:
     """The prose path: render the `## Graphs` block, compare it, and write it under
     `apply`. Returns `stale` (the block differed), `wrote` (it was rewritten), and
-    `applied` (writing was asked for).
+    `applied` (writing was asked for). `graph` must name a declared graph; the block is
+    rendered whole either way, because it holds no count a narrower run could spare.
     """
     graphs = build(root)
     if graph is not None:
@@ -145,8 +145,6 @@ def _write_block(
                 ],
                 2,
             )
-        existing = readme.read_text(encoding="utf-8") if readme.is_file() else ""
-        graphs = narrow(graphs, existing, graph)
 
     section = render_graphs_section(graphs, inter_edges(root))
     stale = is_stale(readme, GRAPHS_BEGIN, GRAPHS_END, section)

@@ -45,6 +45,7 @@
 .racecar/scripts/check_version_bump.py
 .racecar/scripts/clean_files.sh
 .racecar/scripts/cli_launcher.sh
+.racecar/scripts/code_skeletons.py
 .racecar/scripts/commit_preflight.sh
 .racecar/scripts/cron/snapshot.sh
 .racecar/scripts/cron/syncdata.sh
@@ -97,7 +98,9 @@
 .racecar/scripts/lib/ontology/_domain.py
 .racecar/scripts/lib/ontology/_identify.py
 .racecar/scripts/lib/ontology/_kinds.py
+.racecar/scripts/lib/ontology/_mirror.py
 .racecar/scripts/lib/ontology/_records.py
+.racecar/scripts/lib/ontology/_rewrite.py
 .racecar/scripts/lib/ontology/_validate.py
 .racecar/scripts/lib/ontology/renderer/__init__.py
 .racecar/scripts/lib/ontology/renderer/text.py
@@ -140,6 +143,7 @@
 .racecar/scripts/lib/shared/_imports.py
 .racecar/scripts/lib/shared/_job_settings.py
 .racecar/scripts/lib/shared/_markdown.py
+.racecar/scripts/lib/shared/_meta_ontology.py
 .racecar/scripts/lib/shared/_node.py
 .racecar/scripts/lib/shared/_python.py
 .racecar/scripts/lib/shared/_readme_block.py
@@ -184,6 +188,7 @@
 .racecar/scripts/lib/topology/_walk.py
 .racecar/scripts/lib/topology/renderer/__init__.py
 .racecar/scripts/lib/topology/renderer/text.py
+.racecar/scripts/meta_ontology.json
 .racecar/scripts/ontology.py
 .racecar/scripts/package.py
 .racecar/scripts/pii.py

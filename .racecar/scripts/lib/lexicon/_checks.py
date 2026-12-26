@@ -483,7 +483,9 @@ def check_required(row: Row, g: Graph) -> list[Answer]:
             if meta.get("defined") is not False
             else {k: v for k, v in spec.items() if k != "required"}
         )
-        problems = node_findings(meta, owed, g.base)
+        # The repo's own nodes are held to the version its home names; racecar's to v1.
+        rules = g.version.rules if g.lexicon.own in node.parents else None
+        problems = node_findings(meta, owed, g.base, rules)
         where = node.relative_to(above) if above in node.parents else node
         if problems.missing:
             out.append(
@@ -641,7 +643,7 @@ def check_flag_type(row: Row, g: Graph) -> list[Answer]:
             continue  # resolves nowhere: the `resolved` finding says so
         if not node.kind and not node.defined:
             continue  # not yet defined, so no type to compare: `defined` reports it
-        malformed = _well_formed(node)
+        malformed = _well_formed(node, None if node.canon else g.version.rules)
         if malformed:
             where, _, what = malformed.partition(": ")
             out.append(Finding(where, what, "flag-type"))

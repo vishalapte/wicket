@@ -42,6 +42,7 @@ from ._cli import create, owed_rows
 from ._edit import _defined, _keys, _literal, _tree, add_entry
 from ._error import SurfaceError
 from ._form import (
+    BREAK_KINDS,
     TEMPLATE,
     Break,
     Noun,
@@ -143,6 +144,19 @@ ITEM_KINDS = frozenset(
         "result-form",
     }
 )
+#: The kinds whose items all share one remedy, each with that remedy as the text view prints
+#: it after the count. The text view prints one line per such kind, and `--each` every item;
+#: `--json` always carries every record. A kind whose items each need their own fix, such as
+#: `result-form`, is not here.
+ONE_REMEDY: dict[str, str] = {
+    "invocation-absent": "built verb(s) declare no command line to run; add `invocations:` "
+    "to each one's lexicon node",
+}
+#: The item kinds that stand for a `Break`, which is what `create` refuses on (`_cli._gates`):
+#: every `Break` kind carried through, and the three a `file-absent` break is listed under
+#: when the planner answers it (`write-file` is left only as refused). Every other kind
+#: blocks nothing `create` does.
+REFUSING_KINDS = BREAK_KINDS | {"write-file", "move-names", "move-results"}
 
 
 def _subs(root: Path, package: str, n: Noun | None = None) -> dict[str, str]:
@@ -452,8 +466,8 @@ def _noun_items(
                 f"noun {name}: VERBS binds {v!r}, which the lexicon does not declare"
             )
             text = (
-                f"declare {name} {v} (`lexicon create --noun {name} --verb {v}`), or "
-                "remove it from the code"
+                f"declare {name} {v} (`lexicon create --noun {name} --verb {v} "
+                "--apply`), or remove it from the code"
             )
             items.append(Item("verb-undeclared", finding, text, None))
     summary = _code_text(meta.get("summary"))

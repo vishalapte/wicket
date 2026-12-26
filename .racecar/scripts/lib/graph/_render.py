@@ -1,5 +1,8 @@
 """The marker-delimited `## Graphs` block: the arrows, the table, and the markers.
 
+The block describes the graphs, never their size: a count moves with every change to
+the tree, so it would make every other branch's block stale.
+
 The arrows are the declared `edges:`, one per line, each with the file that implements
 it beneath. The arrows come from the running repo's `docs/graphs/declared/`; a repo that
 declares no edge gets a sentence saying so.
@@ -25,8 +28,8 @@ ARROW = "──>"
 def _map_block(graphs: list[Graph], edges: list[Correspondence]) -> list[str]:
     """One line per declared edge, the file that implements it beneath, then the rest.
 
-    Structure only; counts live in the table. Ends are padded to one column and edges
-    sorted, so a rendering is stable. A graph no edge names is listed after them.
+    Structure only. Ends are padded to one column and edges sorted, so a rendering is
+    stable. A graph no edge names is listed after them.
     """
     if not edges:
         return ["No edge between graphs is declared."]
@@ -44,33 +47,13 @@ def _map_block(graphs: list[Graph], edges: list[Correspondence]) -> list[str]:
     return lines
 
 
-def _absent_note(graphs: list[Graph]) -> list[str]:
-    """What `not declared` means, naming the rows that carry it; else nothing."""
-    undeclared = [g.name for g in graphs if g.edges is None]
-    if not undeclared:
-        return []
-    return [
-        "`not declared` is not zero: no file declares an edge set for "
-        + ", ".join(undeclared)
-        + ", so there is none to count.",
-        "",
-    ]
-
-
 def render_graphs_section(graphs: list[Graph], edges: list[Correspondence]) -> str:
     """The marker-delimited ``## Graphs`` block.
 
     `edges` is `inter_edges(root)` for the same repo `graphs` was built from.
     """
-    rows = [
-        "| Graph | Nodes | Edge | Edges | Derived from |",
-        "|---|---|---|---|---|",
-    ]
-    for g in graphs:
-        count = "not declared" if g.edges is None else str(g.edges)
-        rows.append(
-            f"| {g.name} | {g.nodes} {g.node} | {g.edge} | {count} | `{g.source}` |"
-        )
+    rows = ["| Graph | Node | Edge | Derived from |", "|---|---|---|---|"]
+    rows += [f"| {g.name} | {g.node} | {g.edge} | `{g.source}` |" for g in graphs]
     return "\n".join(
         [
             GRAPHS_BEGIN,
@@ -78,52 +61,18 @@ def render_graphs_section(graphs: list[Graph], edges: list[Correspondence]) -> s
             "",
             f"<!-- GENERATED — DO NOT EDIT between the markers. Regenerate:  {REGENERATE} -->",
             "",
-            "This repo declares its graphs in `docs/graphs/declared/`. Counts below",
-            "are read from the artifact that owns each one, so they cannot drift from",
-            "it; each arrow is an `edges:` entry in a declaration and names the file",
+            "This repo declares its graphs in `docs/graphs/declared/`. Each row says",
+            "what a node and an edge of one graph are, and where the graph is read",
+            "from; each arrow is an `edges:` entry in a declaration and names the file",
             "that implements it.",
             "",
             *_map_block(graphs, edges),
             "",
             *rows,
             "",
-            *_absent_note(graphs),
             GRAPHS_END,
         ]
     )
-
-
-def narrow(fresh: list[Graph], existing: str, name: str) -> list[Graph]:
-    """`fresh` with every graph except `name` replaced by what `existing` already claims.
-
-    What `--graph <name>` means when it writes. Each row is read from its own source, so
-    refreshing one row alone is sound. A row the block does not yet carry is taken fresh.
-    """
-    # Only the graphs block's own table.
-    block = existing.partition(GRAPHS_BEGIN)[2].partition(GRAPHS_END)[0]
-    claimed = {
-        line.split("|")[1].strip(): line
-        for line in block.splitlines()
-        if line.startswith("| ") and line.count("|") >= 6
-    }
-    kept: list[Graph] = []
-    for graph in fresh:
-        if graph.name == name or graph.name not in claimed:
-            kept.append(graph)
-            continue
-        cells = [c.strip() for c in claimed[graph.name].split("|")[1:-1]]
-        nodes, _, node_word = cells[1].partition(" ")
-        kept.append(
-            Graph(
-                graph.name,
-                node_word,
-                cells[2],
-                int(nodes) if nodes.isdigit() else graph.nodes,
-                None if cells[3] == "not declared" else int(cells[3]),
-                cells[4].strip("`"),
-            )
-        )
-    return kept
 
 
 def graph_names(graphs: list[Graph]) -> list[str]:

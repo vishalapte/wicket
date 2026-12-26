@@ -69,7 +69,7 @@ def parser(prog: str = PROG) -> argparse.ArgumentParser:
     scope.add_argument("--path", type=Path, default=None, help="That one artifact")
     scope.add_argument("--graph", default=None, help="That one declared graph")
     # `--json` shapes the report, never the work (`ontology/lexicon/params/json.md`); it
-    # carries nodes and edges, not the prose table's counts.
+    # carries each graph's nodes and edges, which the prose block never counts.
     gen.add_argument(
         "--json", action="store_true", help="Emit the graphs as JSON instead of prose"
     )

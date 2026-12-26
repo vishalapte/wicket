@@ -1,5 +1,6 @@
 ---
 name: "lexicon"
+meta: v1
 summary: >-
   The command lexicon: every noun, verb and param a repo's commands take, filed so that a
   path is its command. `params/` holds the shared params; every other folder here is a
@@ -38,6 +39,11 @@ racecar scripts, and racecar delivers part of its own copy of it beside them.
 6. A zero-byte file resolves by name: the repo's own `params/` first, then racecar's
    delivered `.racecar/ontology/lexicon/params/`. A name that resolves nowhere fails.
 7. There are no symlinks, and no list of params: the files in a directory are its params.
+
+`meta: v1` above names the meta-ontology version this home's nodes are written in: the
+value types a param's `type:` may name, declared in `meta_ontology.json` beside racecar's
+scripts. A home whose README names none, or a version that does not exist, fails the lexicon
+check.
 
 The same name may stand in two places without sharing a meaning: `graph/check/` and
 `lexicon/check/` are different verbs.

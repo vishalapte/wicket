@@ -47,13 +47,18 @@ class Derived(NamedTuple):
     def command(self) -> str:
         """The command that declares it, exactly as a person would type it.
 
-        The delivered script, since `lexicon derive` runs in repos without racecar.
+        The delivered script, since `lexicon derive` runs in repos without racecar, under
+        the repo's own interpreter, and with `--apply`, without which `create` writes
+        nothing.
         """
-        parts = [f"python3 {DELIVERY_DIR}/lexicon.py create", f"--noun {self.noun}"]
+        parts = [
+            f".venv/bin/python {DELIVERY_DIR}/lexicon.py create",
+            f"--noun {self.noun}",
+        ]
         if self.verb is not None:
             parts.append(f"--verb {self.verb}")
         parts += [f"--param {p}" for p in self.params]
-        return " ".join(parts)
+        return " ".join([*parts, "--apply"])
 
 
 def _param(arg: dict[str, Any]) -> str | None:

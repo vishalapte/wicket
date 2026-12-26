@@ -100,6 +100,16 @@ def _common(
     )
 
 
+def _each(verb: argparse.ArgumentParser) -> None:
+    """`--each`, for a verb whose text view prints one line per kind of one remedy."""
+    verb.add_argument(
+        "--each",
+        action="store_true",
+        help="Print every item on its own line, also of a kind whose items share one "
+        "remedy; --json always does",
+    )
+
+
 def _add_verbs(sub: Any) -> None:
     """Add every verb to `sub` (a subparsers action), with its flags and one-line help.
 
@@ -134,13 +144,16 @@ def _add_verbs(sub: Any) -> None:
         help="Also run each command line the edit since REF can reach, on both trees, "
         "and report each whose output differs",
     )
+    _each(check)
     update = sub.add_parser("update", help=helps["update"])
     _common(update, surface_required=False, noun_required=False)
     update.add_argument("--verb", default=None, help="Only this verb of --noun")
+    _each(update)
     # `upgrade` writes, so it names the face; its noun is optional.
     upgrade = sub.add_parser("upgrade", help=helps["upgrade"])
     _common(upgrade, surface_required=True, noun_required=False)
     upgrade.add_argument("--verb", default=None, help="Only this verb of --noun")
+    _each(upgrade)
     listing = sub.add_parser("list", help=helps["list"])
     _common(listing, surface_required=False, noun_required=False)
     check_json = sub.add_parser("check-json", help=helps["check-json"])
@@ -217,6 +230,7 @@ def main(argv: list[str] | None = None, prog: str = PROG, api: Any = None) -> in
             verb=args.verb,
             against=args.against,
             as_json=args.json,
+            each=args.each,
             api=api,
         ),
         "update": lambda: _update.main(
@@ -225,6 +239,7 @@ def main(argv: list[str] | None = None, prog: str = PROG, api: Any = None) -> in
             noun=args.noun,
             verb=args.verb,
             as_json=args.json,
+            each=args.each,
             api=api,
         ),
         "upgrade": lambda: _upgrade.main(
@@ -233,6 +248,7 @@ def main(argv: list[str] | None = None, prog: str = PROG, api: Any = None) -> in
             noun=args.noun,
             verb=args.verb,
             as_json=args.json,
+            each=args.each,
             api=api,
         ),
         "list": lambda: _list.main(

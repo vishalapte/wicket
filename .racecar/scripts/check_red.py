@@ -28,12 +28,14 @@ reformat, a renamed test or a deletion is declined. A file unparseable on either
 absent from the base, is graded; a file in any other language is graded when its text changed.
 
 A changed test file that pytest cannot even collect in the pre-fix tree, because it
-imports a name or module the change adds, is red: it cannot load without the change.
-That is read from pytest's own record of the import error and from the diff: a module
-added is a `.py` path that exists now and matches no path at the base; a name added is
-bound at module level now and not at the base (directly, as a new submodule, or through
-a `from M import *` whose M adds it). The other changed test files are then run again in
-the same tree. Every other collection error is "could not decide".
+imports a name or module the change adds, or opens a file the change adds by its path
+(`importlib.util.spec_from_file_location`, `runpy.run_path`, `open()`), is red: it cannot
+load without the change. That is read from pytest's own record of the error and from the
+diff: a module added is a `.py` path that exists now and matches no path at the base; a
+name added is bound at module level now and not at the base (directly, as a new submodule,
+or through a `from M import *` whose M adds it); a file added is a path that exists now and
+not at the base, named by a `FileNotFoundError`. The other changed test files are then run
+again in the same tree. Every other collection error is "could not decide".
 
 `make check` runs this checker through racecar.mk's `check-red`, against the merge-base
 of the trunk (`RC_TRUNK`) and HEAD.
@@ -61,14 +63,22 @@ Exit codes:
 `--base` is the revision to reconstruct, defaulting to `HEAD`. For a branch, pass the
 merge-base: `--base "$(git merge-base main HEAD)"`.
 
+`--python` is the interpreter the pre-fix pytest run uses, defaulting to the one running this
+script. Pass it when the change's new dependencies break the pre-fix tree's imports: name an
+interpreter whose environment holds the base's dependencies. When an undecided run's output
+shows an ImportError, the run names this option.
+
 Usage:
     python3 <path-to>/check_red.py [--root <path>] [--base <rev>] [--keep]
-        [--runner pytest|make] [--tests GLOB ...]
+        [--runner pytest|make] [--tests GLOB ...] [--python PATH]
 
 Complexity: O(n) in changed files, plus one test run in the pre-fix tree (one pytest
 run over the changed test files, or one build and one `make test`), and a second pytest
-run when import errors of what the change adds stopped the first.
+run when load errors of what the change adds stopped the first.
 """
+
+# pylint: disable=too-many-lines
+# One checker's whole A3 procedure; its import and load predicates read the same pre-fix tree.
 
 from __future__ import annotations
 
@@ -196,6 +206,13 @@ def _may_name_python(glob: str) -> bool:
     return not suffix or suffix == ".py" or any(c in suffix for c in "*?[")
 
 
+def _interpreter(path: str) -> str:
+    """`--python`'s value, refused unless it names an executable file."""
+    if not (Path(path).is_file() and os.access(path, os.X_OK)):
+        raise argparse.ArgumentTypeError(f"{path!r} is not an executable file")
+    return path
+
+
 def _refuse_foreign_globs(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> None:
@@ -255,12 +272,14 @@ def _run_make(tree: Path, scratch: Path) -> tuple[int, str]:
     return proc.returncode, proc.stdout + proc.stderr
 
 
-def _pytest(tree: Path, junit: Path, tests: list[str]) -> tuple[int, str]:
+def _pytest(
+    tree: Path, junit: Path, tests: list[str], python: str | None = None
+) -> tuple[int, str]:
     """`python -m pytest` over `tests` in `tree`, writing JUnit records to `junit`.
 
-    The interpreter running this script supplies pytest. PYTHONPATH names the worktree's
-    src/ and scripts/ first, so an installed `racecar` does not resolve to the parent
-    checkout. The parent environment is inherited, so `git` stays on PATH.
+    `python` supplies pytest, or the interpreter running this script when it is None.
+    PYTHONPATH names the worktree's src/ and scripts/ first, so an installed `racecar` does
+    not resolve to the parent checkout. The parent environment is inherited, so `git` stays on PATH.
 
     `--rootdir=.` is the tree, the run's cwd, so each record names its file as `tests`
     does, even when the nearest pytest config sits in a subdirectory. It is `.` and not
@@ -273,7 +292,7 @@ def _pytest(tree: Path, junit: Path, tests: list[str]) -> tuple[int, str]:
     env["HOME"] = str(junit.parent)
     proc = subprocess.run(
         [
-            sys.executable,
+            python or sys.executable,
             "-m",
             "pytest",
             "-q",
@@ -294,7 +313,13 @@ def _pytest(tree: Path, junit: Path, tests: list[str]) -> tuple[int, str]:
 
 
 def run_pre_fix(
-    root: Path, base: str, tests: list[str], keep: bool, runner: str = "pytest"
+    root: Path,
+    base: str,
+    tests: list[str],
+    keep: bool,
+    runner: str = "pytest",
+    *,
+    python: str | None = None,
 ) -> tuple[int, str, list[TestResult] | None, dict[str, str]]:
     """Build the pre-fix tree, copy the changed tests in, run them.
 
@@ -303,8 +328,8 @@ def run_pre_fix(
     what the change adds, each with the reason. A non-zero code is the good outcome here.
 
     When pytest stops on collection errors and every one is an import of a name or
-    module the change adds (`added_imports`), those files are red, and the other changed
-    test files are run again in the same tree and graded as usual.
+    module the change adds, or an open of a file it adds (`added_loads`), those files are
+    red, and the other changed test files are run again in the same tree and graded as usual.
     """
     scratch = Path(tempfile.mkdtemp(prefix="rc-red-"))
     tree = scratch / "tree"
@@ -328,14 +353,12 @@ def run_pre_fix(
         if runner == "make":
             code, output = _run_make(tree, scratch)
         else:
-            code, output = _pytest(tree, junit, tests)
+            code, output = _pytest(tree, junit, tests, python)
             if code == PYTEST_INTERRUPTED and junit.is_file():
-                added = added_imports(
-                    _Change(root, base, tree), collection_errors(junit)
-                )
+                added = added_loads(_Change(root, base, tree), collection_errors(junit))
                 rest = [rel for rel in tests if rel not in added]
                 if added and rest:
-                    code, output = _pytest(tree, junit, rest)
+                    code, output = _pytest(tree, junit, rest, python)
                 elif added:
                     code = PYTEST_FAILED
         records = read([junit])[0] if junit.is_file() else None
@@ -352,12 +375,13 @@ def run_pre_fix(
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-# --- A collection error that imports what the change adds -------------------------------
+# --- A collection error that imports or opens what the change adds ----------------------
 #
-# A new test that imports a name or module only the fix adds cannot even be collected in
-# the pre-fix tree. That is red, the commonest red there is, and pytest's own record says
-# which import failed. Each predicate below is decided from that record and the diff;
-# anything they cannot decide stays "could not decide".
+# A new test that imports a name or module only the fix adds, or loads a file only the fix
+# adds by its path, cannot even be collected in the pre-fix tree. That is red, the commonest
+# red there is, and pytest's own record says which import or open failed. Each predicate
+# below is decided from that record and the diff; anything they cannot decide stays
+# "could not decide".
 
 #: The last line of pytest's collection-failure record for the two import errors.
 _CANNOT_IMPORT = re.compile(
@@ -367,6 +391,15 @@ _CANNOT_IMPORT = re.compile(
 _NO_MODULE = re.compile(
     r"^E\s+ModuleNotFoundError: No module named '([\w.]+)'(?:;.*)?$"
 )
+#: The same line when a loader opens a missing file: `spec_from_file_location`,
+#: `runpy.run_path`, `open()`. One path only; a two-path message (a rename) does not match.
+_NO_FILE = re.compile(
+    r"^E\s+FileNotFoundError: \[Errno 2\] No such file or directory: "
+    r"(?:'([^']*)'|\"([^\"]*)\")$"
+)
+
+#: An import that failed, anywhere in pytest's output. ModuleNotFoundError is a subclass.
+_IMPORT_FAILED = re.compile(r"^E\s+(?:ImportError|ModuleNotFoundError): ", re.MULTILINE)
 
 #: How many `from M import *` hops to follow when looking for where a name is bound.
 STAR_DEPTH = 3
@@ -515,6 +548,10 @@ class _Change:
             self.was, module
         )
 
+    def adds_file(self, rel: str) -> bool:
+        """The repo path `rel` exists now and did not at base."""
+        return rel in self.now and rel not in self.was
+
     def module_file(self, module: str) -> str | None:
         """The one file now that is `module` itself (`a/b.py` or `a/b/__init__.py`)."""
         rel = module.replace(".", "/")
@@ -589,8 +626,22 @@ class _Change:
         return None
 
 
+def _why_file(change: _Change, path: str) -> str | None:
+    """Why a missing `path` is a file the change adds, or None when it is not.
+
+    The run's cwd is the tree, so a relative path is read from there.
+    """
+    rel = change.relative(os.path.normpath(change.tree / path))
+    if rel is not None and change.adds_file(rel):
+        return f"loads file {rel!r}, which the change adds"
+    return None
+
+
 def why_added(change: _Change, line: str) -> str | None:
-    """Why the import error on `line` names what the change adds, or None when it does not."""
+    """Why the load error on `line` names what the change adds, or None when it does not."""
+    no_file = _NO_FILE.match(line)
+    if no_file:
+        return _why_file(change, no_file.group(1) or no_file.group(2))
     missing = _NO_MODULE.match(line)
     if missing:
         module = missing.group(1)
@@ -612,10 +663,10 @@ def why_added(change: _Change, line: str) -> str | None:
     return None
 
 
-def added_imports(change: _Change, errors: dict[str, str]) -> dict[str, str]:
-    """The test files red because they import what the change adds, each with the reason.
+def added_loads(change: _Change, errors: dict[str, str]) -> dict[str, str]:
+    """The test files red because they import or open what the change adds, with the reason.
 
-    Empty unless EVERY collection error is such an import: one that is not means the run
+    Empty unless EVERY collection error is such a load: one that is not means the run
     could not decide, and a partial answer would hide that.
     """
     out: dict[str, str] = {}
@@ -691,13 +742,15 @@ def make_verdict(code: int, tests: list[str], output: str) -> int:
     return 0
 
 
-def verdict(code: int, tests: list[str], mapped: list[str], output: str) -> int:
+def verdict(
+    code: int, tests: list[str], mapped: list[str], output: str, python: str
+) -> int:
     """Turn pytest's exit code into findings, and return this checker's own code.
 
-    `mapped` is the changed test files the run's records name.
+    `mapped` is the changed test files the run's records name; `python` ran them.
     """
     if code == PYTEST_FAILED:
-        return unrecorded(tests, mapped, output)
+        return unrecorded(tests, mapped, output, python)
 
     if code == PYTEST_PASSED:
         for rel in tests:
@@ -729,15 +782,20 @@ def verdict(code: int, tests: list[str], mapped: list[str], output: str) -> int:
     for line in output.strip().splitlines()[-8:]:
         print(f"check_red:   {line}")
     print(
-        "check_red: a collection error may be legitimate — the test can import "
-        "something only the fix adds — but this cannot tell that from a broken "
+        "check_red: a collection error may be legitimate — the test can import or "
+        "open something only the fix adds — but this cannot tell that from a broken "
         "test. Confirm by hand; do not read it as red."
     )
+    if _IMPORT_FAILED.search(output):
+        print(
+            "check_red: if this change's new dependencies broke the pre-fix imports, pass "
+            "--python <an interpreter with the base's dependencies> (CHECK_RED_ARGS)"
+        )
     print("check_red: error")
     return UNDECIDED
 
 
-def unrecorded(tests: list[str], mapped: list[str], output: str) -> int:
+def unrecorded(tests: list[str], mapped: list[str], output: str, python: str) -> int:
     """A pytest exit 1 is red only for files a record shows; any other file is undecided.
 
     Exit 1 is also what an interpreter without pytest returns for `-m pytest`, and what a
@@ -753,7 +811,7 @@ def unrecorded(tests: list[str], mapped: list[str], output: str) -> int:
     for line in output.strip().splitlines()[-8:]:
         print(f"check_red:   {line}")
     print(
-        f"check_red: pytest may not run under {sys.executable}, the run may have stopped "
+        f"check_red: pytest may not run under {python}, the run may have stopped "
         "early, or the file holds no test. Do not read it as red."
     )
     print("check_red: error")
@@ -865,7 +923,7 @@ def _grade(
         args.runner == "pytest" and code not in (PYTEST_PASSED, PYTEST_FAILED)
     ):
         _unread_marks(root, tests)
-        return verdict(code, graded, mapped, output), []
+        return verdict(code, graded, mapped, output, args.python), []
     names = {
         rel: {record_key(r.test, r.file) for r in records if r.file == rel}
         for rel in graded
@@ -895,7 +953,7 @@ def _grade(
             )
         failed = 0
     elif code == PYTEST_FAILED:
-        failed = unrecorded(graded, mapped, output)
+        failed = unrecorded(graded, mapped, output, args.python)
     else:
         failed = 0
         # A file the passing run recorded nothing from still ran no test that failed.
@@ -923,8 +981,19 @@ def main(argv: list[str] | None = None) -> int:
         metavar="GLOB",
         help="a test-file name pattern, repeatable (default: the runner's own rule)",
     )
+    parser.add_argument(
+        "--python",
+        type=_interpreter,
+        default=None,
+        metavar="PATH",
+        help="the interpreter the pre-fix pytest run uses (default: this one)",
+    )
     args = parser.parse_args(argv)
     _refuse_foreign_globs(parser, args)
+    if args.python and args.runner != "pytest":
+        # make runs the repo's own test command, no interpreter of this checker's.
+        parser.error("--python applies only to --runner pytest")
+    args.python = args.python or sys.executable
     globs = (
         tuple(args.tests)
         if args.tests
@@ -954,7 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     code, output, records, added = run_pre_fix(
-        root, args.base, tests, args.keep, args.runner
+        root, args.base, tests, args.keep, args.runner, python=args.python
     )
     for rel, why in added.items():
         print(f"check_red: info: {rel} {why}; it cannot load without the change: red")

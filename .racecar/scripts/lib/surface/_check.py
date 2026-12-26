@@ -50,6 +50,7 @@ def main(
     verb: str | None = None,
     against: str | None = None,
     as_json: bool = False,
+    each: bool = False,
     api: Any = None,
 ) -> int:
     """Run `check` on each face through `api`, then print the findings; exit 1 on any."""
@@ -65,9 +66,9 @@ def main(
     if as_json:
         print(json.dumps(shown, indent=2))
     else:
-        for line in text.check(shown, len(faces)):
+        for line in text.check(shown, len(faces), each):
             print(line)
-        print(text.tally(len(shown), "finding(s)"), file=sys.stderr)
+        print(text.tally(shown, "finding(s)"), file=sys.stderr)
     return FINDINGS if shown else OK
 
 

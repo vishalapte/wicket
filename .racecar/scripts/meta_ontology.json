@@ -1,0 +1,52 @@
+{
+  "doc": "The meta-ontology's versions: the forms every domain type and lexicon node may use. Each version states only the rules it adds or changes (adds) and the inherited rules it removes (drops); a rule's `holds` names the classes a map's values may be, a `list` among them holding its items to the same classes; its full set is v1's rules with each later version applied in order. A released version is never edited. Read by scripts/lib/shared/_meta_ontology.py; argued in architecture/ontology/ontology/README.md.",
+  "versions": [
+    {
+      "version": 1,
+      "adds": {
+        "type.string": {"accepts": ["str"], "param": true},
+        "type.integer": {"accepts": ["int"], "refuses": ["bool"], "param": true},
+        "type.boolean": {"accepts": ["bool"], "param": true},
+        "type.date": {"accepts": ["date"], "refuses": ["datetime"], "param": true},
+        "type.datetime": {"accepts": ["datetime"], "param": true},
+        "type.path": {"accepts": ["str"], "param": true},
+        "type.enum": {"accepts": ["str"], "param": true},
+        "type.number": {"accepts": ["int", "float"], "refuses": ["bool"]},
+        "type.map": {"accepts": ["map"]},
+        "type.list": {"of": true},
+        "kind_key.required": {},
+        "kind_key.optional": {},
+        "kind_key.depends_on": {},
+        "kind_key.precedence": {},
+        "kind_key.container": {},
+        "kind_key.abstract": {},
+        "kind_key.versioned": {},
+        "kind_key.fields": {},
+        "kind_key.key": {},
+        "kind_key.records": {},
+        "field_key.type": {},
+        "field_key.null": {},
+        "field_key.default": {},
+        "field_key.values": {},
+        "field_key.pattern": {},
+        "field_key.min": {},
+        "field_key.max": {},
+        "field_key.doc": {},
+        "scalar_key.type": {},
+        "scalar_key.pattern": {},
+        "scalar_key.min": {},
+        "scalar_key.max": {},
+        "scalar_key.values": {},
+        "scalar_key.doc": {}
+      },
+      "drops": []
+    },
+    {
+      "version": 2,
+      "adds": {
+        "type.map": {"accepts": ["map"], "holds": ["str", "int", "float", "bool", "date", "datetime", "list", "null"]}
+      },
+      "drops": []
+    }
+  ]
+}

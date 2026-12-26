@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Copy each folder named in the owner's syncdata settings from the host that runs the jobs.
 
-The settings are ``~/.config/<repo>/syncdata``, one ``key = value`` per line::
+The settings are the job's own file, ``~/.config/<repo>/cronjobs/syncdata``, one
+``key = value`` per line (``lib/shared/_job_settings.py`` reads it)::
 
-    schedule = 20 * * * *          (when `make cron` runs it; not the host's snapshot minute)
+    switch = on                    (make cron's: the job is off without it)
+    schedule = 20 * * * *          (make cron's: when it runs; not the host's snapshot minute)
     host = spark-5312              (an ssh destination ~/.ssh/config resolves; one per file)
     location = ~/.data/<repo>      (a folder, the same path on both machines; one line per folder)
     persist = 8                    (idle hours the shared ssh connection stays open; default 8)
-
-``syncdata = on`` in ``~/.config/<repo>/cronjobs`` switches the job on; it is off without it.
 
 Each location becomes an exact copy of the host's folder, ``.git`` included
 (``rsync -a --delete``). The host is meant to be the only writer, and that is checked, never
@@ -212,17 +212,20 @@ def main(argv: list[str] | None = None) -> int:
     """Copy every location; return the exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     where = parser.add_mutually_exclusive_group(required=True)
-    where.add_argument("--repo", help="read ~/.config/<repo>/syncdata")
+    where.add_argument("--repo", help="read ~/.config/<repo>/cronjobs/syncdata")
     where.add_argument("--config", type=Path, help="the settings file to read")
     parser.add_argument(
         "--apply", action="store_true", help="copy (default: list what would change)"
     )
     args = parser.parse_args(argv)
-    path = args.config or Path.home() / ".config" / args.repo / "syncdata"
+    path = args.config or Path.home() / ".config" / args.repo / "cronjobs" / "syncdata"
     try:
         settings = load(path)
     except ValueError as err:
-        print(f"syncdata: {err}", file=sys.stderr)
+        # The default file is new since cronjobs became a folder; make cron-list names
+        # what moves into it.
+        hint = "; run make cron-list" if args.repo and not path.is_file() else ""
+        print(f"syncdata: {err}{hint}", file=sys.stderr)
         return 2
     terminal = sys.stdin.isatty()
     status = 0

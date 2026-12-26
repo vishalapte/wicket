@@ -4,34 +4,46 @@
 #
 # A job is an executable in the repo's scripts/cron/ (`scripts/cron/summary.sh` is the job
 # `summary`), or one of racecar's delivered jobs (DELIVERED below: snapshot and syncdata, in
-# .racecar/scripts/cron/). Every job follows one rule:
+# .racecar/scripts/cron/). On each machine every job has one file of its own,
+# ~/.config/<repo>/cronjobs/<job>, one `key = value` per line, holding all of its cron task:
 #
-#   - on or off: a `<job> = on` line in the owner's ~/.config/<repo>/cronjobs, one
-#     `<job> = on|off` per line, the first such line naming the job counting. Without one
-#     the job is off, so a job runs only where it was switched on on purpose, machine by
-#     machine. make cron is that file's only reader; the jobs never read it;
-#   - when: the `schedule = <cron expression>` line of ~/.config/<repo>/<job>, the job's own
-#     settings file, when it holds one; otherwise the script's `# schedule:` line near its
-#     top, committed with the code it runs. Racecar's jobs declare none, since each repo runs
-#     them at its own time.
+#     switch = on                  (on or off; without `switch = on` the job is off)
+#     schedule = 40 * * * *        (when it runs; it stays here while the job is off)
+#     location = ~/.data/<repo>    (any other setting the job's own script reads)
 #
-#     # schedule: 40 * * * *        (scripts/cron/summary.sh)
-#     summary = on                  (~/.config/<repo>/cronjobs)
+# A setting belongs in that file when it is related to the cron task: the program that reads it
+# exists to be the task (snapshot.py, syncdata.py, a repo's own scripts/cron/ job). A setting of
+# an application the task only calls goes with that application, in
+# ~/.config/<repo>/<job>/settings, whose name and format are the job's own. make cron reads
+# `switch` and `schedule`; the job's own script reads the rest. Every job follows one rule:
 #
-#   - a job switched on that has no schedule, or whose script is missing or not executable,
-#     is off, with the reason in --list and a `# off:` line in the managed block; so is a job
-#     switched off, so the crontab itself says why an entry is absent. A job off only for
-#     want of an `on` line is said in --list alone, since nothing was written;
-#   - a cronjobs line naming no job, or whose value is not on or off, is a no-op: make cron
-#     goes on to the next line, so one bad line never stops the others;
-#   - a repo job named like a delivered one is skipped: racecar's job owns that name, its
-#     settings file and its switch;
-#   - a `# cron: on|off` line, the switch before cronjobs, is ignored, and --list says so.
-#
-# Comments in cronjobs are read as bash reads them: `#` at the start of a word begins one. A
-# line whose first non-space character is `#` is skipped, and `snapshot = off  # until June`
-# is `off`. The switches once sat in ~/.config/<repo>/config; with no cronjobs file, a
-# delivered job's switch line still there is an error naming the line to move.
+#   - a line whose first non-space character is `#` is a comment, and so is a `#` after a space
+#     or a tab, to the end of the line, as bash reads it: `switch = off  # until June` is `off`.
+#     An empty value is skipped, and a key's last value counts. lib/shared/_job_settings.py
+#     reads the file by the same rule;
+#   - make cron reads only the files named for a job. Any other file there (`mailjobs~`) is read
+#     by nothing and named in --list; a hidden file (`.swp`) is neither read nor named;
+#   - a job with no file, no `switch` line, or a switch that is not on is off, with the reason in
+#     --list. A switch written and not on, a job on with no schedule, and a script missing or not
+#     executable each also leave a `# off:` line in the managed block, so the crontab itself
+#     says why an entry is absent. No time is read from a script;
+#   - a repo job named like a delivered one is skipped: racecar's job owns that name and file;
+#   - a switch, time or setting anywhere else is read by nothing, and is named as stale, with
+#     the fix that moves it into the job's file, or deletes it. Those places: the flat
+#     ~/.config/<repo>/cronjobs file this folder replaced; the `<job> = on|off` lines of
+#     ~/.config/<repo>/config, where the switches sat before 0.212.0, and a script's `# cron:`
+#     line, both read by nothing since then, so they are only deleted; the whole
+#     ~/.config/<repo>/snapshot and syncdata files; and, for the time, the `schedule =` line of a
+#     repo job's ~/.config/<repo>/<job> file, then a script's `# schedule:` line. A schedule
+#     moves only where the job's file, or a place before it, holds none, so no fix overrides a
+#     value the owner set. Where the folder is new, the moves print as one `&&` chain behind the
+#     guard that makes it; where it exists, as lines to add or compare by hand, and an old
+#     snapshot or syncdata file is to be deleted only once the job's file holds each of its
+#     lines, value and all. A stale line changes nothing: the job stays as its file says;
+#   - while ~/.config/<repo>/cronjobs is still a file, every mode refuses (exit 1), leaves the
+#     crontab as it is, and prints the conversion: the chain moves the file aside only while it
+#     is a file, makes the folder and writes each job's switch and time into it, so a second
+#     paste stops before it appends anything.
 #
 # Writes only between its own markers, with a blank line before and after, and leaves every
 # other crontab line alone, so this is safe to run on a machine with unrelated jobs and
@@ -50,27 +62,49 @@ set -euo pipefail
 # racecar's `scripts/`), finds no `scripts/cron/` there, and installs none of the repo's
 # jobs with exit 0: `make cron` doing nothing, silently, everywhere. Outside a work tree there
 # is no repo to install for, and that is said rather than guessed.
+#
+# It is the repo's main checkout, the first entry of `git worktree list`, even when the script
+# runs in a linked worktree. Every name below comes from it: the block, the cronjobs and
+# settings files, and each job's path. Named after a worktree instead, a `make cron` there would
+# read another cronjobs file, write a second block that the repo's own run never removes, and
+# point it into a folder that is deleted with the worktree. The crontab runs the main
+# checkout's code. Asked of `git worktree list` and not of `--git-common-dir`, whose parent in
+# a submodule is `.git/modules/<name>`. A bare repo has no main checkout, and that is said.
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REPO=$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null) || {
+git -C "$HERE" rev-parse --show-toplevel >/dev/null 2>&1 || {
 	echo "install_cron: $HERE is not inside a git work tree; cannot tell which repo's scripts/cron/ to install" >&2
 	exit 1
 }
+worktrees=$(git -C "$HERE" worktree list --porcelain)
+REPO=$(printf '%s\n' "$worktrees" | sed -n '1s/^worktree //p')
+if [ "$(printf '%s\n' "$worktrees" | sed -n 2p)" = bare ]; then
+	echo "install_cron: $REPO is a bare repository; there is no main checkout to install from" >&2
+	exit 1
+fi
 CRON_DIR=$REPO/scripts/cron
 # Namespaced by repo so two governed checkouts on one machine own separate
 # blocks instead of silently overwriting each other's. Keyed on the directory
 # name because that is what an adopter sees in the crontab and can match back
 # to a tree.
 REPO_NAME=$(basename "$REPO")
-CRONJOBS="$HOME/.config/$REPO_NAME/cronjobs"
+CONFIG="$HOME/.config/$REPO_NAME"
+CRONJOBS="$CONFIG/cronjobs"
 BEGIN="# BEGIN $REPO_NAME jobs (managed by make cron from $CRONJOBS)"
 END="# END $REPO_NAME"
-# Where the switches sat before cronjobs; read only to name a line left behind.
-OLD_SWITCHES="$HOME/.config/$REPO_NAME/config"
-# racecar's delivered jobs, one entry each: name|settings file|delivered script.
+# The same folder as the owner types it, in a printed fix.
+TILDE='~'
+SHOWN="$TILDE/.config/$REPO_NAME"
+# Where the switches sat before cronjobs; read only to name a line left behind as stale.
+OLD_SWITCHES="$CONFIG/config"
+# racecar's delivered jobs, one entry each: name|delivered script.
 DELIVERED=(
-	"snapshot|$HOME/.config/$REPO_NAME/snapshot|$REPO/.racecar/scripts/cron/snapshot.sh"
-	"syncdata|$HOME/.config/$REPO_NAME/syncdata|$REPO/.racecar/scripts/cron/syncdata.sh"
+	"snapshot|$REPO/.racecar/scripts/cron/snapshot.sh"
+	"syncdata|$REPO/.racecar/scripts/cron/syncdata.sh"
 )
+FOLDER="cronjobs became a folder"
+# The layout before the folder: cronjobs a file, one `<job> = on|off` per line.
+flat=""
+[ -f "$CRONJOBS" ] && flat=1
 
 mode=${1:-apply}
 
@@ -80,13 +114,13 @@ trim() {
 	printf '%s' "${s%"${s##*[![:space:]]}"}"
 }
 
-# The switch for job $1 in $CRONJOBS, as `<line number> <value>`: the first line naming the
-# job whose value is on or off. Nothing when the file or such a line is absent; a line with
-# any other value is a no-op. The line format is `key = value`, split at the first `=`,
-# after the comment is cut: `#` at the start of the line, or after a space, to its end.
-switch() {
+# Every `key = value` line of file $1, one `<line number> <key> <value>` per line, after the
+# comment is cut: `#` as the first non-space character, or after a space or a tab, to the end.
+# Split at the first `=`; a line with no key or no value is skipped. Nothing when the file is
+# absent.
+pairs() {
 	local line key value n=0
-	[ -f "$CRONJOBS" ] || return 0
+	[ -f "$1" ] || return 0
 	while IFS= read -r line || [ -n "$line" ]; do
 		n=$((n + 1))
 		line=$(trim "$line")
@@ -95,35 +129,41 @@ switch() {
 		case "$line" in *=*) ;; *) continue ;; esac
 		key=$(trim "${line%%=*}")
 		value=$(trim "${line#*=}")
-		if [ "$key" = "$1" ] && { [ "$value" = on ] || [ "$value" = off ]; }; then
-			printf '%s %s' "$n" "$value"
-			return 0
+		if [ -n "$key" ] && [ -n "$value" ]; then
+			printf '%s %s %s\n' "$n" "$key" "$value"
 		fi
-	done <"$CRONJOBS"
+	done <"$1"
+}
+
+# The last value file $1 gives key $2, as `<line number> <value>`: a job file's rule.
+last_value() {
+	local n key value found=""
+	while read -r n key value; do
+		[ "$key" = "$2" ] && found="$n $value"
+	done < <(pairs "$1")
+	printf '%s' "$found"
+}
+
+# Every on or off value file $1 gives key $2, one `<line number> <value>` per line: the old
+# layouts' lines, the flat cronjobs file's and the old config's, where the first one counted.
+switch_lines() {
+	local n key value
+	while read -r n key value; do
+		if [ "$key" = "$2" ] && { [ "$value" = on ] || [ "$value" = off ]; }; then
+			printf '%s %s\n' "$n" "$value"
+		fi
+	done < <(pairs "$1")
 }
 
 # Read a `# key: value` declaration from the header. Header-only on purpose:
 # scanning the whole file would match any line that merely talks about cron.
-decl() { sed -n "1,40p" "$1" | sed -n "s/^# *$2: *//p" | head -1; }
+decl() { sed -n "1,40p" "$1" | sed -n "s/^# *$2: *//p" | head -1 | sed 's/[[:space:]]*$//'; }
 
-# Switch lines left in the old file, with no cronjobs file to hold them, are moved by hand.
-if [ ! -f "$CRONJOBS" ] && [ -f "$OLD_SWITCHES" ]; then
-	left=""
-	for entry in "${DELIVERED[@]}"; do
-		job=${entry%%|*}
-		while IFS=: read -r n _; do
-			left+="  $OLD_SWITCHES:$n: $job"$'\n'
-		done < <(grep -n -E "^[[:space:]]*$job[[:space:]]*=" "$OLD_SWITCHES" || true)
-	done
-	if [ -n "$left" ]; then
-		echo "error: the on/off switches now live in $CRONJOBS; move these lines there:" >&2
-		printf '%s' "$left" >&2
-		exit 1
-	fi
-fi
+# The line number of that declaration, for naming it.
+decl_line() { sed -n "1,40{/^# *$2: */=;}" "$1" | head -1; }
 
-# Every job, one entry each, as DELIVERED holds them: name|settings file|script. The repo's
-# own come first, every file in scripts/cron/ but notes (*.md).
+# Every job, one entry each, as DELIVERED holds them: name|script. The repo's own come first,
+# every file in scripts/cron/ but notes (*.md).
 listing=""
 jobs=()
 for f in "$CRON_DIR"/*; do
@@ -139,46 +179,203 @@ for f in "$CRON_DIR"/*; do
 		listing+=$(printf '  %-28s %s\n' "$name" "skipped  (racecar's $job job owns the name)")$'\n'
 		continue
 	fi
-	jobs+=("$job|$HOME/.config/$REPO_NAME/$job|$f")
+	jobs+=("$job|$f")
 done
 jobs+=("${DELIVERED[@]}")
 
+# What is read by nothing: one `stale:` line each, the moves into a job's file, and what to
+# delete once they are made. Where the folder is new (cronjobs a file, or absent), each move is
+# an append printed in one `&&` chain behind the guard that makes the folder, so every append
+# goes to a new file and a second paste stops at the guard. Where the folder exists, each move
+# is a line the owner adds by hand: an append to a file the owner wrote is never printed.
+stales=""
+chain=()
+adds=()
+compares=()
+deletes=()
+fresh=""
+[ -d "$CRONJOBS" ] || fresh=1
+stale() { stales+="stale: $1 is read by nothing since $2"$'\n'; }
+
+# $1 as one single-quoted word for a pasted line: each `'` in it becomes `'\''`.
+SQ="'"
+quote() { printf "'%s'" "${1//$SQ/$SQ\\$SQ$SQ}"; }
+
+# Move key $1 = value $2 into the job file the owner types as $shown (stale_places' local).
+move() {
+	if [ -n "$fresh" ]; then
+		chain+=("printf '%s\n' $(quote "$1 = $2") >> $shown")
+	else
+		adds+=("$(quote "$1 = $2") to $shown")
+	fi
+}
+
+# The line numbers at which file $1 gives key $2, joined by commas.
+key_lines() {
+	local n key value at=""
+	while read -r n key value; do
+		[ "$key" = "$2" ] && at+="${at:+,}$n"
+	done < <(pairs "$1")
+	printf '%s' "$at"
+}
+
+# Whether file $1 has a line giving key $2 the value $3.
+has_pair() {
+	local n key value
+	while read -r n key value; do
+		[ "$key" = "$2" ] && [ "$value" = "$3" ] && return 0
+	done < <(pairs "$1")
+	return 1
+}
+
+# Job $1, whose script is $2: name each place that still holds its switch, time or settings,
+# with the fix that moves it. A switch moves only from the flat cronjobs file, the one place it
+# was read from; a switch in the old config or a `# cron:` line was read by nothing, so the job
+# is off, and moving it would switch the job on: it is named, and only deleted. A schedule
+# moves only where neither the job's file nor a place before it holds one.
+stale_places() {
+	local job=$1 script=$2 file="$CRONJOBS/$1" shown="$SHOWN/cronjobs/$1" old="$CONFIG/$1"
+	local have_schedule="" n value line key at moved
+	if [ -n "$flat" ]; then
+		read -r n value <<<"$(switch_lines "$CRONJOBS" "$job" | head -1)" || true
+		if [ -n "$value" ]; then
+			stale "$CRONJOBS:$n: $job = $value" "$FOLDER"
+			move switch "$value"
+		fi
+	else
+		[ -z "$(last_value "$file" schedule)" ] || have_schedule=1
+	fi
+	while read -r n value; do
+		[ -n "$value" ] || continue
+		stale "$OLD_SWITCHES:$n: $job = $value" "0.212.0"
+		deletes+=("line $n of $OLD_SWITCHES")
+	done < <(switch_lines "$OLD_SWITCHES" "$job")
+	value=""
+	[ ! -f "$script" ] || value=$(decl "$script" cron)
+	if [ "$value" = on ] || [ "$value" = off ]; then
+		line=$(decl_line "$script" cron)
+		stale "$script:$line: # cron: $value" "0.212.0"
+		deletes+=("line $line of $script")
+	fi
+	case " ${DELIVERED[*]} " in
+	*" $job|"*)
+		# racecar's job: its whole old settings file is read by nothing.
+		if [ -f "$old" ]; then
+			stale "$old" "$FOLDER"
+			moved=1
+			if [ -n "$fresh" ]; then
+				chain+=("cat $SHOWN/$job >> $shown")
+			else
+				# Each line the job's file does not already hold, value and all, is named;
+				# the old file is to be deleted only once it holds every one.
+				while read -r n key value; do
+					has_pair "$file" "$key" "$value" && continue
+					moved=""
+					at=$(key_lines "$file" "$key")
+					if [ -z "$at" ]; then
+						adds+=("line $n of $old ($key) to $shown")
+					else
+						compares+=("line $n of $old and line $at of $shown set $key to other values: keep what you want in $shown")
+					fi
+				done < <(pairs "$old")
+			fi
+			[ -z "$(last_value "$old" schedule)" ] || have_schedule=1
+			[ -z "$moved" ] || deletes+=("$old")
+		fi
+		;;
+	*)
+		read -r n value <<<"$(last_value "$old" schedule)" || true
+		if [ -n "$value" ]; then
+			stale "$old:$n: schedule = $value" "$FOLDER"
+			[ -n "$have_schedule" ] || move schedule "$value"
+			have_schedule=1
+			deletes+=("each schedule line of $old")
+		fi
+		;;
+	esac
+	value=""
+	[ ! -f "$script" ] || value=$(decl "$script" schedule)
+	if [ -n "$value" ]; then
+		line=$(decl_line "$script" schedule)
+		stale "$script:$line: # schedule: $value" "$FOLDER"
+		[ -n "$have_schedule" ] || move schedule "$value"
+		deletes+=("line $line of $script, once every machine that runs $job holds its schedule")
+	fi
+}
+
+for entry in "${jobs[@]}"; do
+	IFS='|' read -r job script <<<"$entry"
+	stale_places "$job" "$script"
+done
+
+# The guard that makes the new folder: it moves the flat file aside only while it is a file.
+if [ -n "$flat" ]; then
+	aside="$SHOWN/cronjobs.flat"
+	chain=("[ -f $SHOWN/cronjobs ]"
+		"{ [ ! -e $aside ] || { echo $(quote "install_cron: $aside exists; move it away, then paste again") >&2; false; }; }"
+		"mv -n $SHOWN/cronjobs $aside" "mkdir $SHOWN/cronjobs" "${chain[@]}")
+	deletes+=("$SHOWN/cronjobs.flat, once make cron-list lists each job as you want")
+elif [ "${#chain[@]}" -gt 0 ]; then
+	chain=("mkdir -p $SHOWN" "mkdir $SHOWN/cronjobs" "${chain[@]}")
+fi
+
+if [ -n "$flat" ]; then
+	echo "install_cron: $CRONJOBS is a file; it is now a folder, one file per job. Crontab not modified."
+fi
+if [ -n "$stales" ] || [ -n "$flat" ]; then
+	printf '%s' "$stales"
+	if [ "${#chain[@]}" -gt 0 ]; then
+		echo "fix, then make cron-list:"
+		fix=${chain[0]}
+		for step in "${chain[@]:1}"; do
+			fix+=" && $step"
+		done
+		printf '  %s\n' "$fix"
+	fi
+	if [ "${#adds[@]}" -gt 0 ]; then
+		echo "then add:"
+		printf '  - %s\n' "${adds[@]}"
+	fi
+	if [ "${#compares[@]}" -gt 0 ]; then
+		echo "then compare:"
+		printf '  - %s\n' "${compares[@]}"
+	fi
+	if [ "${#deletes[@]}" -gt 0 ]; then
+		echo "then delete:"
+		printf '  - %s\n' "${deletes[@]}"
+	fi
+	echo
+fi
+[ -z "$flat" ] || exit 1
+
 # Job $name is off for reason $1; a second argument also writes a `# off:` line to the block.
 off() {
-	listing+=$(printf '  %-28s %s\n' "$name" "off  ($1$note)")$'\n'
+	listing+=$(printf '  %-28s %s\n' "$name" "off  ($1)")$'\n'
 	[ -z "${2:-}" ] || offs+="# off: $name ($1)"$'\n'
 }
 
 rows=()
 offs=""
 for entry in "${jobs[@]}"; do
-	IFS='|' read -r job settings script <<<"$entry"
+	IFS='|' read -r job script <<<"$entry"
 	name=$(basename "$script")
-	note=""
-	if [ -f "$script" ] && [ -n "$(decl "$script" cron)" ]; then
-		note="; its '# cron:' line is ignored"
+	file="$CRONJOBS/$job"
+	if [ ! -f "$file" ]; then
+		off "no $file"
+		continue
 	fi
-	read -r at state <<<"$(switch "$job")" || true
-	if [ "$state" = off ]; then
-		off "$job = off at $CRONJOBS:$at" block
+	read -r at state <<<"$(last_value "$file" switch)" || true
+	if [ -z "$state" ]; then
+		off "no 'switch = on' in $file"
 		continue
 	fi
 	if [ "$state" != on ]; then
-		off "no '$job = on' in $CRONJOBS"
+		off "switch = $state at $file:$at" block
 		continue
 	fi
-	# The last non-empty `schedule =` value wins, the rule of lib/shared/_job_settings.py.
-	sched=""
-	from="from $settings"
-	if [ -f "$settings" ]; then
-		sched=$(sed -n 's/^[[:space:]]*schedule[[:space:]]*=[[:space:]]*//p' "$settings" | sed 's/[[:space:]]*$//' | sed -n '/./p' | tail -1)
-	fi
-	if [ -z "$sched" ] && [ -f "$script" ]; then
-		sched=$(decl "$script" schedule)
-		from="from its '# schedule:' line"
-	fi
+	read -r _ sched <<<"$(last_value "$file" schedule)" || true
 	if [ -z "$sched" ]; then
-		off "no schedule in $settings or a '# schedule:' line in $name" block
+		off "no schedule in $file" block
 		continue
 	fi
 	if [ ! -x "$script" ]; then
@@ -186,7 +383,20 @@ for entry in "${jobs[@]}"; do
 		continue
 	fi
 	rows+=("$sched $script")
-	listing+=$(printf '  %-28s %s\n' "$name" "on   $sched ($from$note)")$'\n'
+	listing+=$(printf '  %-28s %s\n' "$name" "on   $sched (from $file)")$'\n'
+done
+
+# A file in cronjobs/ that names no job is read by nothing, and named.
+for f in "$CRONJOBS"/*; do
+	[ -e "$f" ] || continue
+	stray=$(basename "$f")
+	known=""
+	for entry in "${jobs[@]}"; do
+		[ "${entry%%|*}" = "$stray" ] && known=1
+	done
+	if [ -z "$known" ]; then
+		listing+=$(printf '  %-28s %s\n' "cronjobs/$stray" "ignored  (no job is named $stray)")$'\n'
+	fi
 done
 
 if [ "$mode" = "--list" ]; then
@@ -200,7 +410,23 @@ for r in "${rows[@]:-}"; do
 done
 block+=$offs$END
 
-current=$(crontab -l 2>/dev/null || true)
+# `crontab -l` fails both when the user has no crontab and when it cannot read the one there.
+# Only the first is an empty crontab: read as empty, any other failure would write a table that
+# drops every line this script does not own. So only "no crontab for <user>" reads as empty, as
+# cronie and Debian's cron word it and as macOS and BSD do after "crontab: ", and anything else
+# leaves the crontab alone.
+read_err=$(mktemp)
+trap 'rm -f "$read_err"' EXIT
+if ! current=$(LC_ALL=C crontab -l 2>"$read_err"); then
+	case "$(cat "$read_err")" in
+	"no crontab for "* | "crontab: no crontab for "*) current="" ;;
+	*)
+		echo "error: crontab -l failed without saying there is no crontab; crontab not modified" >&2
+		sed 's/^/  /' "$read_err" >&2
+		exit 1
+		;;
+	esac
+fi
 # Strip every earlier block of this repo, keeping every other line in order: a line that is
 # `# BEGIN <repo>` or starts `# BEGIN <repo> `, through `# END <repo>` or `# END <repo> jobs`.
 # That takes this block from any earlier run, the block racecar wrote under its old marker,
