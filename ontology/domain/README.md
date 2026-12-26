@@ -1,5 +1,6 @@
 ---
 name: domain
+meta: v2
 summary: "every record type wicket stores in its mail root, and the records its verbs return: meaning, fields and key"
 pnode: [../../README.md]
 bearing: contract
