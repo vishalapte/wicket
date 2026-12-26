@@ -98,7 +98,9 @@ one CLI, not separate dotted modules: the `wicket` console script and `python
 list. Of the five owner-authored maps below, four are edited through three **nouns**,
 each its own module: `python -m wicket.alias <list|create|update|delete>`,
 `python -m wicket.store <list|create|delete>` and `python -m wicket.exclude
-<list|create|delete>`; `excluded-senders.json` is edited by hand. A fourth noun,
+<list|create|delete>`; `excluded-senders.json` is edited by hand. The `wicket`
+command reaches every noun too: `wicket <noun> ...` is `python -m wicket.<noun>
+...`. A fourth noun,
 `python -m wicket.halt <list|set|clear>`, operates the HALT (below), a fifth,
 `python -m wicket.account <list|create|delete>`, an account's folder in
 `~/.config/wicket/accounts`, and a sixth, `python -m wicket.summary refresh`, rewrites

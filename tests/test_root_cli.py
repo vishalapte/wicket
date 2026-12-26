@@ -101,3 +101,29 @@ def test_version_prints_the_logs_version(
         cli.main(["--version"])
     assert done.value.code == 0
     assert capsys.readouterr().out == "wicket 1.2.3\n"
+
+
+def test_the_wicket_command_hands_each_noun_its_own_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`wicket <noun> ...` runs that noun's `main` with the rest, for every noun listed."""
+    import importlib  # pylint: disable=import-outside-toplevel
+
+    seen: dict[str, list[str]] = {}
+    for name, _ in cli.commands():
+        noun = importlib.import_module(f"wicket.{name}.__main__")
+
+        def record(argv: list[str], name: str = name) -> int:
+            seen[name] = argv
+            return 7
+
+        monkeypatch.setattr(noun, "main", record)
+    for name, _ in cli.commands():
+        assert cli.main([name, "list", "--json"]) == 7
+    assert seen == {name: ["list", "--json"] for name, _ in cli.commands()}
+
+
+# racecar: pins-existing no verb is named as a noun today; the noun hand-off now relies on it
+def test_no_root_verb_shares_a_nouns_name() -> None:
+    """The noun hand-off reads a first word as a noun, so no verb may be spelled as one."""
+    assert not set(api.VERBS) & {name for name, _ in cli.commands()}

@@ -32,6 +32,7 @@ them, runnable as printed.
 from __future__ import annotations
 
 import argparse
+import importlib
 import signal
 import sys
 from pathlib import Path
@@ -628,7 +629,16 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run one verb; with none, list the nouns and the verbs."""
+    """Run one verb; with none, list the nouns and the verbs.
+
+    A first word that names a noun in `commands()` hands the rest to that noun's own `main`,
+    so the installed `wicket` command reaches every noun as `python -m wicket.<noun>` does:
+    `wicket cron list` is `python -m wicket.cron list`. No root verb shares a noun's name.
+    """
+    words = sys.argv[1:] if argv is None else list(argv)
+    if words and words[0] in dict(commands()):
+        noun = importlib.import_module(f"wicket.{words[0]}.__main__")
+        return int(noun.main(words[1:]))
     # Streaming output (`report`, in particular) should let a closed downstream
     # pipe (`| head`) end the process quietly via SIGPIPE rather than raising a
     # BrokenPipeError traceback.
@@ -638,7 +648,11 @@ def main(argv: list[str] | None = None) -> int:
     # every event to wicket.log (`log.configure_logging`).
     configure_logging()
     return run(
-        parser(), argv, refusal=ApiError, error=plaintext.error, listing=_print_commands
+        parser(),
+        words,
+        refusal=ApiError,
+        error=plaintext.error,
+        listing=_print_commands,
     )
 
 
