@@ -32,6 +32,7 @@ from __future__ import annotations
 import base64
 import binascii
 import email
+import email.errors
 import email.header
 import email.message
 import email.parser
@@ -102,11 +103,26 @@ def _raw_text(value: str) -> str:
 
 
 class _Policy(email.policy.EmailPolicy):
-    """``email.policy.default``, but a header its parser raises on reads as written."""
+    """The default policy, but a header it raises on or flags broken reads as written.
+
+    A header reads decoded only when the parser neither raises on it nor flags it broken
+    (``InvalidHeaderDefect``). A flagged header's parsed value is the parser's repair of it
+    (``Cc: "`` parses as ``<>``), so it reads as written, the same on every Python: some
+    versions raise where later ones repair and flag. This reads a header; it never
+    changes the message, whose bytes wicket stores as they came.
+    """
 
     def header_fetch_parse(self, name: str, value: str) -> str:
-        parsed = or_else(None, super().header_fetch_parse, name, value)
-        return _raw_text(value) if parsed is None else parsed
+        parsed: str | None = or_else(None, super().header_fetch_parse, name, value)
+        if parsed is None or _flagged_broken(parsed):
+            return _raw_text(value)
+        return parsed
+
+
+def _flagged_broken(parsed: object) -> bool:
+    """Whether the parser marked a header it parsed as broken (``InvalidHeaderDefect``)."""
+    defects = getattr(parsed, "defects", ())
+    return any(isinstance(d, email.errors.InvalidHeaderDefect) for d in defects)
 
 
 _POLICY = _Policy()
@@ -115,8 +131,8 @@ _POLICY = _Policy()
 def parse_message(raw: bytes) -> email.message.Message:
     """A message, or a header block, as every verb reads it; it never raises.
 
-    ``email.policy.default`` decodes each header; one it cannot parse reads as written
-    (`_Policy`). A message whose parts cannot be parsed (nested too deep) is its headers
+    ``email.policy.default`` decodes each header; one it raises on or flags broken reads
+    as written (`_Policy`). A message whose parts cannot be parsed (nested too deep) is its headers
     alone.
     """
     whole = or_else(None, email.message_from_bytes, raw, policy=_POLICY)

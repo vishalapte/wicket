@@ -20,7 +20,7 @@ import pytest
 
 from tests.conftest import ME
 from wicket.manifest import load_store, message_files
-from wicket.message import attachment_names, parse_message
+from wicket.message import attachment_names, parse_message, sender_address
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
 from wicket.root.lib.catalog import _attachments, _finalize_record
@@ -224,9 +224,26 @@ def test_a_header_that_parses_reads_as_the_default_policy_reads_it() -> None:
 
 def test_a_header_that_does_not_parse_reads_as_written() -> None:
     raw = b'Cc: "\r\n caf\xc3\xa9 \xff\r\nSubject: s\r\n\r\nbody\r\n'
-    with pytest.raises(IndexError):
-        email.message_from_bytes(b'Cc: "\r\n\r\n', policy=email.policy.default).get(
-            "Cc"
-        )
     assert parse_message(b'Cc: "\r\n\r\n')["Cc"] == '"'
     assert "\udcff" not in str(parse_message(raw)["Cc"])
+
+
+@pytest.mark.parametrize(
+    ("header", "written", "address"),
+    [
+        (b"From: <a@example.com", "<a@example.com", "a@example.com"),
+        (b"From: group:;x", "group:;x", ""),
+        (
+            b"From: =?utf-8?q?Caf=C3=A9?=<a@example.com>",
+            "=?utf-8?q?Caf=C3=A9?=<a@example.com>",
+            "a@example.com",
+        ),
+    ],
+)
+def test_a_header_the_parser_flags_broken_reads_as_written(
+    header: bytes, written: str, address: str
+) -> None:
+    # Python reads each without raising, repairs it and flags InvalidHeaderDefect.
+    value = parse_message(header + b"\r\n\r\n")["From"]
+    assert str(value) == written
+    assert sender_address(value) == address

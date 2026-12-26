@@ -377,8 +377,9 @@ named `x.eml`, a broken link) is skipped: it is not filed, keeps its place, and 
 summary with the reason. The rest is filed, and the run exits 2 (`unreadable_file`).
 `ingest --staged` does the same: an unreadable staged file stays in `staging/`, and every run
 that reads it exits 2 until it is fixed or moved. A malformed message is no such file:
-`catalog`, `fetch` and `ingest` read a header they cannot parse as plain text, or as empty, and
-the message is filed; each header they could not parse is logged (`wicket.caught`).
+`catalog`, `fetch` and `ingest` read a header the parser raises on, or flags broken, as
+written (plain text), or as empty, and the message is filed; each header it raised on is logged
+(`wicket.caught`). This reads the header; the stored `.eml` is never changed.
 
 | Flag | Meaning |
 |---|---|
