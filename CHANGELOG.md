@@ -10,6 +10,30 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.29.0 - 2026-12-26
+
+### Added
+
+- feat(mailjobs): let a package switch itself off in its settings (`576f08c`)
+
+### Changed
+
+- chore(mailjobs): run hourly at :30, after the :00 fetch (`c6fac0c`)
+- chore: sync racecar cbf7ab8c (`cad4f61`)
+- chore: sync racecar 2a0b6172 (`438c2bb`)
+- chore: sync racecar 0.213.0 (`eb934c5`)
+- chore(cron): delete the # schedule: lines the cronjobs files replaced (`6c7a423`)
+
+### Fixed
+
+- fix(message): read a header Python flags broken as written (`b5e4aaa`)
+
+### Documentation
+
+- docs(ontology): name meta-ontology v2 in each ontology root (`fed6ba1`)
+- docs(cron): name each job's own file under ~/.config/wicket/cronjobs (`cda7b8d`)
+- docs(agents): let an agent commit (`cab95d9`)
+
 ## 0.28.0 - 2026-12-24
 
 ### Added
