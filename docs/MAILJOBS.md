@@ -87,8 +87,7 @@ What a package controls:
 that `make cron` reads, racecar's `snapshot` and `syncdata` among them.
 `~/.config/wicket/config` and `~/.config/wicket/defaults` are no longer read by anything;
 delete them. The `mailjobs` job runs at the `schedule =` line of
-`~/.config/wicket/cronjobs/mailjobs`; the `# schedule:` line of `scripts/cron/mailjobs.sh` is
-read only by the cronjobs conversion and is deleted after it.
+`~/.config/wicket/cronjobs/mailjobs`.
 
 A package's `~/.config/<app>/mailjobs/` is a folder, like wicket's own. wicket reads one file
 in it, `handlers.json`: a JSON list of strings, each the full path of one rows file, read in

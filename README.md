@@ -407,8 +407,7 @@ Each job is one script in `scripts/cron/`, in the form meridian's jobs take. On 
 every job has one file of its own, `~/.config/wicket/cronjobs/<job>`, one `key = value` per
 line: `switch = on` (anything else, or no file, is off), `schedule = <cron time>`, and any
 setting the job's own script reads. `make cron` (racecar's `install_cron.sh`) writes a
-crontab line for each job switched on, at its `schedule =` time. A script's `# schedule:`
-header is read only by the cronjobs conversion and is deleted after it.
+crontab line for each job switched on, at its `schedule =` time.
 `make cron-list` prints each job, on or off and why. Every job
 appends its output to `~/.local/state/wicket/cron.log` and exits non-zero when it failed; no
 job sends mail.

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# schedule: 0 * * * *
 #
 # Every hour: fetch the last two days of every account, file what it got
 # (scripts/fetch_accounts.sh --last 2d), then rewrite every summary.txt.
 # `make cron` (racecar's install_cron.sh) schedules it only when
-# ~/.config/wicket/cronjobs/fetch_last2d holds `switch = on`, at its `schedule =` time. The
-# `# schedule:` line above is read only by the cronjobs conversion and is deleted after it.
+# ~/.config/wicket/cronjobs/fetch_last2d holds `switch = on`, at its `schedule =` time.
 # Output is appended to ~/.local/state/wicket/cron.log. A
 # failed run exits non-zero; unlike meridian's jobs it sends no email, since wicket never
 # gains a send capability.

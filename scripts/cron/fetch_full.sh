@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# schedule: 30 7 * * *
 #
 # Every day at 07:30: fetch every account whole, file what it got
 # (scripts/fetch_accounts.sh), then rewrite every summary.txt.
 # `make cron` (racecar's install_cron.sh) schedules it only when
-# ~/.config/wicket/cronjobs/fetch_full holds `switch = on`, at its `schedule =` time. The
-# `# schedule:` line above is read only by the cronjobs conversion and is deleted after it.
+# ~/.config/wicket/cronjobs/fetch_full holds `switch = on`, at its `schedule =` time.
 # Output is appended to ~/.local/state/wicket/cron.log. A
 # failed run exits non-zero; unlike meridian's jobs it sends no email, since wicket never
 # gains a send capability.
