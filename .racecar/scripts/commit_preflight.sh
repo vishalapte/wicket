@@ -32,7 +32,8 @@ pf_clone() {
   # scratch dir. Sets PF_CLONE. A clone has its own branches and tags, so nothing done in it
   # reaches the repo until the caller fetches from it; its remote still fetches but cannot
   # push. Git does not carry untracked environments, so the root's venv and every
-  # `.collections` dir (an Ansible collection cache) are linked in at the same paths.
+  # `.collections` dir (an Ansible collection cache) are linked in at the same paths, each
+  # excluded in the clone by `pf_link`.
   local root="$1" base="$2" branch="$3" scratch="$4" v c rel
   PF_CLONE="$scratch/clone"
   git clone -q --local --no-checkout "$root" "$PF_CLONE"
@@ -53,15 +54,25 @@ pf_clone() {
   # the main checkout's .git but none of its untracked environment.
   for src in "$root" "$(dirname "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)")"; do
     v=$(pf_find_venv "$src")
-    [ -z "$v" ] || [ -e "$PF_CLONE/$v" ] || ln -s "$src/$v" "$PF_CLONE/$v"
+    [ -z "$v" ] || [ -e "$PF_CLONE/$v" ] || pf_link "$src/$v" "$v"
     while IFS= read -r c; do
       rel=${c#"$src"/}
-      [ -e "$PF_CLONE/$rel" ] || { mkdir -p "$PF_CLONE/$(dirname "$rel")"; ln -s "$c" "$PF_CLONE/$rel"; }
+      [ -e "$PF_CLONE/$rel" ] || pf_link "$c" "$rel"
     done < <(find "$src" -maxdepth 3 -name .collections -not -path "*/.git/*" -prune 2>/dev/null)
   done
   pf_import_path
   pf_submodules "$root"
   return 0
+}
+
+pf_link() {
+  # $1 = what to link, $2 = its path in the clone, relative. Links it, and writes that path in
+  # the clone's own `.git/info/exclude`, so the link never counts as untracked: a pass record
+  # is keyed only on a clean clone. The repo's .gitignore may not cover it (`.venv/` matches
+  # a directory, never a link), and a clone does not copy the repo's exclude file.
+  mkdir -p "$PF_CLONE/$(dirname "$2")" "$PF_CLONE/.git/info"
+  ln -s "$1" "$PF_CLONE/$2"
+  printf '/%s\n' "$2" >>"$PF_CLONE/.git/info/exclude"
 }
 
 pf_submodules() {
