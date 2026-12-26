@@ -8,9 +8,10 @@
 # (python -m wicket.mailjobs run --last 2d --apply; docs/MAILJOBS.md). wicket keeps no
 # record of what it handed out, so each match reaches its handler on every run whose
 # window covers its filing time, so every handler must be idempotent.
-# `make cron` schedules it only when `mailjobs = on` in ~/.config/wicket/cronjobs
-# (racecar's install_cron.sh), at the schedule above: ~/.config/wicket/mailjobs is a folder,
-# so it holds no `schedule =` override. wicket's stdout goes to /dev/null, since a run's
+# `make cron` (racecar's install_cron.sh) schedules it only when
+# ~/.config/wicket/cronjobs/mailjobs holds `switch = on`, at its `schedule =` time. The
+# `# schedule:` line above is read only by the cronjobs conversion and is deleted after it.
+# wicket's stdout goes to /dev/null, since a run's
 # text names the messages it matched; its stderr is appended to
 # ~/.local/state/wicket/cron.log. A failed run exits non-zero; it sends no email, since
 # wicket never gains a send capability.

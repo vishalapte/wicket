@@ -26,5 +26,6 @@ include racecar.mk
 # Otherwise stdlib-only with shape=src; racecar.mk's detected defaults
 # (SRC=src, LIB_PYPROJECT=pyproject.toml) are exactly right.
 
-# racecar's `make cron` schedules each job in scripts/cron/ at its `# schedule:` line, only
-# where the owner's ~/.config/wicket/cronjobs says `<job> = on`, so installing starts nothing.
+# racecar's `make cron` schedules each job in scripts/cron/ only where the owner's
+# ~/.config/wicket/cronjobs/<job> holds `switch = on`, at its `schedule =` time, so
+# installing starts nothing.

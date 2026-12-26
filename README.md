@@ -403,10 +403,12 @@ set right by the next.
 
 ### Scheduled jobs
 
-Each job is one script in `scripts/cron/`, its schedule in its `# schedule:` header, in the
-form meridian's jobs take. `make cron` (racecar's `install_cron.sh`) writes a crontab line
-for each job switched on in `~/.config/wicket/cronjobs` (`<job> = on`; anything else is
-off); a `schedule =` line in `~/.config/wicket/<job>` overrides the header on one machine.
+Each job is one script in `scripts/cron/`, in the form meridian's jobs take. On each machine
+every job has one file of its own, `~/.config/wicket/cronjobs/<job>`, one `key = value` per
+line: `switch = on` (anything else, or no file, is off), `schedule = <cron time>`, and any
+setting the job's own script reads. `make cron` (racecar's `install_cron.sh`) writes a
+crontab line for each job switched on, at its `schedule =` time. A script's `# schedule:`
+header is read only by the cronjobs conversion and is deleted after it.
 `make cron-list` prints each job, on or off and why. Every job
 appends its output to `~/.local/state/wicket/cron.log` and exits non-zero when it failed; no
 job sends mail.
@@ -424,9 +426,9 @@ runs `fetch --non-interactive` with its arguments and `ingest --staged`, logging
 and `cron.exit` to `wicket.log`; one account's failure does not stop the next.
 
 The snapshot is racecar's job, delivered identical to every repo and not in `scripts/cron/`.
-`make cron` schedules it from `~/.config/wicket/snapshot`: its `schedule = <cron expression>`
-line, and one `location = <folder>` line per folder to commit (here, the mail root). With no
-such file it is not scheduled. A location that is missing, or an empty mount point (a locked
+`make cron` schedules it from `~/.config/wicket/cronjobs/snapshot`: `switch = on`, its
+`schedule = <cron time>` line, and one `location = <folder>` line per folder to commit (here,
+the mail root). With no such file it is not scheduled. A location that is missing, or an empty mount point (a locked
 vault), fails and is never created. It keeps one commit per day by amending its own commit for today (marked by the trailer
 `Snapshot: hourly`); it never rewrites a commit you made or one a remote holds, and refuses
 mid-merge or on a detached HEAD. The mail root's `.gitignore` keeps every `.eml`, and each
@@ -435,11 +437,12 @@ store's `manifest/.lock`, out of git.
 ## Settings
 
 wicket reads its settings from environment variables, the account folders under
-`~/.config/wicket/accounts`, and five owner-authored maps at the mail root. Besides
-`accounts/` and `mailjobs/` (which holds `settings.json`, [`docs/MAILJOBS.md`](docs/MAILJOBS.md)),
-`~/.config/wicket` holds files only: `cronjobs` (which job `make cron` schedules), and
-racecar's `snapshot` and `syncdata`. `~/.config/wicket/config` and `~/.config/wicket/defaults`
-are no longer read by anything.
+`~/.config/wicket/accounts`, and five owner-authored maps at the mail root. `~/.config/wicket`
+holds folders: `accounts/`, `mailjobs/` (which holds `settings.json`,
+[`docs/MAILJOBS.md`](docs/MAILJOBS.md)) and `cronjobs/`, one file per job that `make cron`
+reads, racecar's `snapshot` and `syncdata` among them. `~/.config/wicket/config`,
+`~/.config/wicket/defaults`, and the flat `cronjobs`, `snapshot` and `syncdata` files the
+`cronjobs/` folder replaced, are no longer read by anything.
 [`defaults.json`](defaults.json) holds wicket's default environment, one variable per
 key. `./install` writes it into `~/.claude/settings.json` "env", so a Claude Code session
 runs wicket with it:
