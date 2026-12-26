@@ -139,6 +139,27 @@ def test_only_y_or_yes_at_the_prompt_is_a_yes_and_ctrl_d_is_a_no(
     assert plaintext.ask("Create the store x?") is yes
 
 
+def test_ctrl_d_at_the_password_prompt_refuses_and_saves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EOF at either prompt is no credentials given: `NoCredentials` for every caller
+    (init, catalog, fetch), never a traceback, and no file is written."""
+    target = tmp_path / "gmail" / ACCOUNT / "imap.json"
+    target.parent.mkdir(parents=True)
+    link = tmp_path / "wicket" / "accounts" / ACCOUNT / "imap.json"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(target)
+
+    def eof(_prompt: str = "") -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", eof)
+    monkeypatch.setattr("getpass.getpass", eof)
+    with pytest.raises(auth.NoCredentials, match="aborted"):
+        auth.load_credentials(link, interactive=True)
+    assert not target.exists()
+
+
 def _job_steps(result: InitRoot) -> dict[str, str]:
     return {
         Path(r["path"]).name: r["done"] for r in result["steps"] if r["step"] == "job"

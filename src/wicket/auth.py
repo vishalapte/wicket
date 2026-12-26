@@ -419,8 +419,11 @@ def _prompt_for_secret(path: Path) -> tuple[str, str]:
         f"{provider.label} app password: {hint[:1].upper()}{hint[1:]}. Then enter it "
         "here; it will be saved owner-only (0600).\n\n"
     )
-    email = input("Login address: ").strip()
-    password = getpass.getpass("App password (spaces ok): ").strip()
+    try:
+        email = input("Login address: ").strip()
+        password = getpass.getpass("App password (spaces ok): ").strip()
+    except EOFError as exc:  # Ctrl-D: nothing given, refused as an invalid entry is
+        raise NoCredentials("aborted: no login address or password given.") from exc
     password = password.replace(" ", "")  # providers show it space-grouped
     if "@" not in email or len(password) < 8:
         raise NoCredentials("aborted: email or password looked invalid.")
