@@ -5,11 +5,12 @@ generator:
   version: "0.99.3"
 target:
   repo: wicket
-  date: 2026-12-14
+  date: 2026-12-28
   version: "0.29.0"
 bundle:
   - WICKET.md
   - WICKET-DOSSIER.md
+  - WICKET-INVENTORY.md
 external_paths:
   - imap.json                            # the credential file, outside the tree under the state dir
   - log/wicket.log                       # the run log, outside the tree under the state dir
@@ -18,17 +19,22 @@ external_paths:
 
 # wicket — Summary
 
-The entry point of a two-file bundle. This half carries the synthesis: what the
-system is, why each part exists, what each part catches, and what it does not.
-Every enumeration — verbs, entities, relationships, delivered scripts — lives in
-[`WICKET-DOSSIER.md`](WICKET-DOSSIER.md), and nothing is stated in both.
+The entry point of a bundle of three files: this one, `WICKET-DOSSIER.md` and
+`WICKET-INVENTORY.md`. This one carries the synthesis: what the system is, why
+each part exists, what each part catches, and what it does not. The class-level
+model — entities, relationships — and the declaration of each set live in
+[`WICKET-DOSSIER.md`](WICKET-DOSSIER.md); every member of each set — verbs, verb
+packages, ADRs, delivered scripts — is in `WICKET-INVENTORY.md`, which
+`check_brief.py --apply` generates from the tree. No fact is stated in two of them.
 
 ## What it is, and who it is for
+<!-- {version: "0.29.0", sources: {"README.md": "c7696ec13438", "pyproject.toml": "07c1a5477529", "src/wicket/admin": "5b366a473a24", "src/wicket/auth.py": "eb7878e0207f"}} -->
 
 wicket archives a personal mailbox to local `.eml` files, one file per message
 under its store by month, and keeps a queryable record of what it has seen and what it holds. The
 user is one person with their own mail and their own machine; there is no
-multi-tenant story, no server, and no cloud project. It is a standalone,
+multi-tenant story, no hosted server (the admin page serves 127.0.0.1 only
+while `wicket admin serve` runs), and no cloud project. It is a standalone,
 stdlib-only library that two other private repos (factotum, meridian) consume as
 a dependency — they want "give me every message this counterparty sent, as
 files" without learning IMAP.
@@ -38,6 +44,7 @@ that is enforced rather than promised.** `SELECT` is always read-only, so the
 tool cannot send, flag, delete, or modify, whatever anyone later asks it to do.
 
 ## The thesis, and what follows from it
+<!-- {version: "0.29.0", sources: {"docs/adr/0002-unified-message-manifest.md": "d65954783e5a", "src/wicket/manifest.py": "ab14e20ab827", "src/wicket/reconcile.py": "39f809fe8b32", "src/wicket/root/lib/catalog.py": "8501d673a2a9"}} -->
 
 One idea does most of the work: **separate what the mailbox says exists from
 what you actually hold, and keep both in the same row.**
@@ -48,11 +55,13 @@ record, sharded by year. Nearly every property worth having follows from that
 rather than being built:
 
 - **Incremental sweeps.** Observation is idempotent, so re-running adds only
-  what is new and touches only the year shards that changed.
+  what is new and touches only the year shards its sweep covers.
 - **Offline queries.** Everything except the two IMAP verbs reads the manifest,
   so summaries and consumer reads need no network and no credentials.
-- **Deletion is visible, not silent.** A message that stops appearing in the
-  mailbox is marked, not dropped; you can still see it once existed.
+- **Deletion is visible, not silent.** Under `catalog --delete`, a message the
+  sweep proves gone is marked `deleted` when its body is held, so you can still
+  see it once existed; a row whose body was never got is dropped, and without
+  `--delete` no row is removed.
 - **The store rebuilds.** The `.eml` on disk is the truth and the manifest is a
   cache over it, so the record can be reconstructed from mailbox plus disk.
 
@@ -60,6 +69,7 @@ The alternative — a "seen" index and a "held" index — was rejected because t
 indexes over the same messages drift, and nothing tells you which one is wrong.
 
 ## The primitives
+<!-- {version: "0.29.0", sources: {"src/wicket/env.py": "11f30f00978a", "src/wicket/manifest.py": "ab14e20ab827", "src/wicket/message.py": "c03c59d50bd1"}} -->
 
 Six kinds, described here at the level of kind; the dossier names the members.
 
@@ -70,13 +80,14 @@ mailbox behind it — `travel`, `shopping`). A **message** is one row in a
 manifest shard, keyed by a provider-neutral key derived from `Message-ID`. A
 **thread** is a conversation reconstructed from headers, never from subject
 matching, and it is the unit of routing. A message's one file is
-`<store>/messages/YYYY/MM/<stem>.eml`, named by a hash of its key and dated by
-its send date. **Identities** is the set of addresses that are *you* — a membership
+`<store>/messages/YYYY/MM/<stem>.eml`, named by a hash of its Message-ID, Date
+and From headers and dated by its send date. **Identities** is the set of addresses that are *you* — a membership
 test rather than a list, because a catch-all cannot be enumerated.
 
 ## The subsystems
 
 ### The manifest — the record everything else reads
+<!-- {version: "0.29.0", sources: {"src/wicket/manifest.py": "ab14e20ab827", "src/wicket/reconcile.py": "39f809fe8b32", "src/wicket/root/lib/fetch.py": "d0e7329eba2f"}} -->
 
 **Why it exists.** Before it, "what do I have" and "what does the mailbox have"
 were separate questions with separate answers, reconciled by hand.
@@ -90,34 +101,38 @@ shard's untouched rows serialize byte-identically — so any verb can merge into
 shard without disturbing what was already there, and a re-run is a no-op.
 
 **What it catches.** Divergence between the mailbox and the disk: a row marked
-held whose file is gone, and a message that has left the mailbox.
+held whose file is gone, and (under `catalog --delete`) a message that has
+left the mailbox.
 
 **What it does NOT catch.** It cannot tell you a message was *modified* in the
 mailbox — headers are re-observed, bodies are not re-fetched once held. It has
-no integrity check on the `.eml` bytes: a truncated download stays marked held.
+no integrity check on a stored `.eml`: fetch refuses a body shorter than the
+server's RFC822.SIZE, but nothing re-checks a file once it is filed.
 And it holds no backup property whatsoever (see State of play).
 
 ### catalog — observation
+<!-- {version: "0.29.0", sources: {"src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/root/lib/catalog.py": "8501d673a2a9"}} -->
 
 **Why it exists.** Sweeping headers is cheap and sweeping bodies is not; the two
 belong on separate schedules, and conflating them made every "what's new" query
 cost a full download.
 
-**What it covers.** Mailbox headers into the manifest, incrementally by default,
-with a full sweep on request.
+**What it covers.** Mailbox headers into the manifest: the last 30 days by
+default (`--last` and `--years` choose another window), every year with `--full`.
 
 **Why that matters.** The expensive verb can be run rarely and the cheap one
 often, and the cheap one alone answers most questions.
 
 **What it catches.** Anything the mailbox now says that the record did not: new
-mail, changed labels, and messages that have disappeared.
+mail, changed labels, and (with `--delete`) messages that have disappeared.
 
-**What it does NOT catch.** It never touches bodies, so it cannot tell you a
-message is large, or an attachment exists, beyond what the headers say. It
-grades the mailbox's *current* state only: a message that arrived and was
+**What it does NOT catch.** It never fetches bodies: a message's size and
+attachment names are what the server's RFC822.SIZE and BODYSTRUCTURE declare,
+not what the bytes hold. It grades the mailbox's *current* state only: a message that arrived and was
 deleted between two sweeps is invisible to both.
 
 ### fetch — getting the bodies
+<!-- {version: "0.29.0", sources: {"src/wicket/provider.py": "2f11b65969b1", "src/wicket/root/lib/fetch.py": "d0e7329eba2f", "src/wicket/root/lib/fetch_imap.py": "279f88be127d"}} -->
 
 **Why it exists.** The point of the archive is files you can open without a
 network, a provider, or an account that still exists.
@@ -138,6 +153,7 @@ as a duplicate) is never downloaded again, so a re-run costs only what is new.
 no `--query` or `--domains` until the portable query compiler exists.
 
 ### ingest — the offline path
+<!-- {version: "0.29.0", sources: {"src/wicket/filing.py": "06d7cbe94e72", "src/wicket/message.py": "c03c59d50bd1", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/ingest.py": "b46825e84d9a"}} -->
 
 **Why it exists.** One mailbox in the corpus cannot be reached over IMAP at all:
 basic auth is dead there and an OAuth app registration was ruled out. Without an
@@ -153,18 +169,21 @@ provider's API policy, which is the failure that motivated it.
 
 **What it catches.** A re-export of mail already archived is recognized by key
 and left byte-for-byte alone, so running it twice costs nothing and loses
-nothing. A folder plainly addressed to a different account than the one named is
-refused, because the account argument is a destination and not a filter — the
-guard exists because getting that wrong once filed a folder into two stores.
+nothing.
 
 **What it does NOT catch.** It cannot tell a *partial* export from a complete
 one: a folder holding half a thread files half a thread, and nothing knows the
 other half was never dragged out. Threading is header-based, so a message whose
-client stripped `References` and `In-Reply-To` starts its own thread. And a
+client stripped `References`, `In-Reply-To` and `Thread-Index` starts its own
+thread. And a
 message nobody claims is left alone rather than guessed at — deliberate, but it
 means unrouted mail accumulates in the source folder until a map claims it.
+Naming an account is a destination, not a filter: every thread lands in that
+store and the folder's recipients are not consulted, so naming the wrong one
+files the whole folder there; omit it to route.
 
 ### report — the views
+<!-- {version: "0.29.0", sources: {"docs/SEARCH.md": "f946c9c55fa8", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/report.py": "b481a3a7fc5d", "src/wicket/summary": "8de4abe8880b"}} -->
 
 **Why it exists.** Every question that does not need the network should not pay
 for it.
@@ -181,10 +200,12 @@ files, and moving files is the thing that cannot work (below).
 anything.
 
 **What it does NOT catch.** It reports on the record, so it inherits every gap
-in the record: mail never catalogued is mail the report does not know about. It
+in the record: mail neither catalogued nor filed is mail the report does not
+know about, and a plain report is only as fresh as the last `summary refresh`. It
 has no full-text search — it reads rows, not bodies.
 
 ### The destination model — stores, and the owner's maps
+<!-- {version: "0.29.0", sources: {"src/wicket/domains.py": "8b42cf6ddc78", "src/wicket/env.py": "11f30f00978a", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/init.py": "f0527b047613"}} -->
 
 **Why it exists.** Deciding where a message goes is the one question every verb
 asks, and it was originally answered in three different places.
@@ -201,7 +222,8 @@ identity map makes every message *from* that vendor look outbound and routes it
 as your own mail. Separate files, separate loaders, no ambiguity.
 
 **What it catches.** A mistyped destination is a hard error rather than a new
-directory, because **wicket never creates a store**. A route to a bucket that
+directory, because **no verb infers a store**: only `wicket init` makes one,
+and only on the owner's yes at its prompt. A route to a bucket that
 does not exist resolves to nothing and the mail stays put.
 
 **What it does NOT catch.** The maps are owner-authored, so they are only as
@@ -210,12 +232,13 @@ validates that a domain route reflects what you actually want, and nothing
 notices that an alias has gone stale.
 
 ### alias, store and exclude — editing the maps
+<!-- {version: "0.29.0", sources: {"src/wicket/account": "81eb47c61c0f", "src/wicket/alias": "b40051b6a1dd", "src/wicket/env.py": "11f30f00978a", "src/wicket/exclude": "c9f5d774e380", "src/wicket/halt": "5b6f352a095e", "src/wicket/maps.py": "91e4ca2e0f86", "src/wicket/store": "44acbceba2f2"}} -->
 
 **Why it exists.** The maps above were hand-edited JSON before this: no
 validation, and a malformed row surfaced only the next time something tried to
 read it.
 
-**What it covers.** Three nouns, each its own module rather than a fifth action:
+**What it covers.** Three nouns, each its own module rather than another root verb:
 editing a map is not a mailbox operation the way catalog/fetch/ingest/report
 are. `python -m wicket.alias <list|create|update|delete>` edits the domain
 fold map. `python -m wicket.store <list|create|delete>` edits both maps that
@@ -232,8 +255,9 @@ clear goes through `wicket.auth` and is logged.
 result with the read side's own rule before any file is replaced — an address
 vs. a bucket, a domain vs. a `*.parent` wildcard, and no domain or address sent
 to two places — so a file these write is guaranteed readable back. Each map's file can also be relocated
-independently of the mail root and of the other two, which the hand-edited
-era had no way to express.
+independently of the mail root and of each other (`$WICKET_ACCOUNT_ALIASES`,
+`$WICKET_DOMAIN_ROUTES`, `$WICKET_DOMAIN_ALIASES`, `$WICKET_EXCLUDED_LISTS`,
+`$WICKET_EXCLUDED_SENDERS`), which the hand-edited era had no way to express.
 
 **What it catches.** A malformed address, an invalid bucket name, a domain
 that doesn't parse, or a domain or address already sent to another store —
@@ -246,6 +270,7 @@ address they did not mean to. The maps are still owner-authored judgment;
 this only guarantees the file stays parseable.
 
 ### Credentials and the read-only invariant
+<!-- {version: "0.29.0", sources: {"src/wicket/account": "81eb47c61c0f", "src/wicket/auth.py": "eb7878e0207f"}} -->
 
 **Why it exists.** The archive is the whole personal mail corpus; the blast
 radius of a mistake is the point.
@@ -264,6 +289,7 @@ has been copied. The read-only guarantee covers the *mailbox* only — ingest do
 move files out of a local source folder, which is not a mailbox.
 
 ## Decisions, and what they rejected
+<!-- {version: "0.29.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/env.py": "11f30f00978a", "src/wicket/filing.py": "06d7cbe94e72", "src/wicket/root/lib/ingest.py": "b46825e84d9a"}} -->
 
 - **The mailbox wins a message's physical home; a topical rule never relocates
   it.** A manifest is the observation record *of a mailbox*, so if a counterparty
@@ -281,7 +307,8 @@ move files out of a local source folder, which is not a mailbox.
 - **Fail closed when the mail root is absent.** The tree is meant to live in an
   encrypted vault, and a *locked* vault leaves its mount point as an ordinary
   empty directory. Read as "a fresh, empty store", that would write mail in
-  plaintext underneath the mount point. Every verb now refuses.
+  plaintext underneath the mount point. Every verb that reads or writes the
+  mail tree refuses.
 - **Trash, never unlink.** An ingested source file is *moved* to the system trash
   once the message is durably archived. The destructive default keeps an undo.
 - **An app password rather than OAuth.** No consent screen, no cloud project, no
@@ -295,11 +322,13 @@ move files out of a local source folder, which is not a mailbox.
   going to live.
 
 ## What looks wrong but is intentional
+<!-- {version: "0.29.0", sources: {"src/wicket/cron/lib/jobs.py": "c4fc947c63d5", "src/wicket/reconcile.py": "39f809fe8b32", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/init.py": "f0527b047613"}} -->
 
 - **A verb that will not create its own destination.** Every other tool of this
   shape makes the directory it needs. Here an absent directory is the signal
   that something is wrong — a locked vault, a typo — and creating it destroys
-  the signal.
+  the signal. The one exception is `wicket init`, which makes an account's store
+  only on the owner's yes at its prompt.
 - **`account=None` means *route*, not *use the default account*.** In the ingest
   entry point that one argument does not mean what it means in every sibling
   verb. Omitting the destination is how you ask for per-thread routing.
@@ -307,17 +336,23 @@ move files out of a local source folder, which is not a mailbox.
   set from whether its `stem`'s file is under `messages/`, wherever it sits; the
   reconcile never moves an archived file.
 - **The archive is not a backup and is not treated as one.** The mail tree is
-  never committed, is not in the offsite corpus backup, and this machine has no
+  committed only by the `snapshot` cron job, which ships off and runs once the
+  owner names the mail root as its location; it is not in the offsite corpus backup, and this machine has no
   Time Machine destination. Anything destructive is preceded by an explicit
   copy, by hand.
 
 ## State of play
+<!-- {version: "0.29.0", sources: {"docs/QUERY-FIDELITY.md": "d5d4332ca420", "docs/adr/0001-portable-query-grammar.md": "b29e9a75ff01", "src/wicket/admin": "5b366a473a24", "src/wicket/cron": "311590e65897", "src/wicket/mailjobs": "6cb70e090dec", "src/wicket/provider.py": "2f11b65969b1"}} -->
 
 **Working today:** Gmail and Fastmail behind `wicket.provider` — sweep, download
 into staging, offline reports — plus the one filer, ingest, with per-thread
 routing, buckets, the owner's maps, the trash-not-unlink rule, and the vault
 guard. Its nouns edit the maps, the HALT and the account folders, rewrite each store's summary,
-and pin a stored file against deletion; `resolve` names a Message-ID's stored file.
+and pin a stored file against deletion; `resolve` names a Message-ID's stored file,
+and `filter` finds the stored messages a search matches. `wicket init` sets an
+account up; `wicket.cron` schedules the jobs, `wicket.mailjobs` hands filed mail
+to the apps' handlers, and `wicket admin serve` shows the settings and state on a
+local page.
 Consumers read held messages
 through the library rather than through IMAP.
 
@@ -326,18 +361,22 @@ through the library rather than through IMAP.
 divergence table, and no compiler. The fidelity checker that would drift-check that table
 ships with the compiler and does not exist yet.
 
-**Honest gaps:** no backup of the archive; no integrity verification of
-downloaded bodies; no full-text search; no scheduler, healthcheck or metrics —
-observability is each verb's stdout summary, its exit code, and `log/wicket.log`, one
-logfmt line per event of every run, with a `reason=` code for every refusal. The consumers named as dependents have not been rewired yet, so the code
+**Honest gaps:** no backup of the archive until the owner turns on racecar's
+`snapshot` and `syncdata` cron jobs, which ship off; no integrity verification of
+stored bodies; no full-text search (`filter` matches row fields, `docs/SEARCH.md`);
+no healthcheck or metrics — observability is each verb's stdout summary, its exit
+code, `log/wicket.log` (one logfmt line per event of every run, with a `reason=`
+code for every refusal), `cron.log`, `mailjobs failures` and the admin page. The consumers named as dependents have not been rewired yet, so the code
 this repo replaced still lives in the repo it was lifted out of.
 
 ## Seams, and the invariants a change may not cost
+<!-- {version: "0.29.0", sources: {"AGENTS.md": "49c4ff1bcc78", "pyproject.toml": "07c1a5477529", "src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/provider.py": "2f11b65969b1", "src/wicket/root/api.py": "23d60a380680"}} -->
 
-**Seams.** New behaviour plugs in at three places: a new verb is a new
-self-contained package, its argument parser folded into the root's single
-dispatcher and registered explicitly (a literal name, an entry in the verb
-table) — never discovered dynamically; a new provider is a third `Provider` in
+**Seams.** New behaviour plugs in at three places: a new verb is built in its noun's form (an api
+function, a worker under `lib/`, a `p_<verb>` block in the noun's `__main__.py`)
+and registered explicitly (a literal name in `subcommands()`, an entry in the
+api's `VERBS`, its worker in the import-linter contract) — never discovered
+dynamically; a new provider is a third `Provider` in
 `wicket.provider`, never a quirk in a verb; and destination policy is data, not
 code — the maps are how an owner changes routing without touching the
 package, and `alias` and `store` are how that data is edited without hand-authoring JSON.
@@ -351,7 +390,8 @@ consequence attached:
   makes re-running safe; without it, the offline path has no undo.
 - **A thread has one identifier and one store.** Break it and a conversation
   scatters across stores, which no report can reassemble.
-- **No verb creates a destination.** Break it and a locked vault becomes a
+- **No verb infers a destination**; only `wicket init` makes a store, on the
+  owner's yes. Break it and a locked vault becomes a
   plaintext mail spill.
 - **Nothing secret enters the repo, a log, or a command line.** The credential's
   only home is the state directory at `0600`.
@@ -359,6 +399,7 @@ consequence attached:
   packaging config that must report one contract kept and none broken.
 
 ## Vocabulary
+<!-- {version: "0.29.0", sources: {"src/wicket/env.py": "11f30f00978a", "src/wicket/filing.py": "06d7cbe94e72", "src/wicket/manifest.py": "ab14e20ab827"}} -->
 
 - **Store** — one directory under the mail root holding one destination's
   manifest and messages. Not a database.
@@ -388,15 +429,11 @@ consequence attached:
   stated plan, not verified in those repos. Phase 4 is explicitly "rewire the
   consumers, delete the moved code", which implies the old code is still live
   there. Verify in the consumer repos, not here.
-- The bucket-view claim that it reads across *every* store is sourced from the
-  report layer's own description; the exact set of stores it walks (all
-  directories under the mail root, versus those a map names) was not re-derived
-  from the code for this revision. Verify against `src/wicket/root/lib/report.py`.
-- Two enumerated kinds in the dossier are declared-only and covered by no
-  extractor: the domain entities and the library exports. Their member lists are
-  stated and corroborated by nothing, because nothing in the tree enumerates the
-  domain classes and each verb declares its exports on a single line that a
-  line-anchored extractor cannot decompose. Treat both as the author's claim.
+- Two inventory kinds in the dossier, `entity` and `library-export`, are
+  declared-only (`derivation: none`): no source yields their members, so
+  `WICKET-INVENTORY.md` lists neither, and the dossier's `entities` and
+  `library_exports` are stated and corroborated by nothing. The losslessness
+  invariant does not cover them. Treat both as the author's claim.
 - The "specified but not built" boundary is drawn from the decision records and
   the phase list. A partially started compiler would look identical from here.
 

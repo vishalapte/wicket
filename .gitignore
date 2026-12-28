@@ -14,3 +14,6 @@ htmlcov/
 
 # make dist: the release builds (install.sh, the Homebrew formula)
 dist/
+
+# check_brief.py --apply: the brief's generated inventory, built when it is shared
+docs/summary/*-INVENTORY.md
