@@ -39,6 +39,7 @@ dev = [
     "import-linter",
     "pre-commit",
     "pyyaml",
+    "types-PyYAML",
     "validate-pyproject",
 ]
 
