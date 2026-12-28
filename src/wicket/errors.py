@@ -120,6 +120,15 @@ def _reason_of(exc: BaseException) -> str:
     return reason if isinstance(reason, str) else BAD_REQUEST
 
 
+def require_name(value: object, field: str) -> str:
+    """``value`` when it names something: text with more than spaces in it. None, an
+    empty string and spaces alone are refused with an ``ApiError`` naming ``field``, so a
+    blank name never reaches a file or a folder."""
+    if not isinstance(value, str) or not value.strip():
+        raise ApiError(f"{field} is blank")
+    return value
+
+
 def refused(exc: BaseException, message: str | None = None) -> ApiError:
     """``exc`` as an ``ApiError``: its code and its facts, and its text unless ``message``."""
     facts = getattr(exc, "facts", None)

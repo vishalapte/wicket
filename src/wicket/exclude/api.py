@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import wicket.env as env  # pylint: disable=consider-using-from-import
-from wicket.errors import refusals, refusing
+from wicket.errors import refusals, refusing, require_name
 from wicket.exclusions import (
     EVERY_ACCOUNT,
     excluded_lists_path,
@@ -45,6 +45,7 @@ def _account(mail_account: str | None) -> str:
     the process account (`env`)."""
     if mail_account is None:
         return EVERY_ACCOUNT
+    require_name(mail_account, "the account")
     account = env.normalize_account(mail_account)
     set_process_account(account)
     return account
@@ -70,6 +71,7 @@ def create_exclude(
 ) -> CreateExclude:
     """Exclude a mailing list, for every account, or for --mail-account alone; written
     only with ``apply``."""
+    require_name(list_, "the List-Id")
     account, item = _account(mail_account), normalize_list_id(list_)
     with refusing():
         path = _path()
@@ -89,6 +91,7 @@ def delete_exclude(
 ) -> DeleteExclude:
     """Stop excluding a mailing list, for every account, or for --mail-account alone;
     written only with ``apply``."""
+    require_name(list_, "the List-Id")
     account, item = _account(mail_account), normalize_list_id(list_)
     with refusing():
         path = _path()

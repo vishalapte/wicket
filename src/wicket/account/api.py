@@ -20,7 +20,7 @@ from pathlib import Path
 
 import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.env import CREDENTIALS_FILENAME
-from wicket.errors import refusals
+from wicket.errors import ApiError, refusals, require_name
 from wicket.log import set_process_account
 
 from .lib import LinkRefused
@@ -46,7 +46,9 @@ def list_account() -> ListAccount:
 
 
 @refusals
-def create_account(name: str, config: Path, apply: bool = False) -> CreateAccount:
+def create_account(
+    name: str, config: Path | None, apply: bool = False
+) -> CreateAccount:
     """Make ~/.config/wicket/accounts/<name>/ and link its imap.json to
     <config>/imap.json; written only with ``apply``.
 
@@ -56,6 +58,9 @@ def create_account(name: str, config: Path, apply: bool = False) -> CreateAccoun
     relative ``config`` is made absolute from the current directory, the folder checked,
     as a relative link target would be read from the account's folder instead.
     """
+    require_name(name, "the account name")
+    if config is None:
+        raise ApiError("the folder holding imap.json is blank")
     return create_link(name, config, apply)
 
 
@@ -69,7 +74,7 @@ def delete_account(name: str, apply: bool = False) -> DeleteAccount:
     account; that name already there is refused, and nothing is moved. No ``imap.json``
     changes nothing; the folder itself is kept.
     """
-    set_process_account(checked_name(name))
+    set_process_account(checked_name(require_name(name, "the account name")))
     link = link_path(name)
     if link.is_symlink():
         if apply:

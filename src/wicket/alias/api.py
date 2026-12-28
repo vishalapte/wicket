@@ -15,7 +15,7 @@ from pathlib import Path
 
 import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.domains import domain_aliases_path, parse_domain_aliases
-from wicket.errors import refusals, refusing
+from wicket.errors import refusals, refusing, require_name
 from wicket.maps import create_entry, edit, read_map, remove_items, update_entry
 
 from .lib import rows
@@ -35,6 +35,7 @@ def create_alias(
     primary: str, item: list[str] | None = None, apply: bool = False
 ) -> CreateAlias:
     """Add a primary domain and the domains that fold into it; written only with ``apply``."""
+    require_name(primary, "the domain")
     with refusing():
         after = edit(
             _path(),
@@ -55,6 +56,7 @@ def delete_alias(
     primary: str, item: list[str] | None = None, apply: bool = False
 ) -> DeleteAlias:
     """Delete a primary, or the named domains under it; written only with ``apply``."""
+    require_name(primary, "the domain")
     with refusing():
         after = edit(
             _path(),
@@ -86,6 +88,7 @@ def update_alias(
     apply: bool = False,
 ) -> UpdateAlias:
     """Add or remove domains under an existing primary; written only with ``apply``."""
+    require_name(primary, "the domain")
     with refusing():
         after = edit(
             _path(),

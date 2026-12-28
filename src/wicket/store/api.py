@@ -16,7 +16,7 @@ from pathlib import Path
 import wicket.env as env  # pylint: disable=consider-using-from-import
 from wicket.domains import domain_routes_path, parse_domain_routes
 from wicket.env import account_aliases_path, parse_account_aliases
-from wicket.errors import ApiError, refusals, refusing
+from wicket.errors import ApiError, refusals, refusing, require_name
 from wicket.maps import (
     Map,
     add_items,
@@ -89,6 +89,7 @@ def create_store(
     apply: bool = False,
 ) -> CreateStore:
     """Add sender domains and your addresses to a store; written only with ``apply``."""
+    require_name(store, "the store")
     return {
         **row(store, *_change(store, from_, to, add_items, apply)),
         "dry_run": not apply,
@@ -104,6 +105,7 @@ def delete_store(
 ) -> DeleteStore:
     """Remove the named domains and addresses from a store; refuses when none are named.
     Written only with ``apply``."""
+    require_name(store, "the store")
     return {
         **row(store, *_change(store, from_, to, remove_items, apply)),
         "dry_run": not apply,
