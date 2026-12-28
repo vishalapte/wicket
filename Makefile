@@ -44,3 +44,26 @@ install-dev: install-admin
 
 install-admin: install ## install + the admin page's extra (Jinja): wicket[admin]
 	$(RC_PIP) install -q -e '.[admin]'
+
+# Lima runs test-install-linux's throwaway Ubuntu VM on a Mac. Dev only, so it is not in
+# scripts/install_system_deps.sh, which plain `make install` runs; Linux tests install.sh natively.
+install-dev: dev-system-deps
+
+dev-system-deps: ## Dev-only system dependencies: Lima (limactl) on macOS; nothing on Linux
+	@if [ "$$(uname -s)" = Darwin ]; then \
+	  if command -v limactl >/dev/null 2>&1; then echo "✓ limactl present ($$(command -v limactl))"; \
+	  else echo "→ brew install lima"; brew install lima; fi; \
+	fi
+
+# The release build that install.sh and the Homebrew formula install (README.md, "Install"):
+# dist/wicket-<os>-<arch>.tar.gz and its .sha256, built from HEAD. PLATFORMS names any of
+# darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; empty, the platform make runs on.
+PLATFORMS ?=
+
+dist: ## Build dist/wicket-<os>-<arch>.tar.gz + .sha256 from HEAD (PLATFORMS="linux-arm64 ..."; default: this one)
+	sh scripts/dist.sh $(PLATFORMS)
+
+test-install-linux: ## Run install.sh on linux-arm64 and linux-amd64 in a throwaway Lima VM (macOS)
+	sh scripts/test_install_linux.sh
+
+.PHONY: dev-system-deps dist test-install-linux

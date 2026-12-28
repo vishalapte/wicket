@@ -11,3 +11,6 @@ htmlcov/
 # artifact (upgrade/README.md, "The verdict ledger").
 .racecar-verdicts.json
 .rclocal/
+
+# make dist: the release builds (install.sh, the Homebrew formula)
+dist/

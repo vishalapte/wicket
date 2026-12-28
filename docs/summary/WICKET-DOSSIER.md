@@ -251,6 +251,12 @@ external_surface:
     - name: 'install_system_deps.sh'
       path: 'scripts/install_system_deps.sh'
       purpose: 'Install system dependencies that cannot be pip-installed (called by make system-deps)'
+    - name: 'dist.sh'
+      path: 'scripts/dist.sh'
+      purpose: 'Build dist/wicket-<os>-<arch>.tar.gz and its .sha256 from HEAD: a relocatable CPython with wicket in it, which install.sh and the Homebrew formula install (called by make dist)'
+    - name: 'test_install_linux.sh'
+      path: 'scripts/test_install_linux.sh'
+      purpose: 'Run install.sh on the linux-arm64 and linux-amd64 builds in a throwaway Lima VM (called by make test-install-linux)'
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind
@@ -473,7 +479,7 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 
 ### §2.10 Operational
 
-- **Install:** `python3 -m venv .venv && pip install -e .` (Python 3.12+). `make install-dev` adds the dev tools and pre-commit hooks. No system dependencies, no services, no build step.
+- **Install:** `curl -fsSL https://wicket.xcv.org/install.sh | sh` or `brew install vishalapte/tap/wicket`, both the release's `wicket-<os>-<arch>.tar.gz` (a relocatable CPython with wicket in it, built by `make dist`); from a checkout, `python3 -m venv .venv && pip install -e .` (Python 3.12+). `make install-dev` adds the dev tools, the pre-commit hooks and, on macOS, Lima (for `make test-install-linux`). No runtime system dependencies, no services.
 - **Gate:** `make check` (isort, black, pylint, pytest) plus `lint-imports`, which must report `Contracts: 1 kept, 0 broken.` The import-linter contract in `pyproject.toml` is the one statement of the layers, downward only; read them there.
 - **First run** prompts for an address and app password and caches it `0600`. `--non-interactive` never prompts and **fails loudly** — cron and launchd depend on that noise to surface a revoked password. Do not add a silent fallback.
 - **Scheduling** is the owner's (cron/launchd). wicket ships no scheduler, no healthcheck, no metrics, and no logging config; observability is each verb's stdout summary and its exit code.

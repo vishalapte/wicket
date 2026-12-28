@@ -35,9 +35,9 @@ other tools read it.
 ## Getting Started
 
 ```bash
-# install (Python 3.12+)
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .
+# install (macOS or Linux, arm64 or x86_64; it carries its own Python): either line
+curl -fsSL https://wicket.xcv.org/install.sh | sh
+brew install vishalapte/tap/wicket
 
 # Set the account up: its folders, the app password (make one at
 # myaccount.google.com/apppasswords), its store under the mail root ($WICKET_DATA_DIR,
@@ -85,6 +85,61 @@ moving anything:
 ```bash
 wicket report --bucket travel
 ```
+
+## Install
+
+Both ways in install the same file, the release's `wicket-<os>-<arch>.tar.gz`: a relocatable
+CPython (python-build-standalone) with wicket and its `admin` extra installed in it, and
+`bin/wicket`, which runs that Python wherever the folder is unpacked. Nothing else on the
+machine needs Python. Builds exist for `darwin-arm64`, `linux-arm64` and `linux-amd64`.
+
+`install.sh` (one home: this repo's root; `https://wicket.xcv.org/install.sh` serves it):
+
+- picks the build from `uname -s` and `uname -m`, and refuses a platform with no build,
+  naming the builds the release has;
+- downloads it and its `.sha256` from the latest GitHub release of `vishalapte/wicket`, or the
+  release `WICKET_VERSION` names (`v0.30.0` or `0.30.0`), and refuses a build that does not
+  match its `.sha256`;
+- unpacks it into `~/.local/lib/wicket` and links `~/.local/bin/wicket`, never with sudo. A
+  `~/.local/bin/wicket` that is not its own link (a checkout's `./install` launcher) is kept,
+  and the install refused. Run again, it replaces the build in place: an upgrade. A failed
+  unpack leaves the old build as it was;
+- adds `~/.local/bin` to `PATH` in your shell's rc file (`~/.zshrc`, `~/.bashrc` or
+  `~/.bash_profile`, fish's `config.fish`, else `~/.profile`), unless `PATH` or that file has it
+  already, or `--no-modify-path` is given;
+- then, unless `--no-init` is given, asks on the terminal for an account's address and provider
+  and runs `wicket init <address> --provider <provider> --apply`, which asks for the app
+  password and before it makes the store. With no terminal, or an empty address, it prints that
+  command instead.
+
+```bash
+curl -fsSL https://wicket.xcv.org/install.sh | sh -s -- --no-init --no-modify-path
+curl -fsSL https://wicket.xcv.org/install.sh | WICKET_VERSION=0.30.0 sh
+```
+
+`WICKET_DOWNLOAD_BASE=<url>` reads the build from that folder in place of GitHub, as a test
+does with `make dist`'s `dist/`. To uninstall, remove `~/.local/lib/wicket` and
+`~/.local/bin/wicket` (and `wicket`'s crontab block: `crontab -e`).
+
+Homebrew (`brew install vishalapte/tap/wicket`; Homebrew 7 first needs
+`brew tap vishalapte/tap && brew trust --tap vishalapte/tap`) installs the same tarball under
+`$(brew --prefix)/opt/wicket`, with a `url` and `sha256` per platform in the tap's
+`Formula/wicket.rb`. It writes nothing in your home, so run `wicket init` after it.
+
+**Making a release's builds** (no CI; the owner uploads them):
+
+```bash
+make dist                                         # this machine's build, from HEAD
+make dist PLATFORMS="darwin-arm64 linux-arm64 linux-amd64"
+make test-install-linux                           # install.sh on both Linux builds, in a Lima VM
+gh release upload v<version> dist/wicket-*.tar.gz dist/wicket-*.tar.gz.sha256
+```
+
+`make dist` (`scripts/dist.sh`) builds the commit at `HEAD`, never uncommitted work, into
+`dist/`, for any listed platform on any machine: it installs with pip's `--platform`, which
+takes only built wheels. Its CPython is the one `scripts/dist.sh` pins with each build's
+SHA-256. The tarballs are not byte-reproducible, so each release's formula takes its `sha256`
+from the `.sha256` files that release uploads.
 
 ## Commands
 
@@ -840,7 +895,7 @@ than copy it.
 ## Contributing
 
 This repo follows the racecar standards. Set up with `make install-dev` (adds the
-dev tools and pre-commit hooks), then run `make check` before opening a change;
+dev tools and pre-commit hooks, and on macOS Lima, which `make test-install-linux` runs), then run `make check` before opening a change;
 `make help` lists every target. Notable changes are recorded in
 [`CHANGELOG.md`](CHANGELOG.md). Agent-facing rules live in
 [`AGENTS.md`](AGENTS.md) (repo-level) and
