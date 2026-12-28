@@ -10,6 +10,31 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.30.0 - 2026-12-28
+
+### Added
+
+- feat(cron, init): wicket init and scheduling from the package (`85bcc59`)
+- feat(cron): set a job's switch or schedule in its own file (`f4d79d6`)
+- feat(api): add cron switch, a route kind in store create, * in halt set (`1c0aa50`)
+- feat(admin): serve wicket's settings and state as a local page (`d26c470`)
+- feat(install): install wicket by curl | sh or brew from a release build (`4519469`)
+
+### Changed
+
+- build(deps): add types-PyYAML to the dev group (`207006b`)
+
+### Fixed
+
+- fix(cli): let the wicket command run every noun (`8254b0f`)
+- fix(auth): refuse Ctrl-D at the password prompt as no credentials (`1902216`)
+- fix(api): refuse a blank name, naming the field (`509d4b7`)
+
+### Documentation
+
+- docs(lexicon): declare the params of init, cron and admin serve (`75e517b`)
+- docs(summary): bring the brief up to its spec and correct it from code (`155b4cb`)
+
 ## 0.29.0 - 2026-12-26
 
 ### Added
