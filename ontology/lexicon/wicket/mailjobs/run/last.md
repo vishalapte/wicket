@@ -4,14 +4,12 @@ kind: param
 type: string
 defined: true
 required: true
-summary: "Test every stored message filed in the last N days, weeks, months or years (2d, 2w, 3m, 1y): its .eml modified on or after the first day, 00:00 UTC."
+summary: "An age: N then d, w, m or y (2d, 2w, 3m, 1y), N a whole number from 1; N days, N weeks (7N days), N calendar months or N years back from today, in UTC. Anything else is refused."
 pnode: [README.md]
 bearing: draft
 ---
 
 # last
 
-Overloads [`../../../params/last.md`](../../../params/last.md) for `mailjobs.run`, which requires
-it and where it means something else: test every stored message filed in the last N days, weeks,
-months or years (2d, 2w, 3m, 1y), its `.eml`'s modified time on or after the first day (counted back from
-today in UTC, `provider.last_start`), 00:00 UTC. The message's own `date` is not read.
+Overloads [`../../../params/last.md`](../../../params/last.md) for `mailjobs.run`, which
+requires it. What the word means is the shared node's.

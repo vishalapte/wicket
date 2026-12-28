@@ -1,7 +1,7 @@
 ---
 name: switch
 kind: param
-type: string
+type: enum
 defined: true
 summary: "A cron job's switch, on or off: the job runs only while its file says on."
 pnode: [README.md]
