@@ -20,6 +20,7 @@ import wicket
 import wicket.halt.__main__ as halt_cli
 from tests.conftest import plain
 from wicket import auth, env, errors, log
+from wicket.cron import api as cron_api
 from wicket.provider import NoProvider
 from wicket.root import api as root_api
 
@@ -179,6 +180,21 @@ def _halted_fetch_stats() -> dict[str, object]:
     }
 
 
+def _needs_setting_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[errors.ApiError]:
+    """``cron set`` switching snapshot and syncdata on with no location or host line."""
+    monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
+    refusals = []
+    for job in ("snapshot", "syncdata"):
+        try:
+            cron_api.set_cron(job, switch="on", schedule="5 * * * *")
+        except errors.ApiError as exc:
+            refusals.append(exc)
+    assert len(refusals) == 2
+    return refusals
+
+
 def _halted_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> list[errors.ApiError]:
@@ -201,6 +217,7 @@ def test_every_placeholder_in_a_fix_is_a_fact_each_raise_carries(
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
     raises = {
         "halted": _halted_refusals(tmp_path, monkeypatch),
+        "needs_setting": _needs_setting_refusals(tmp_path, monkeypatch),
     }
     with_placeholders = {
         reason

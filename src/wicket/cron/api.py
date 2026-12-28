@@ -15,7 +15,7 @@ from wicket.errors import ApiError, refusals
 
 from .lib import crontab, jobs
 from .lib import run as run_lib
-from .lib.results import InstallCron, ListCron, RunCron
+from .lib.results import InstallCron, ListCron, RunCron, SetCron
 
 
 @refusals
@@ -55,9 +55,61 @@ def run_cron(job: str) -> RunCron:
     return run_lib.run(job, racecar)
 
 
+@refusals
+def set_cron(
+    job: str,
+    switch: str | None = None,
+    schedule: str | None = None,
+    apply: bool = False,
+) -> SetCron:
+    """Set one job's switch, schedule or both in ~/.config/wicket/cronjobs/<job>: only the
+    line each key's value is read from changes, or the line is added; a job with no file
+    starts from the file ``wicket init`` writes. Written only with ``apply``; the crontab is
+    never touched (``install`` writes it)."""
+    if job not in dict(jobs.JOBS):
+        raise ApiError(f"no job is named {job!r}", "unknown_job")
+    if switch is None and schedule is None:
+        raise ApiError("cron set needs --switch, --schedule or both")
+    if switch is not None and switch not in ("on", "off"):
+        raise ApiError(f"the switch {switch!r} is neither on nor off", "bad_switch")
+    if schedule is not None and not jobs.is_schedule(schedule):
+        raise ApiError(
+            f"the schedule {schedule!r} is not five crontab fields", "bad_schedule"
+        )
+    file = resolve_cronjobs_dir() / job
+    if file.exists() and not file.is_file():
+        raise ApiError(f"{file} is not a file")
+    before = file.read_bytes().decode("utf-8") if file.is_file() else None
+    changes = {
+        key: value
+        for key, value in (("switch", switch), ("schedule", schedule))
+        if value is not None
+    }
+    text = jobs.set_keys(jobs.DEFAULTS[job] if before is None else before, changes)
+    missing = jobs.missing_needs(job, text)
+    if jobs.parse_settings(text).get("switch", [""])[-1] == "on" and missing:
+        raise ApiError(
+            f"{job} cannot be switched on: its file names no {', '.join(missing)}",
+            "needs_setting",
+            lines=", ".join(missing),
+            file=file,
+        )
+    if apply:
+        jobs.write_job(file, text)
+    return {
+        "object": "cron_set",
+        "job": job,
+        "file": str(file),
+        "text": text,
+        "changed": text != before,
+        "dry_run": not apply,
+    }
+
+
 # CLI spelling -> the function it binds; the lexicon reads this literal to find each verb.
 VERBS: dict[str, Callable[..., object]] = {
     "list": list_cron,
     "install": install_cron,
     "run": run_cron,
+    "set": set_cron,
 }

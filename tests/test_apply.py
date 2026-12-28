@@ -78,6 +78,7 @@ CASES = {
     "account delete": (account_cli.main, ["delete", ME]),
     "mailjobs run": (mailjobs_cli.main, ["run", "--last", "2d"]),
     "cron install": (cron_cli.main, ["install"]),
+    "cron set": (cron_cli.main, ["set", "summary", "--schedule", "45 * * * *"]),
     "root init": (root_cli.main, ["init", NEW, "--provider", "gmail"]),
 }
 

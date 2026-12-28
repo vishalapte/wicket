@@ -19,10 +19,13 @@ Complexity: O(n) in the lines of the job files.
 from __future__ import annotations
 
 import re
+import stat
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from wicket.manifest import write_atomic
 
 from .results import CronJob, CronOwner, CronState
 
@@ -37,7 +40,7 @@ JOBS: tuple[tuple[str, CronOwner], ...] = (
 )
 
 _EDIT = (
-    "# Written by wicket init where no file was; edit it, then run "
+    "# Written by wicket where no file was; change it with wicket cron set, then run "
     "wicket cron install --apply.\n"
 )
 
@@ -60,6 +63,69 @@ DEFAULTS: dict[str, str] = {
         "switch = off\n"
     ),
 }
+
+#: The keys racecar's two jobs read besides their switch and schedule, each a line the job's
+#: file must hold before ``cron set`` switches it on: snapshot commits each ``location``,
+#: syncdata copies each ``location`` from its ``host`` (racecar's snapshot.py, syncdata.py).
+NEEDS: dict[str, tuple[str, ...]] = {
+    "snapshot": ("location",),
+    "syncdata": ("host", "location"),
+}
+
+#: The line each key ``NEEDS`` names, as the owner is told to add it (no angle brackets:
+#: a refusal's text never carries one).
+NEEDS_LINE: dict[str, str] = {
+    "location": "a 'location = ' line naming a folder",
+    "host": "a 'host = ' line naming an ssh destination",
+}
+
+
+def _key_of(line: str) -> str | None:
+    """The key `parse_settings` reads from ``line``, or None when it reads none."""
+    found = parse_settings(line)
+    return next(iter(found)) if found else None
+
+
+def set_keys(text: str, changes: Mapping[str, str]) -> str:
+    """``text`` with each key of ``changes`` set: the last line `parse_settings` reads that
+    key from (the value that wins) rewritten as ``key = value``, or the line appended where
+    none reads it. Every other line is kept as written, its newline included."""
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    for key, value in changes.items():
+        found = [i for i, line in enumerate(lines) if _key_of(line) == key]
+        if found:
+            lines[found[-1]] = f"{key} = {value}\n"
+        else:
+            lines.append(f"{key} = {value}\n")
+    return "".join(lines)
+
+
+#: A crontab schedule: five fields, minute hour day-of-month month day-of-week.
+_SCHEDULE_FIELDS = 5
+
+
+def is_schedule(value: str) -> bool:
+    """Whether ``value`` is five space-separated crontab fields, none of them a comment."""
+    fields = value.split()
+    return len(fields) == _SCHEDULE_FIELDS and not any("#" in f for f in fields)
+
+
+def write_job(file: Path, text: str) -> None:
+    """Write ``text`` as ``file`` whole (`write_atomic`), keeping an existing file's mode,
+    else ``0644``; its folder is made when absent (config, never a store)."""
+    mode = stat.S_IMODE(file.stat().st_mode) if file.is_file() else 0o644
+    file.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(file, text.encode("utf-8"), mode)
+
+
+def missing_needs(job: str, text: str) -> list[str]:
+    """The lines ``text`` lacks before ``job`` can run: each key `NEEDS` names that
+    `parse_settings` reads no value for, as `NEEDS_LINE` writes it."""
+    settings = parse_settings(text)
+    return [NEEDS_LINE[key] for key in NEEDS.get(job, ()) if key not in settings]
+
 
 #: racecar's job files an installed wicket holds, relative to the racecar folder: the two
 #: job scripts, what they import, and their two cron wrappers. pyproject.toml's data-files

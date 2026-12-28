@@ -67,3 +67,17 @@ class RunCron(TypedDict):
     job: str
     steps: list[CronStep]
     code: int
+
+
+class SetCron(TypedDict):
+    """What ``cron set`` returns: the job, its file, the file's text after the change, and
+    whether that text differs from the file's (an absent file always differs). With
+    ``dry_run`` (no ``--apply``) nothing was written. The crontab is never touched:
+    ``cron install`` writes it."""
+
+    object: Literal["cron_set"]
+    job: str
+    file: str
+    text: str
+    changed: bool
+    dry_run: bool

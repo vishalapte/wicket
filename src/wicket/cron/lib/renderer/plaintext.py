@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from wicket.lib.apply import print_dry_run
 
-from ..results import CronJob, InstallCron, ListCron, RunCron
+from ..results import CronJob, InstallCron, ListCron, RunCron, SetCron
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,19 @@ def print_run(result: RunCron) -> None:
     """``cron run`` as text: each step and its exit code."""
     for step in result["steps"]:
         print(f"exit {step['code']}: {step['command']}")
+
+
+def print_set(result: SetCron) -> None:
+    """``cron set`` as text: the job's file as it is (or would be), then the next step."""
+    print(f"{result['file']}:")
+    for line in result["text"].splitlines():
+        print(f"  {line}")
+    if result["dry_run"]:
+        print_dry_run(result)
+    elif result["changed"]:
+        print("written. put it in the crontab with: wicket cron install --apply")
+    else:
+        print("the file already says this; nothing written")
 
 
 def error(message: str) -> None:

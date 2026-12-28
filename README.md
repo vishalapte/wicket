@@ -413,7 +413,13 @@ that installed it (under Homebrew, the same Python under `$(brew --prefix)/opt/w
 an upgrade keeps; a Python an upgrade would remove is refused), with `WICKET_DATA_DIR` and
 `XDG_STATE_HOME` when they are set at install, and its output appended to `~/.local/state/wicket/cron.log`; every earlier wicket block, the one racecar's `make cron` wrote included,
 is replaced, so no job runs twice, and every other line is kept. `python -m wicket.cron list`
-(or `make cron-list`) prints each job, on, off or unavailable and why. Every job appends a
+(or `make cron-list`) prints each job, on, off or unavailable and why. `python -m wicket.cron
+set <job> --switch on|off --schedule '<cron time>' --apply` changes one job's file (either flag,
+or both): only the line each value is read from changes, or the line is added, and every other
+line is kept; a job with no file starts from the default `wicket init` writes. snapshot and
+syncdata are refused on until their file names a `location` (and syncdata a `host`). It never
+touches the crontab: run `install --apply` after. The admin page's Cron jobs page posts the same
+change, a dry run first. Every job appends a
 `<UTC time> <job>` line and its output to `~/.local/state/wicket/cron.log` and exits non-zero
 when it failed; no job sends mail, because its line sends what it prints there too.
 
@@ -861,6 +867,7 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.cron list   [subcommand] OK
     python -m wicket.cron install   [subcommand] OK
     python -m wicket.cron run   [subcommand] OK
+    python -m wicket.cron set   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK

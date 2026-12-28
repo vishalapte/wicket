@@ -347,3 +347,118 @@ def test_racecars_job_is_refused_without_its_files(
     with pytest.raises(ApiError) as unknown:
         api.run_cron("nope")
     assert unknown.value.reason == "unknown_job"
+
+
+def _file(home: Path, job: str) -> Path:
+    return home / "wicket" / "cronjobs" / job
+
+
+def test_set_changes_only_the_line_each_value_is_read_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_crontab: FakeCrontab
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    before = (
+        "# keep me\nswitch = off  # until June\nlocation = ~/.data/a\n"
+        "switch = off\nschedule = 50 * * * *\n"
+    )
+    _job(tmp_path, "snapshot", before)
+    done = api.set_cron("snapshot", switch="on", schedule="5 * * * *", apply=True)
+    after = _file(tmp_path, "snapshot").read_text(encoding="utf-8")
+    assert after == (
+        "# keep me\nswitch = off  # until June\nlocation = ~/.data/a\n"
+        "switch = on\nschedule = 5 * * * *\n"
+    )
+    assert done["changed"] and not done["dry_run"] and done["text"] == after
+    assert fake_crontab.writes == 0
+
+
+def test_set_adds_a_line_the_file_lacks_and_keeps_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    _job(tmp_path, "summary", "switch = on")
+    api.set_cron("summary", schedule="45 * * * *", apply=True)
+    assert _file(tmp_path, "summary").read_text(encoding="utf-8") == (
+        "switch = on\nschedule = 45 * * * *\n"
+    )
+
+
+def test_set_starts_a_job_with_no_file_from_its_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    api.set_cron("summary", switch="off", apply=True)
+    text = _file(tmp_path, "summary").read_text(encoding="utf-8")
+    assert text == jobs.DEFAULTS["summary"].replace("switch = on", "switch = off")
+
+
+def test_set_writes_nothing_without_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    dry = api.set_cron("summary", schedule="45 * * * *")
+    assert dry["dry_run"] and dry["changed"] and "45 * * * *" in dry["text"]
+    assert not _file(tmp_path, "summary").exists()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "reason"),
+    [
+        ({"job": "nope", "switch": "on"}, "unknown_job"),
+        ({"job": "summary"}, "bad_request"),
+        ({"job": "summary", "switch": "yes"}, "bad_switch"),
+        ({"job": "summary", "schedule": "45 * *"}, "bad_schedule"),
+        ({"job": "summary", "schedule": "45 * * * * # x"}, "bad_schedule"),
+        ({"job": "snapshot", "switch": "on"}, "needs_setting"),
+        (
+            {"job": "syncdata", "switch": "on", "schedule": "20 * * * *"},
+            "needs_setting",
+        ),
+    ],
+)
+def test_set_refuses_what_cannot_run_and_writes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kwargs: dict[str, str],
+    reason: str,
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    with pytest.raises(ApiError) as caught:
+        api.set_cron(**kwargs, apply=True)
+    assert caught.value.reason == reason
+    assert not (tmp_path / "wicket" / "cronjobs").exists()
+
+
+def test_set_names_each_line_syncdata_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    _job(tmp_path, "syncdata", "location = ~/.data/a\nswitch = off\n")
+    with pytest.raises(ApiError) as caught:
+        api.set_cron("syncdata", switch="on", schedule="20 * * * *", apply=True)
+    assert "'host = ' line" in str(caught.value)
+    assert "'location = ' line" not in str(caught.value)
+    _job(tmp_path, "syncdata", "host = h\nlocation = ~/.data/a\nswitch = off\n")
+    api.set_cron("syncdata", switch="on", schedule="20 * * * *", apply=True)
+    assert jobs.read_settings(_file(tmp_path, "syncdata"))["switch"] == ["on"]
+
+
+def test_set_from_the_command_line_prints_the_file_and_the_next_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    assert cron_cli.main(["set", "summary", "--schedule", "45 * * * *", "--apply"]) == 0
+    out = capsys.readouterr().out
+    assert "schedule = 45 * * * *" in out and "wicket cron install --apply" in out
+
+
+def test_cron_set_help_names_the_schedule_in_lower_case(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as done:
+        cron_cli.parser().parse_args(["set", "--help"])
+    out = capsys.readouterr().out
+    assert done.value.code == 0
+    assert "'mm hh dom mon dow'" in out and "M H DOM MON DOW" not in out

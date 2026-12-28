@@ -2,7 +2,8 @@
 
 The cron jobs an installed wicket owns: each job's switch and time are its own file,
 ``~/.config/wicket/cronjobs/<job>``. ``list`` shows each job, ``install`` writes wicket's one
-block of the user crontab, and ``run`` is what that block's lines call. No verb opens an
+block of the user crontab, ``run`` is what that block's lines call, and ``set`` changes
+one job's switch or schedule in its file (``install`` then writes the crontab). No verb opens an
 IMAP connection.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
@@ -54,6 +55,13 @@ def _cmd_run(args: argparse.Namespace) -> int:
     )
 
 
+def _cmd_set(args: argparse.Namespace) -> int:
+    result = api.set_cron(
+        args.job, switch=args.switch, schedule=args.schedule, apply=args.apply
+    )
+    return json_renderer.show(args, result, plaintext.print_set)
+
+
 def subcommands() -> list[tuple[str, str]]:
     """One (verb, summary) per verb: the one home of each verb's help text."""
     return [
@@ -66,6 +74,10 @@ def subcommands() -> list[tuple[str, str]]:
             "Write wicket's one block of the user crontab, replacing every earlier one.",
         ),
         ("run", "Run one job now, as cron does, appending its output to cron.log."),
+        (
+            "set",
+            "Change one job's switch or schedule in ~/.config/wicket/cronjobs/<job>.",
+        ),
     ]
 
 
@@ -92,6 +104,19 @@ def parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser("run")
     p_run.add_argument("job", choices=[job for job, _ in JOBS], help="The job to run.")
     p_run.set_defaults(func=_cmd_run)
+
+    p_set = sub.add_parser("set")
+    p_set.add_argument("job", choices=[job for job, _ in JOBS], help="The job to set.")
+    p_set.add_argument(
+        "--switch", choices=["on", "off"], help="Turn the job on or off."
+    )
+    p_set.add_argument(
+        "--schedule",
+        metavar="'mm hh dom mon dow'",
+        help="When it runs: five crontab fields, such as '30 * * * *'.",
+    )
+    add_flags(p_set)
+    p_set.set_defaults(func=_cmd_set)
 
     for verb_parser in sub.choices.values():
         json_renderer.add_flag(verb_parser)
