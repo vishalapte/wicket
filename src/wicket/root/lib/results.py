@@ -366,3 +366,33 @@ class FilterRoot(TypedDict):
     object: Literal["list"]
     data: list[MessageRow]
     has_more: bool
+
+
+#: What a step of ``wicket init`` is, and what was done at it.
+InitStepName = Literal["config", "account", "credentials", "store", "job", "cron"]
+InitDone = Literal["kept", "made", "would_make", "would_ask", "declined"]
+
+
+class InitStep(TypedDict):
+    """One step of ``wicket init``: what it is (the provider ``config`` folder, the
+    ``account`` link, its ``credentials``, the ``store``, each cron ``job`` file, the
+    ``cron`` block), its path, and
+    what was done: ``kept`` (already there), ``made``, ``would_make`` or ``would_ask`` (a
+    dry run), or ``declined`` (the store, on a no or with no terminal)."""
+
+    object: Literal["init_step"]
+    step: InitStepName
+    path: str
+    done: InitDone
+
+
+class InitRoot(TypedDict):
+    """What ``wicket init`` returns: the account, each step in order, the cron jobs that
+    are on, and whether it was a dry run (no ``--apply``: nothing written, nothing asked).
+    """
+
+    object: Literal["init"]
+    account: str
+    steps: list[InitStep]
+    on: list[str]
+    dry_run: bool

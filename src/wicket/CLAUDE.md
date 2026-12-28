@@ -131,6 +131,22 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     entry in the faces layer, no CLI command: it starts the handler, waits, and logs
     `mailjobs.exit`; it never kills it. `failures` reads those lines back
     (`lib/failures.py`, `log.parse_line`).
+  - `cron/` (a noun): the schedule an installed wicket owns. Each job's file is
+    `~/.config/wicket/cronjobs/<job>` (`env.resolve_cronjobs_dir`), read by
+    `lib/jobs.py`'s `read_settings`, racecar's own rule (`_job_settings.read_settings`;
+    `tests/test_cron.py` holds the two alike). `lib/jobs.py` holds the six jobs (`JOBS`),
+    `plan` (each on, off or unavailable) and `racecar_dir`, the first folder holding all of
+    `RACECAR_FILES`: the checkout's `.racecar/scripts/`, else
+    `<sys.prefix>/share/wicket/racecar/` (pyproject's data-files install them there).
+    `lib/crontab.py` is the only code that runs `crontab`: it writes wicket's one block,
+    stripping every earlier `# BEGIN wicket` block by `install_cron.sh`'s rule, and
+    `install` is what `cron install` and `wicket init` both call. `lib/run.py` runs a job:
+    wicket's four as the steps their old `scripts/cron` scripts took, each a child process of
+    the running Python (`call`, the only code that starts one), racecar's two as racecar's
+    own `.py` with `--config` wicket's own file. `wicket init` (`root/api.py`'s
+    `init_root`, `root/lib/init.py`) reaches the account link through `account/lib/link.py`
+    (`create_link`, the rule `account create` also calls), and the cron install through
+    `cron/lib/crontab.py`; the store is made only on the face's yes (`plaintext.ask`).
   - `lookup.py` (beside `filing` and `search`): the one home of the resolve rule,
     a Message-ID to its stored file (`lookup.resolve`), which `wicket resolve`
     (`root/lib/resolve.py`) and `wicket pin` (`pin/lib`) both call, so no noun

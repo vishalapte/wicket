@@ -22,6 +22,8 @@ from typing import cast
 import pytest
 
 from wicket import env, log
+from wicket.cron.lib import crontab as cron_crontab
+from wicket.cron.lib import run as cron_run
 from wicket.manifest import read_shard, shard_path, write_shard
 from wicket.records import Row
 
@@ -183,6 +185,23 @@ def _no_imap(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("a test opened an IMAP connection")
 
     monkeypatch.setattr(imaplib, "IMAP4_SSL", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_crontab(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse the user's real crontab and every cron job step, so no test reads or writes
+    the crontab or starts a child process of wicket on the real home.
+
+    A test that needs them installs its own fake with ``monkeypatch.setattr``, which wins
+    for that test.
+    """
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a test reached the real crontab or started a cron step")
+
+    monkeypatch.setattr(cron_crontab, "read_crontab", refuse)
+    monkeypatch.setattr(cron_crontab, "write_crontab", refuse)
+    monkeypatch.setattr(cron_run, "call", refuse)
 
 
 @pytest.fixture(autouse=True)

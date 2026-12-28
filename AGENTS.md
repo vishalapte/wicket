@@ -32,8 +32,10 @@ flags, never its bytes), and `python -m wicket.mailjobs` starts the handlers of 
 packages `~/.config/wicket/mailjobs/settings.json` lists, detached, on the mail wicket filed
 within `--last` (each `.eml`'s modified time; wicket keeps no record of what it handed out)
 that their `mailjobs.json` rows match, logs each handler's exit, and names the ones
-that failed (docs/MAILJOBS.md; wicket runs them as executables and never imports an app). The
-cron jobs are `scripts/cron/*.sh`, scheduled by `make cron`.
+that failed (docs/MAILJOBS.md; wicket runs them as executables and never imports an app). `wicket init` sets one account up end to end (its folders, password, store on a yes, and
+cron), and `python -m wicket.cron` lists, installs and runs the cron jobs: it owns wicket's
+one crontab block, runs wicket's four jobs inside the package and racecar's snapshot and
+syncdata from racecar's own job files (`make cron` calls it).
 It was
 lifted out of `factotum`; its consumers (factotum, meridian) depend on it. Two
 providers, Gmail and Fastmail (`wicket.provider`), chosen by where an account's

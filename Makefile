@@ -26,6 +26,14 @@ include racecar.mk
 # Otherwise stdlib-only with shape=src; racecar.mk's detected defaults
 # (SRC=src, LIB_PYPROJECT=pyproject.toml) are exactly right.
 
-# racecar's `make cron` schedules each job in scripts/cron/ only where the owner's
-# ~/.config/wicket/cronjobs/<job> holds `switch = on`, at its `schedule =` time, so
-# installing starts nothing.
+# wicket schedules its own jobs (owner, 2026-12-27: "wicket cron owns it"): `make cron` and
+# `make cron-list` are `python -m wicket.cron install --apply` and `list`, which write and read
+# wicket's one crontab block from ~/.config/wicket/cronjobs/<job> (`switch = on`, its
+# `schedule =` time), racecar's snapshot and syncdata among them. These two recipes replace
+# racecar.mk's, so make names them overridden.
+cron: ## Write the jobs ~/.config/wicket/cronjobs/ switches on into wicket's crontab block
+	$(RC_PYTHON) -m wicket.cron install --apply
+
+cron-list: ## Show each job, on, off or unavailable and why; never touches crontab
+	@$(RC_PYTHON) -m wicket.cron list
+

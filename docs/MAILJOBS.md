@@ -15,8 +15,8 @@ it never imports wicket, and it never reads the mail root's layout. `~/.local/bi
 in wicket's own venv, so an app calls it from its own.
 
 One more switch is the owner's, once per machine: `switch = on` in
-`~/.config/wicket/cronjobs/mailjobs`, beside its `schedule =` line, then `make cron`,
-schedules the dispatch.
+`~/.config/wicket/cronjobs/mailjobs`, beside its `schedule =` line, then
+`python -m wicket.cron install --apply` (or `make cron`), schedules the dispatch.
 
 ## One run, start to end
 
@@ -46,9 +46,9 @@ order. Each step's detail is in the section named.
 
 What wicket's owner controls:
 
-- whether the job runs at all: `switch = on` in `~/.config/wicket/cronjobs/mailjobs`, then `make cron`;
+- whether the job runs at all: `switch = on` in `~/.config/wicket/cronjobs/mailjobs`, then `python -m wicket.cron install --apply`;
 - how often: that file's `schedule =` line, hourly at :30, after the :00 fetch;
-- how far back: `--last 2d`, in `scripts/cron/mailjobs.sh`;
+- how far back: `--last 2d`, in the `mailjobs` job (`wicket.cron.lib.run`);
 - which packages may run: `settings.json` `packages`; a package not listed never runs;
 - where a package's handlers may live: its `path`; a handler outside it is refused
   (`outside_package`);
@@ -80,11 +80,11 @@ What a package controls:
 | `~/.config/<app>/settings` | the app or the owner | the app's own `key = value` settings; wicket reads only `mailjobs = on` or `off` |
 | `~/.config/<app>/mailjobs/handlers.json` | the app or the owner | a JSON list of the full paths of its rows files (a leading `~` is expanded) |
 | `<anywhere>/mailjobs.json` | the app | its jobs: a JSON list of rows |
-| `~/.config/wicket/cronjobs/mailjobs` | the owner | `switch = on` and `schedule = 30 * * * *` schedule `scripts/cron/mailjobs.sh` (`mailjobs run --last 2d --apply`), hourly at :30 |
+| `~/.config/wicket/cronjobs/mailjobs` | the owner | `switch = on` and `schedule = 30 * * * *` schedule the `mailjobs` job (`python -m wicket.cron run mailjobs`: `mailjobs run --last 2d --apply`), hourly at :30 |
 | `~/.local/state/wicket/log/wicket.log` | every run; the waiter (`wicket.mailjobs.exit`) | one `mailjobs.exit` line per handler that ended |
 
 `~/.config/wicket` holds folders: `accounts/`, `mailjobs/` and `cronjobs/`, one file per job
-that `make cron` reads, racecar's `snapshot` and `syncdata` among them.
+that `wicket cron` reads, racecar's `snapshot` and `syncdata` among them.
 `~/.config/wicket/config` and `~/.config/wicket/defaults` are no longer read by anything;
 delete them. The `mailjobs` job runs at the `schedule =` line of
 `~/.config/wicket/cronjobs/mailjobs`.

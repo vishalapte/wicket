@@ -2,11 +2,11 @@
 
 Portable, read-only mail tooling over IMAP: catalog a mailbox, fetch matching .eml,
 report over the manifest, ingest a local export, list the stored messages a search
-matches, or resolve a Message-ID to its stored file.
+matches, resolve a Message-ID to its stored file, or set an account up.
 
 The package's own command line: it lists the nouns this package composes in ``commands()``
 and runs the verbs declared on the package itself, ``catalog``, ``fetch``, ``report``,
-``ingest``, ``filter`` and ``resolve`` (`python -m wicket <verb> ...`). Their code is
+``ingest``, ``filter``, ``resolve`` and ``init`` (`python -m wicket <verb> ...`). Their code is
 ``wicket.root``, so a root verb is addressed like any other noun's, from ``api`` to its renderer.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
@@ -21,7 +21,8 @@ HALT, `python -m wicket.halt`, the one door that sets and clears it (each logged
 account, `python -m wicket.account`, a folder in ~/.config/wicket/accounts holding an
 imap.json link, each store's summary, `python -m wicket.summary`, and the pin,
 `python -m wicket.pin`, which locks a stored file against deletion, and the mail jobs,
-`python -m wicket.mailjobs`, which hands recently filed mail to other apps' handlers. This
+`python -m wicket.mailjobs`, which hands recently filed mail to other apps' handlers, and the
+cron jobs, `python -m wicket.cron`, which owns wicket's crontab block. This
 node lists the nouns in `commands()` beside its verbs; a bare `python -m wicket` prints
 them, runnable as printed.
 ``main()`` is ``lib.cli.run``: an ``ApiError`` the api raises is printed on stderr and its
@@ -37,9 +38,11 @@ from pathlib import Path
 
 from wicket.env import ACCOUNT_ENV_VAR, DEFAULT_THREADS
 from wicket.errors import ApiError
+from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.renderer import json as json_renderer
 from wicket.log import configure_logging, running_version
+from wicket.provider import PROVIDERS
 from wicket.root import api
 from wicket.root.lib.renderer import plaintext
 from wicket.schema import returns
@@ -105,6 +108,13 @@ def commands() -> list[tuple[str, str]]:
                 "Hand the mail wicket filed within --last to the packages whose "
                 "mailjobs.json rows match it: list their rows, run the dispatch, and "
                 "name the handlers that failed."
+            ),
+        ),
+        (
+            "cron",
+            (
+                "The cron jobs: each job's switch and time in "
+                "~/.config/wicket/cronjobs/<job>, and wicket's one crontab block."
             ),
         ),
     ]
@@ -191,6 +201,14 @@ def _cmd_filter(args: argparse.Namespace) -> int:
     return json_renderer.show(args, result, plaintext.print_filter)
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    confirm = plaintext.ask if sys.stdin.isatty() else None
+    result = api.init_root(
+        args.account, args.provider, apply=args.apply, confirm=confirm
+    )
+    return json_renderer.show(args, result, plaintext.print_init)
+
+
 def _cmd_resolve(args: argparse.Namespace) -> int:
     result = api.resolve_root(ids=args.id)
     dangling = any(ref["file"] is None for ref in result["data"])
@@ -205,6 +223,7 @@ def subcommands() -> list[tuple[str, str]]:
         ("ingest", "Additively file .eml into the manifest + messages/"),
         ("filter", "The stored messages a search matches, newest first"),
         ("resolve", "Each Message-ID's normalized form and its stored file"),
+        ("init", "Set one account up: its folders, password, store and cron jobs"),
     ]
 
 
@@ -576,6 +595,32 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         help="A Message-ID, with or without <>; after -- when one starts with -.",
     )
     p_resolve.set_defaults(func=_cmd_resolve)
+
+    p_init = sub.add_parser(
+        "init",
+        description=(
+            "Set one account up end to end: make ~/.config/<provider>/<account>/ "
+            "(0700), link the account's imap.json to it, ask for the login and app "
+            "password when it holds none (saved 0600), make the store under the mail "
+            "root only on your yes at the prompt, write each job's file in "
+            "~/.config/wicket/cronjobs/ that does not exist yet (fetch_last2d, fetch_full, "
+            "mailjobs and summary on at wicket's default times; snapshot and syncdata off, "
+            "since only you can name their folder or host; an existing file is never "
+            "changed), and write wicket's crontab block from them. Without --apply nothing "
+            "is written or asked, and the files it would write are listed. "
+            "The mail root must exist: it is never made."
+        ),
+    )
+    p_init.add_argument("account", help="The account's address: its folder's name.")
+    p_init.add_argument(
+        "--provider",
+        required=True,
+        choices=[p.name for p in PROVIDERS],
+        help="Where the account's mail is: its imap.json lives under "
+        "~/.config/<provider>/<account>/.",
+    )
+    add_flags(p_init)
+    p_init.set_defaults(func=_cmd_init)
 
     for verb_parser in sub.choices.values():
         json_renderer.add_flag(verb_parser)

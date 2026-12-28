@@ -14,6 +14,8 @@ import logging
 from datetime import datetime
 from typing import cast
 
+from wicket.lib.apply import print_dry_run
+
 from ..results import (
     AccountsView,
     BucketView,
@@ -24,6 +26,7 @@ from ..results import (
     FilterRoot,
     IngestRoot,
     IngestStore,
+    InitRoot,
     ReportRoot,
     ResolveRoot,
     ReusedMessageId,
@@ -506,6 +509,35 @@ def print_resolve(result: ResolveRoot) -> None:
     """
     for ref in result["data"]:
         print(f"{ref['given']}\t{ref['id'] or '-'}\t{ref['file'] or 'not stored'}")
+
+
+_INIT_DONE = {
+    "kept": "already there",
+    "made": "made",
+    "would_make": "would make",
+    "would_ask": "would ask",
+    "declined": "not made",
+}
+
+
+def print_init(result: InitRoot) -> None:
+    """``wicket init`` as text: one line per step, what was done and where, then the cron
+    jobs that are on, then the dry-run line."""
+    for row in result["steps"]:
+        print(f"{row['step']:<12} {_INIT_DONE[row['done']]:<14} {row['path']}")
+    print(f"cron jobs on: {', '.join(result['on']) or 'none'}")
+    print_dry_run(result)
+
+
+def ask(question: str) -> bool:
+    """Ask ``question`` at the terminal; only ``y`` or ``yes`` is a yes, and the end of
+    input (Ctrl-D) is a no."""
+    try:
+        answer = input(f"{question} [y/N] ")
+    except EOFError:
+        print()
+        return False
+    return answer.strip().lower() in {"y", "yes"}
 
 
 def error(message: str) -> None:

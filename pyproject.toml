@@ -46,6 +46,21 @@ include = ["wicket*"]
 [tool.setuptools.package-data]
 wicket = ["py.typed", "error-codes.jsonl"]
 
+# racecar's seven job files (`wicket.cron.lib.jobs.RACECAR_FILES`, which a test holds this
+# table equal to), installed under <sys.prefix>/share/wicket/racecar/ where `wicket cron`
+# runs snapshot and syncdata from. racecar's sync is their one source; nothing copies them.
+[tool.setuptools.data-files]
+"share/wicket/racecar" = [".racecar/scripts/snapshot.py", ".racecar/scripts/syncdata.py"]
+"share/wicket/racecar/lib" = [".racecar/scripts/lib/__init__.py"]
+"share/wicket/racecar/lib/shared" = [
+    ".racecar/scripts/lib/shared/__init__.py",
+    ".racecar/scripts/lib/shared/_job_settings.py",
+]
+"share/wicket/racecar/cron" = [
+    ".racecar/scripts/cron/snapshot.sh",
+    ".racecar/scripts/cron/syncdata.sh",
+]
+
 [tool.black]
 target-version = ["py312"]
 
@@ -146,9 +161,9 @@ name = "wicket layering (the root noun's verbs and the nouns over the shared sto
 type = "layers"
 layers = [
   "wicket.__main__",
-  "wicket.alias.__main__ | wicket.store.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__ | wicket.summary.__main__ | wicket.pin.__main__ | wicket.mailjobs.__main__ | wicket.mailjobs.exit",
-  "wicket.root.api | wicket.alias.api | wicket.store.api | wicket.halt.api | wicket.account.api | wicket.exclude.api | wicket.summary.api | wicket.pin.api | wicket.mailjobs.api",
-  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.root.lib.resolve | wicket.root.lib.filter | wicket.alias.lib | wicket.store.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib | wicket.summary.lib | wicket.pin.lib | wicket.mailjobs.lib",
+  "wicket.alias.__main__ | wicket.store.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__ | wicket.summary.__main__ | wicket.pin.__main__ | wicket.mailjobs.__main__ | wicket.mailjobs.exit | wicket.cron.__main__",
+  "wicket.root.api | wicket.alias.api | wicket.store.api | wicket.halt.api | wicket.account.api | wicket.exclude.api | wicket.summary.api | wicket.pin.api | wicket.mailjobs.api | wicket.cron.api",
+  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.root.lib.resolve | wicket.root.lib.filter | wicket.root.lib.init | wicket.alias.lib | wicket.store.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib | wicket.summary.lib | wicket.pin.lib | wicket.mailjobs.lib | wicket.cron.lib",
   "wicket.root.lib.ingest | wicket.root.lib.fetch_imap",
   "wicket.root.lib.results | wicket.root.options",
   "wicket.reconcile",

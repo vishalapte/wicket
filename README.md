@@ -39,29 +39,26 @@ other tools read it.
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 
-# 0. Make the account's folder and link its imap.json to the file that holds (or will
-#    hold) the credential. An account with no folder is a silent no-op (exit 0) for
-#    fetch and catalog. `python -m wicket.account create ... --apply` does the same.
-mkdir -p ~/.config/gmail/you@gmail.com ~/.config/wicket/accounts/you@gmail.com
-ln -s ~/.config/gmail/you@gmail.com/imap.json ~/.config/wicket/accounts/you@gmail.com/imap.json
-#    Make the account's store under the mail root ($WICKET_DATA_DIR, ~/.data/mail by
-#    default). wicket never makes one: a verb run for an account with no store exits 2.
-mkdir -p ~/.data/mail/you@gmail.com
+# Set the account up: its folders, the app password (make one at
+# myaccount.google.com/apppasswords), its store under the mail root ($WICKET_DATA_DIR,
+# ~/.data/mail by default, which must exist), and the cron jobs. Without --apply it shows
+# what it would do and writes nothing; with it, it asks for the password and asks before it
+# makes the store.
+wicket init you@gmail.com --provider gmail --apply
 
-# 1. Observe the mailbox into a year-sharded manifest (headers only, no bodies).
-#    First run prompts for your Gmail address + app password (generate one at
-#    myaccount.google.com/apppasswords) and saves it 0600 to
-#    ~/.config/wicket/accounts/you@gmail.com/imap.json, through the link.
-#    --full sweeps every year; later runs with no flag sweep the last 30 days.
+# Then the first full pass: observe the mailbox (headers only), get every message into
+# staging/, and file it.
 wicket catalog --mail-account you@gmail.com --full
-
-# 2. Get full .eml for one or more sender domains into staging/; ingest --staged files them.
-#    Omit --domains to get every message, year by year, until Gmail throttles.
-wicket fetch --mail-account you@gmail.com --domains chase.com,amazon.com
-
-# 3. Read the manifest, no IMAP: who emails you most, every address ever seen.
-wicket report --mail-account you@gmail.com --senders
+wicket fetch --mail-account you@gmail.com
+wicket ingest --staged --mail-account you@gmail.com
 ```
+
+`wicket init` makes `~/.config/<provider>/<account>/` (`0700`), links
+`~/.config/wicket/accounts/<account>/imap.json` to it, saves the login and app password there
+`0600`, makes the store `<mail root>/<account>/` only when you answer y, writes each job's
+file in `~/.config/wicket/cronjobs/` that does not exist yet, and writes wicket's crontab block
+from those files (see "Scheduled jobs"). Run again, it keeps what is there, and it never
+changes a job file that exists. It never makes the mail root: an absent one is a locked vault.
 
 Add `--dry-run` to `catalog`, `fetch`, or `ingest` to preview without writing.
 When `~/.config/wicket/accounts` holds one folder with an `imap.json`, `--mail-account` is
@@ -404,42 +401,66 @@ set right by the next.
 
 ### Scheduled jobs
 
-Each job is one script in `scripts/cron/`, in the form meridian's jobs take. On each machine
-every job has one file of its own, `~/.config/wicket/cronjobs/<job>`, one `key = value` per
-line: `switch = on` (anything else, or no file, is off), `schedule = <cron time>`, and any
-setting the job's own script reads. `make cron` (racecar's `install_cron.sh`) writes a
-crontab line for each job switched on, at its `schedule =` time.
-`make cron-list` prints each job, on or off and why. Every job
-appends its output to `~/.local/state/wicket/cron.log` and exits non-zero when it failed; no
-job sends mail.
+wicket schedules its own jobs, from inside the package: no checkout and no `make` is needed.
+On each machine every job has one file of its own, `~/.config/wicket/cronjobs/<job>`, one
+`key = value` per line: `switch = on` (anything else, or no file, is off), `schedule = <cron
+time>`, and any setting the job reads. `python -m wicket.cron install --apply` (or `make cron`)
+writes wicket's one block of the user crontab, `# BEGIN wicket jobs ...` to `# END wicket`,
+one line per job switched on, each calling `python -m wicket.cron run <job>` under the Python
+that installed it (under Homebrew, the same Python under `$(brew --prefix)/opt/wicket/`, which
+an upgrade keeps; a Python an upgrade would remove is refused), with `WICKET_DATA_DIR` and
+`XDG_STATE_HOME` when they are set at install, and its output appended to `~/.local/state/wicket/cron.log`; every earlier wicket block, the one racecar's `make cron` wrote included,
+is replaced, so no job runs twice, and every other line is kept. `python -m wicket.cron list`
+(or `make cron-list`) prints each job, on, off or unavailable and why. Every job appends a
+`<UTC time> <job>` line and its output to `~/.local/state/wicket/cron.log` and exits non-zero
+when it failed; no job sends mail, because its line sends what it prints there too.
 
 | Job | Schedule | What it does |
 |---|---|---|
-| `fetch_last2d` | hourly at :00 | `scripts/fetch_accounts.sh --last 2d`, then `python -m wicket.summary refresh`. |
-| `fetch_full` | daily at 07:30 | `scripts/fetch_accounts.sh`, then `python -m wicket.summary refresh`. |
+| `fetch_last2d` | hourly at :00 | clear every HALT older than 720 minutes, then for each account `fetch --last 2d --non-interactive` and `ingest --staged`, then `python -m wicket.summary refresh`. |
+| `fetch_full` | daily at 07:30 | the same, with no `--last`. |
 | `summary` | hourly at :40 | `python -m wicket.summary refresh`. |
 | `mailjobs` | hourly at :30 | `python -m wicket.mailjobs run --last 2d --apply`, its stdout to `/dev/null`: each match reaches its handler on every run whose window covers its filing time, so every handler must be idempotent ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). |
-| `snapshot` | hourly at :50 | racecar's `.racecar/scripts/cron/snapshot.sh`: commit every change under the mail root, one commit per local day, then `git gc --auto`. |
+| `snapshot` | hourly at :50 | racecar's `snapshot.py`: commit every change under the mail root, one commit per local day, then `git gc --auto`. |
+| `syncdata` | off here | racecar's `syncdata.py`: copy the folders its file names from another host. |
 
-`scripts/fetch_accounts.sh` clears every HALT older than 720 minutes, then for each account
-runs `fetch --non-interactive` with its arguments and `ingest --staged`, logging `cron.run`
-and `cron.exit` to `wicket.log`; one account's failure does not stop the next.
+`wicket init` writes each job's file that does not exist yet, and never changes one that does:
+`fetch_last2d`, `fetch_full`, `mailjobs` and `summary` `switch = on` at the times above;
+`snapshot` and `syncdata` `switch = off`, each with a comment saying what to add, because each
+needs a folder or a host that only you can name. Without `--apply` it lists the files it would
+write.
 
-The snapshot is racecar's job, delivered identical to every repo and not in `scripts/cron/`.
-`make cron` schedules it from `~/.config/wicket/cronjobs/snapshot`: `switch = on`, its
-`schedule = <cron time>` line, and one `location = <folder>` line per folder to commit (here,
-the mail root). With no such file it is not scheduled. A location that is missing, or an empty mount point (a locked
-vault), fails and is never created. It keeps one commit per day by amending its own commit for today (marked by the trailer
-`Snapshot: hourly`); it never rewrites a commit you made or one a remote holds, and refuses
-mid-merge or on a detached HEAD. The mail root's `.gitignore` keeps every `.eml`, and each
-store's `manifest/.lock`, out of git.
+**Upgrading a checkout from racecar's `make cron`.** This release moves wicket's jobs into the
+package and deletes the old job scripts under `scripts/` (the four `cron/` jobs and
+`fetch_accounts.sh`), which a crontab written by the old `make cron` still runs. Right after updating the checkout, run `make cron`
+from it once: it writes the new block, replacing the old one, and `make cron-list` shows each
+job. Until then the old lines run files that are gone, and no mail is fetched.
+
+A fetch job logs each step as `cron.run` and `cron.exit` in `wicket.log`, and drops the step's
+output; one account's failure does not stop the next. On macOS each fetch runs under
+`caffeinate -i`.
+
+`snapshot` and `syncdata` are racecar's jobs and stay racecar's code. `wicket cron` runs
+racecar's own `snapshot.py` or `syncdata.py` with the running Python and
+`--config ~/.config/wicket/cronjobs/<job> --apply`, from the first folder that holds racecar's
+job files: this checkout's `.racecar/scripts/`, else `<python prefix>/share/wicket/racecar/`,
+where `pip install` puts exactly those seven files (`snapshot.py`, `syncdata.py`, the two
+`lib/` packages and `_job_settings.py` they import, and the two `cron/` wrappers), declared
+as data-files in `pyproject.toml`. Where neither holds them, `cron list` shows both unavailable. The snapshot
+reads `~/.config/wicket/cronjobs/snapshot`: `switch = on`, its `schedule = <cron time>`
+line, and one `location = <folder>` line per folder to commit (here, the mail root). A
+location that is missing, or an empty mount point (a locked vault), fails and is never
+created. It keeps one commit per day by amending its own commit for today (marked by the
+trailer `Snapshot: hourly`); it never rewrites a commit you made or one a remote holds, and
+refuses mid-merge or on a detached HEAD. The mail root's `.gitignore` keeps every `.eml`, and
+each store's `manifest/.lock`, out of git.
 
 ## Settings
 
 wicket reads its settings from environment variables, the account folders under
 `~/.config/wicket/accounts`, and five owner-authored maps at the mail root. `~/.config/wicket`
 holds folders: `accounts/`, `mailjobs/` (which holds `settings.json`,
-[`docs/MAILJOBS.md`](docs/MAILJOBS.md)) and `cronjobs/`, one file per job that `make cron`
+[`docs/MAILJOBS.md`](docs/MAILJOBS.md)) and `cronjobs/`, one file per job that `wicket cron`
 reads, racecar's `snapshot` and `syncdata` among them. `~/.config/wicket/config`,
 `~/.config/wicket/defaults`, and the flat `cronjobs`, `snapshot` and `syncdata` files the
 `cronjobs/` folder replaced, are no longer read by anything.
@@ -834,11 +855,16 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.mailjobs failures   [subcommand] OK
     python -m wicket.mailjobs list   [subcommand] OK
     python -m wicket.mailjobs run   [subcommand] OK
+  python -m wicket.cron   [Pattern 3 (leaf)] OK
+    python -m wicket.cron list   [subcommand] OK
+    python -m wicket.cron install   [subcommand] OK
+    python -m wicket.cron run   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK
   python -m wicket ingest   [subcommand] OK
   python -m wicket filter   [subcommand] OK
   python -m wicket resolve   [subcommand] OK
+  python -m wicket init   [subcommand] OK
 ```
 <!-- END cli-tree -->

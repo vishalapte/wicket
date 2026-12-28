@@ -134,6 +134,11 @@ WICKET_LOG_FILENAME = "wicket.log"
 MAILJOBS_FILENAME = "mailjobs"
 MAILJOBS_SETTINGS_FILENAME = "settings.json"
 MAILJOBS_HANDLERS_FILENAME = "handlers.json"
+# The cron jobs (`wicket.cron`): each job's own file, ``~/.config/wicket/cronjobs/<job>``
+# (``switch = on``, ``schedule = ...``), owner-written; and ``cron.log`` in the state base,
+# where a job's run appends what its steps print.
+CRONJOBS_DIRNAME = "cronjobs"
+CRON_LOG_FILENAME = "cron.log"
 # A package's own ``~/.config/<name>/settings``, ``key = value`` lines; wicket reads only
 # its ``mailjobs = on|off`` switch.
 APP_SETTINGS_FILENAME = "settings"
@@ -654,6 +659,29 @@ def resolve_wicket_log_path() -> Path:
     Beside the account logs, in the same owner-only dir. Never created here.
     """
     return _state_base() / LOG_DIRNAME / WICKET_LOG_FILENAME
+
+
+def resolve_provider_dir(provider: str, account: str) -> Path:
+    """``~/.config/<provider>/<account>/``: the folder an account's ``imap.json`` links
+    into, beside wicket's own ``~/.config/wicket`` (`DEFAULT_STATE_DIR`, read at call time).
+
+    Never created here; `wicket init` makes it.
+    """
+    return DEFAULT_STATE_DIR.parent / provider / account
+
+
+def resolve_cronjobs_dir() -> Path:
+    """``~/.config/wicket/cronjobs/``: one file per cron job, its switch and schedule.
+
+    Under `DEFAULT_STATE_DIR` (read at call time). Never created here; the owner writes it.
+    """
+    return DEFAULT_STATE_DIR / CRONJOBS_DIRNAME
+
+
+def resolve_cron_log_path() -> Path:
+    """``cron.log`` (``<state base>/cron.log``): what each cron job's steps print. Never
+    created here."""
+    return _state_base() / CRON_LOG_FILENAME
 
 
 def resolve_mailjobs_settings_path() -> Path:

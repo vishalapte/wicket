@@ -69,6 +69,7 @@ REVIEWED = Counter(
         ("env.py", "read_mailjobs_settings"): 1,  # no settings.json: no package
         ("mailjobs/lib/failures.py", "exit_lines"): 1,  # no wicket.log: no exit
         ("mailjobs/exit.py", "main"): 1,  # no exec: mailjobs.exit code=127
+        ("root/lib/renderer/plaintext.py", "ask"): 1,  # Ctrl-D at the prompt: a no
     }
 )
 

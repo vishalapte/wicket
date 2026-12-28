@@ -1,5 +1,6 @@
 """``--apply``: alias, store, exclude, account and mailjobs write the owner's maps and
-config, and mailjobs run starts its handlers, only when asked.
+config, mailjobs run starts its handlers, and cron install and init write the crontab and
+an account's folders, only when asked.
 
 Without ``--apply`` each writing verb is a dry run: it exits 0, says nothing was written,
 carries ``dry_run`` under ``--json`` and leaves every file as it was. With it the verb
@@ -23,15 +24,19 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import stored
+from wicket import __main__ as root_cli
 from wicket import env
 from wicket.account import __main__ as account_cli
 from wicket.alias import __main__ as alias_cli
+from wicket.cron import __main__ as cron_cli
+from wicket.cron.lib import crontab
 from wicket.exclude import __main__ as exclude_cli
 from wicket.mailjobs import __main__ as mailjobs_cli
 from wicket.store import __main__ as store_cli
 
 Run = Callable[..., tuple[int, str, str]]
 ME = "you@gmail.com"
+NEW = "init@gmail.com"  # init's account: its password saved, no link yet
 DRY_RUN_LINE = "dry run: nothing written; pass --apply to write\n"
 
 
@@ -72,6 +77,8 @@ CASES = {
     ),
     "account delete": (account_cli.main, ["delete", ME]),
     "mailjobs run": (mailjobs_cli.main, ["run", "--last", "2d"]),
+    "cron install": (cron_cli.main, ["install"]),
+    "root init": (root_cli.main, ["init", NEW, "--provider", "gmail"]),
 }
 
 
@@ -80,7 +87,8 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A scratch mail root with all four maps, one account whose imap.json links Gmail and
     whose store holds a receipt filed now, and the mailjobs settings.json listing
     ``oldapp``, whose one row matches the receipt and whose handler writes ``started``
-    beside itself."""
+    beside itself. The crontab is ``crontab.txt`` in ``home``, one cron job is switched
+    on, and ``init@gmail.com`` has its password saved and no link yet."""
     mail = tmp_path / "mail"
     (mail / ME).mkdir(parents=True)
     (mail / "travel").mkdir()
@@ -117,6 +125,17 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "wicket" / "mailjobs" / "settings.json").write_text(
         json.dumps(settings), encoding="utf-8"
     )
+    cronjobs = tmp_path / "wicket" / "cronjobs"
+    cronjobs.mkdir()
+    (cronjobs / "summary").write_text("switch = on\nschedule = 40 * * * *\n")
+    tab = tmp_path / "crontab.txt"
+    monkeypatch.setattr(
+        crontab, "read_crontab", lambda: tab.read_text() if tab.exists() else ""
+    )
+    monkeypatch.setattr(crontab, "write_crontab", tab.write_text)
+    new = tmp_path / "gmail" / NEW
+    new.mkdir()
+    (new / "imap.json").write_text(json.dumps({"email": NEW, "app_password": "x"}))
     return tmp_path
 
 

@@ -59,6 +59,10 @@ it names, then to the account it resolves (`_resolve`), so every log line of the
 names it.
 """
 
+# The root noun's seven verbs each keep their orchestration here, one api per noun, and
+# init (the seventh) took the module past pylint's 1000 lines.
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 import imaplib
@@ -72,7 +76,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import wicket.env as env  # pylint: disable=consider-using-from-import
+from wicket.account.lib.link import checked_name, create_link, link_path
 from wicket.auth import AuthError, Halted, load_credentials
+from wicket.cron.lib import crontab as cron_crontab
+from wicket.cron.lib import jobs as cron_jobs
 from wicket.domains import (
     domain_aliases_path,
     domain_routes_path,
@@ -92,8 +99,10 @@ from wicket.env import (
     normalize_account,
     require_mail_root,
     resolve_account,
+    resolve_cronjobs_dir,
     resolve_duplicates_dir,
     resolve_messages_dir,
+    resolve_provider_dir,
     resolve_staging_dir,
     resolve_state_dir,
     resolve_store_dir,
@@ -106,6 +115,7 @@ from wicket.filing import AccountFor, build_domain_query
 from wicket.log import event, set_process_account
 from wicket.manifest import load_store
 from wicket.provider import (
+    PROVIDERS,
     Provider,
     Search,
     Span,
@@ -117,6 +127,7 @@ from wicket.provider import (
 from wicket.records import Row
 from wicket.search import FLAG_TAGS, QuerySet, build_tree, held, parse_query
 
+from .lib import init as init_lib
 from .lib import report as report_lib
 from .lib.catalog import sweep
 from .lib.events import (
@@ -149,6 +160,8 @@ from .lib.results import (
     FetchRoot,
     FilterRoot,
     IngestRoot,
+    InitDone,
+    InitRoot,
     ReportCounts,
     ReportRoot,
     ResolveRoot,
@@ -985,6 +998,78 @@ def filter_root(  # pylint: disable=too-many-arguments
     return {"object": "list", "data": found, "has_more": False}
 
 
+def _done(changed: bool, apply: bool) -> InitDone:
+    """What a step that writes a file did: kept when nothing changes, else made, or
+    would_make in a dry run."""
+    if not changed:
+        return "kept"
+    return "made" if apply else "would_make"
+
+
+@refusals
+def init_root(  # pylint: disable=too-many-locals
+    account: str,
+    provider: str,
+    *,
+    apply: bool = False,
+    confirm: init_lib.Confirm | None = None,
+) -> InitRoot:
+    """Set one account up end to end; written only with ``apply``. Makes the provider folder
+    ``~/.config/<provider>/<account>/`` (``0700``), links the account's ``imap.json`` to it
+    (`account create`'s rule), asks for the login and app password when that file is absent
+    (`auth.load_credentials`, saved ``0600``), makes the store ``<mail root>/<account>``
+    only on a yes to ``confirm``'s question, writes each cron job's file in
+    ``~/.config/wicket/cronjobs/`` that does not exist from `cron_jobs.DEFAULTS` (an
+    existing one is never changed), and writes wicket's crontab block (`cron install`).
+    ``confirm`` is None with no terminal: then a missing password is refused and no store is
+    made. A dry run writes and asks nothing. Refuses an unknown provider, an
+    account name that is not one canonical folder name, a link to another folder, and an
+    absent mail root (a locked vault), before anything is written."""
+    names = [p.name for p in PROVIDERS]
+    if provider not in names:
+        raise ApiError(f"provider {provider!r} is not one of {', '.join(names)}")
+    with refusing():
+        mail_root = require_mail_root()
+    name = checked_name(account)
+    set_process_account(name)
+    folder = resolve_provider_dir(provider, name)
+    steps = [init_lib.make_folder(folder, apply)]
+    link = link_path(name)
+    if folder.is_dir():
+        linked = create_link(name, folder, apply)
+        steps.append(init_lib.step("account", link, _done(linked["changed"], apply)))
+    else:
+        steps.append(init_lib.step("account", link, "would_make"))
+    secret = folder / CREDENTIALS_FILENAME
+    if secret.is_file():
+        steps.append(init_lib.step("credentials", secret, "kept"))
+    elif not apply:
+        steps.append(init_lib.step("credentials", secret, "would_ask"))
+    else:
+        with refusing(AuthError, ValueError):
+            load_credentials(link, interactive=confirm is not None)
+        steps.append(init_lib.step("credentials", secret, "made"))
+    steps.append(init_lib.make_store(mail_root / name, apply, confirm))
+    cronjobs = resolve_cronjobs_dir()
+    job_steps = init_lib.write_job_files(cronjobs, cron_jobs.DEFAULTS, apply)
+    steps += job_steps
+    # A dry run plans the files it would write, so it shows the jobs --apply turns on.
+    pending = {
+        Path(s["path"]).name: cron_jobs.DEFAULTS[Path(s["path"]).name]
+        for s in job_steps
+        if s["done"] == "would_make"
+    }
+    cron = cron_crontab.install(cronjobs, cron_jobs.racecar_dir(), apply, pending)
+    steps.append(init_lib.step("cron", cronjobs, _done(cron["changed"], apply)))
+    return {
+        "object": "init",
+        "account": name,
+        "steps": steps,
+        "on": [row["job"] for row in cron["data"] if row["state"] == "on"],
+        "dry_run": not apply,
+    }
+
+
 # CLI spelling -> the function it binds. A verb spelled like a keyword or a builtin
 # (`import`, `list`) is a key here rather than a function name; the lexicon reads this
 # literal to find each verb.
@@ -993,6 +1078,7 @@ VERBS: dict[str, Callable[..., object]] = {
     "fetch": fetch_root,
     "filter": filter_root,
     "ingest": ingest_root,
+    "init": init_root,
     "report": report_root,
     "resolve": resolve_root,
 }

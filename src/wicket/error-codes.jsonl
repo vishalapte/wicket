@@ -17,3 +17,6 @@
 {"reason": "no_file_flags", "exit": 2, "when": "pin was asked on a system with no user-immutable file flag (Linux)", "fix": "Run pin on macOS: this system cannot lock a file against its owner. Nothing was changed."}
 {"reason": "unreachable", "exit": 1, "when": "the IMAP host could not be reached", "fix": "Check the network, then run again."}
 {"reason": "imap", "exit": 1, "when": "the IMAP server returned an error", "fix": "Run again later. If it repeats, check the provider's status page."}
+{"reason": "unknown_job", "exit": 2, "when": "cron run named no job wicket knows", "fix": "Name one of the jobs python -m wicket.cron list prints."}
+{"reason": "job_unavailable", "exit": 2, "when": "cron run named snapshot or syncdata, and no racecar folder holds racecar's job files", "fix": "Run it from a wicket checkout, or install wicket with pip, which puts them under <python prefix>/share/wicket/racecar/; then python -m wicket.cron list shows the job available. Nothing was run."}
+{"reason": "crontab_refused", "exit": 1, "when": "the user crontab could not be read, holds a wicket BEGIN with no END, or ~/.config/wicket/cronjobs is a file", "fix": "Correct what the message names, then run python -m wicket.cron install again. The crontab was not modified."}

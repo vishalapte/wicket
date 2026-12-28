@@ -171,6 +171,11 @@ external_surface:
       args: "ID... (one or more, after -- when one starts with -); --json"
       behavior: Each Message-ID's normalized form and its stored file, by the one rule in wicket.lookup -- every store in sorted order, the bare row first, then later copies; a row counts when manifest.is_held passes on the file manifest.row_file finds; excluded rows count. No IMAP. Every line prints before the exit.
       exit: "0 every ID stored, 1 an ID with no stored file, 2 when the mail root is absent"
+    - verb: wicket init
+      module: wicket.__main__
+      args: "ACCOUNT --provider {gmail,fastmail} [--apply | --dry-run] [--json]"
+      behavior: "Set one account up end to end: make ~/.config/<provider>/<account>/ (0700), link the account's imap.json to it (account create's rule, wicket.account.lib.link), ask for the login and app password when it holds none (auth.load_credentials, saved 0600), make the store <mail root>/<account> only on the owner's yes at the prompt (no terminal, or a no, makes none), and write wicket's crontab block (cron install). A dry run unless --apply: nothing written, nothing asked. Run again, each step is kept. The mail root is never made."
+      exit: "0 ok, 2 on an unknown provider, a name that is not one canonical folder name, a link to another folder, a missing password with no terminal, or an absent mail root; 1 when the crontab cannot be read"
     - verb: python -m wicket.pin
       module: wicket.pin.__main__
       args: "{set,clear,check} ID... [--json]"
@@ -211,6 +216,11 @@ external_surface:
       args: "{failures [--last AGE],list,run --last AGE [--app A] [--apply | --dry-run]} [--json]"
       behavior: Hand the mail wicket filed within --last to the packages listed in ~/.config/wicket/mailjobs/settings.json (the allow list; each a name, the folder its handlers must sit in, optional account patterns that only narrow the global ones, an exclusion always winning). Each package's ~/.config/<name>/mailjobs/handlers.json lists its rows files; each row is a query and a handler. list shows each row ready or skipped with one reason and the stores it reads. run takes a required --last AGE and tests every stored message filed within it (its .eml modified on or after AGE's first day, 00:00 UTC; the message's own date is not read) against every ready row, --app limiting the rows to one package; with --apply it starts each matching row's handler once, detached, through the waiter wicket.mailjobs.exit, which logs its exit code (mailjobs.exit). wicket keeps no record of what a run handed out, so a match reaches its handler on every run whose window covers its filing time, and handlers must be idempotent and safe to run concurrently. failures lists each row whose handler exited non-zero in the last day. The owner's own mail is never handed on. No IMAP.
       exit: "0 ok, 2 on a refused request (a settings.json that cannot be read or is not its shape, run without --last, an absent mail root, a stored file whose modified time cannot be read)"
+    - verb: python -m wicket.cron
+      module: wicket.cron.__main__
+      args: "{list,install [--apply | --dry-run],run JOB} [--json]"
+      behavior: "The schedule an installed wicket owns. Each job's switch and time are its own file, ~/.config/wicket/cronjobs/<job>, read by racecar's rule (jobs.read_settings, held alike with racecar's _job_settings by a test). list shows each of six jobs on, off or unavailable and why; install writes wicket's one crontab block (# BEGIN wicket jobs ... # END wicket), one line per job on, each `<python> -m wicket.cron run <job>` under the running Python, replacing every earlier wicket block (make cron's included) by install_cron.sh's rule and keeping every other line; run runs one job as cron does. wicket's fetch_last2d, fetch_full, mailjobs and summary run inside the package as the steps their old scripts took; racecar's snapshot and syncdata run racecar's own .py with --config wicket's job file, from the checkout's .racecar/scripts/ or <sys.prefix>/share/wicket/racecar/ (pyproject's data-files install the seven files there), and are unavailable where neither holds them. make cron and make cron-list call it."
+      exit: "0 ok, 1 when a run's step failed or the crontab cannot be read, 2 on an unknown job or a racecar job with no racecar folder"
   library_exports:
     - name: catalog
       module: wicket.root.api
@@ -236,21 +246,6 @@ external_surface:
     - name: 'install_system_deps.sh'
       path: 'scripts/install_system_deps.sh'
       purpose: 'Install system dependencies that cannot be pip-installed (called by make system-deps)'
-    - name: 'fetch_accounts.sh'
-      path: 'scripts/fetch_accounts.sh'
-      purpose: 'Clear old HALTs, then fetch and ingest --staged for every account; run by the fetch_last2d and fetch_full cron jobs'
-    - name: 'fetch_last2d.sh'
-      path: 'scripts/cron/fetch_last2d.sh'
-      purpose: 'Cron job, hourly: fetch_accounts.sh --last 2d, then wicket.summary refresh'
-    - name: 'fetch_full.sh'
-      path: 'scripts/cron/fetch_full.sh'
-      purpose: 'Cron job, daily 07:30: fetch_accounts.sh, then wicket.summary refresh'
-    - name: 'summary.sh'
-      path: 'scripts/cron/summary.sh'
-      purpose: 'Cron job, hourly at :40: wicket.summary refresh'
-    - name: 'mailjobs.sh'
-      path: 'scripts/cron/mailjobs.sh'
-      purpose: 'Cron job, hourly at :30: wicket.mailjobs run --last 2d --apply'
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind
@@ -271,8 +266,8 @@ inventory:
         glob: src/wicket/*/__main__.py
         id_format: "python -m wicket.{parent}"
   - kind: verb-package
-    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the alias, store, halt, account, exclude, summary, pin and mailjobs nouns.
-    members: [account, alias, exclude, halt, mailjobs, pin, root, store, summary]
+    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the alias, store, halt, account, exclude, summary, pin, mailjobs and cron nouns.
+    members: [account, alias, cron, exclude, halt, mailjobs, pin, root, store, summary]
     sources:
       - match: path
         glob: src/wicket/*/api.py
@@ -287,7 +282,7 @@ inventory:
       - match: path
         glob: docs/adr/*.md
   - kind: delivered-script
-    describes: One script under scripts/, never imported by the package -- repo tooling synced from racecar, or the cron job.
+    describes: One script under scripts/, never imported by the package -- repo tooling synced from racecar, or wicket's own.
     members_from: external_surface.scripts[].path
     sources:
       - match: path
@@ -351,7 +346,7 @@ Sibling local packages: factotum and meridian are *consumers* of wicket, not dep
 
 ### §2.1 Runtime
 
-One runtime: a **CLI, and the library beneath it**. There is no server and no daemon. The scheduled jobs are `scripts/cron/*.sh`, which `make cron` puts in the owner's crontab: two fetch and ingest every account (it is why `--non-interactive` exists), one rewrites each store's `summary.txt`, one hands the mail filed in the last two days to the apps' mail jobs (`wicket.mailjobs run --last 2d --apply`), and one commits the mail root.
+One runtime: a **CLI, and the library beneath it**. There is no server and no daemon. The scheduled jobs live in the package (`python -m wicket.cron`), which writes wicket's one block of the owner's crontab, each line `python -m wicket.cron run <job>`: two fetch and ingest every account (it is why `--non-interactive` exists), one rewrites each store's `summary.txt`, one hands the mail filed in the last two days to the apps' mail jobs (`wicket.mailjobs run --last 2d --apply`), and one commits the mail root.
 
 | Entry point | Form |
 |---|---|

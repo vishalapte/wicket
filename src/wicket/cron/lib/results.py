@@ -1,0 +1,69 @@
+"""The shapes the cron api returns: one TypedDict per verb.
+
+The one home of every cron result shape. The api returns them, the renderers read them,
+and ``output()`` publishes them as JSON Schema; nothing restates them. A result holds JSON
+types only.
+"""
+
+from __future__ import annotations
+
+from typing import Literal, TypedDict
+
+CronOwner = Literal["wicket", "racecar"]
+CronState = Literal["on", "off", "unavailable"]
+
+
+class CronJob(TypedDict):
+    """One job as ``~/.config/wicket/cronjobs/<job>`` says: whose code it runs (``owner``,
+    wicket or racecar), ``on``, ``off`` or ``unavailable`` (a racecar job whose files are in
+    no racecar folder), its ``schedule`` when the file names one, and why it is not on.
+    """
+
+    object: Literal["cron_job"]
+    job: str
+    owner: CronOwner
+    state: CronState
+    schedule: str | None
+    reason: str | None
+
+
+class ListCron(TypedDict):
+    """What ``cron list`` returns: every job, in listing order, and the racecar folder its
+    snapshot and syncdata jobs run from (None when no folder holds racecar's job files).
+    """
+
+    object: Literal["list"]
+    data: list[CronJob]
+    has_more: bool
+    racecar: str | None
+
+
+class InstallCron(TypedDict):
+    """What ``cron install`` returns: every job, the block written between
+    ``# BEGIN wicket jobs`` and ``# END wicket`` (every earlier wicket block replaced), and
+    whether the crontab changed. With ``dry_run`` (no ``--apply``) nothing was written, and
+    ``changed`` says whether it would change."""
+
+    object: Literal["cron_install"]
+    data: list[CronJob]
+    block: str
+    changed: bool
+    dry_run: bool
+
+
+class CronStep(TypedDict):
+    """One command a job's run ran, as the shell would show it, and its exit code."""
+
+    object: Literal["cron_step"]
+    command: str
+    code: int
+
+
+class RunCron(TypedDict):
+    """What ``cron run`` returns: the job, each step it ran, and its exit code (0 when
+    every step exited 0, else 1, as the job's old script did)."""
+
+    object: Literal["cron_run"]
+    job: str
+    steps: list[CronStep]
+    code: int

@@ -156,8 +156,8 @@ EVENTS: dict[str, tuple[str, ...]] = {
     "mailjobs.exit": ("app", "file", "row", "start", "seconds", "code"),
     # One job skipped, a no-op (mailjobs.lib.run): reason= one of results.SKIP_REASONS.
     "mailjobs.skip": ("app", "file", "row", "reason", "dry_run"),
-    "cron.run": ("verb", "args"),  # scripts/fetch_accounts.sh
-    "cron.exit": ("verb", "code"),  # scripts/fetch_accounts.sh
+    "cron.run": ("verb", "args"),  # wicket.cron.lib.run
+    "cron.exit": ("verb", "code"),  # wicket.cron.lib.run
 }
 
 # The request a process is running, read by the formatter (its account, when a record

@@ -24,38 +24,8 @@ from wicket.errors import refusals
 from wicket.log import set_process_account
 
 from .lib import LinkRefused
+from .lib.link import checked_name, create_link, link_path, link_target
 from .lib.results import CreateAccount, DeleteAccount, ListAccount
-
-
-def _checked(name: str) -> str:
-    """``name``, when it is one folder name in canonical form; refused otherwise.
-
-    A name holding ``/``, or ``.``, ``..`` or empty, would put the link outside its own
-    folder under the accounts dir. A name that is not `env.normalize_account`'s form
-    makes a folder no verb looks up. Refused, never rewritten, so the folder made is
-    always the name typed.
-    """
-    if "/" in name or name in {"", ".", ".."}:
-        raise LinkRefused(
-            f"account name {name!r} is not one folder name", "invalid_param_value"
-        )
-    canonical = env.normalize_account(name)
-    if name != canonical:
-        raise LinkRefused(
-            f"account name {name!r} is not in canonical form, which is {canonical!r}",
-            "invalid_param_value",
-        )
-    return name
-
-
-def _link(name: str) -> Path:
-    """The account's ``imap.json``: ``~/.config/wicket/accounts/<name>/imap.json``."""
-    return env.resolve_accounts_dir() / name / CREDENTIALS_FILENAME
-
-
-def _target(link: Path) -> str:
-    """What ``imap.json`` names: a link's target, or a real file's own path."""
-    return os.readlink(link) if link.is_symlink() else str(link)
 
 
 @refusals
@@ -67,7 +37,7 @@ def list_account() -> ListAccount:
             {
                 "object": "account",
                 "name": p.name,
-                "config": _target(p / CREDENTIALS_FILENAME),
+                "config": link_target(p / CREDENTIALS_FILENAME),
             }
             for p in env.account_dirs()
         ],
@@ -86,33 +56,7 @@ def create_account(name: str, config: Path, apply: bool = False) -> CreateAccoun
     relative ``config`` is made absolute from the current directory, the folder checked,
     as a relative link target would be read from the account's folder instead.
     """
-    set_process_account(_checked(name))
-    folder = config.expanduser().absolute()
-    target = folder / CREDENTIALS_FILENAME
-    link = _link(name)
-    if link.is_symlink() or link.exists():
-        current = _target(link)
-        if current == str(target):
-            return {
-                "object": "account",
-                "name": name,
-                "config": current,
-                "changed": False,
-                "dry_run": not apply,
-            }
-        raise LinkRefused(f"link exists with different target ({current})", "conflict")
-    if not folder.exists():
-        raise LinkRefused("--config path does not exist", "not_found")
-    if apply:
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(target)
-    return {
-        "object": "account",
-        "name": name,
-        "config": str(target),
-        "changed": True,
-        "dry_run": not apply,
-    }
+    return create_link(name, config, apply)
 
 
 @refusals
@@ -125,8 +69,8 @@ def delete_account(name: str, apply: bool = False) -> DeleteAccount:
     account; that name already there is refused, and nothing is moved. No ``imap.json``
     changes nothing; the folder itself is kept.
     """
-    set_process_account(_checked(name))
-    link = _link(name)
+    set_process_account(checked_name(name))
+    link = link_path(name)
     if link.is_symlink():
         if apply:
             link.unlink()

@@ -16,6 +16,7 @@ import wicket.schema
 from tests.conftest import stored
 from wicket import __main__ as cli
 from wicket import env
+from wicket.cron.lib import crontab as cron_crontab
 from wicket.root import api
 from wicket.root.lib import catalog as catalog_lib
 from wicket.root.lib import fetch as fetch_lib
@@ -28,6 +29,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
     "fetch": {"mail_account": ME},
     "filter": {"query": "from:acme.com"},
     "ingest": {"mail_account": ME, "staged": True},
+    "init": {"account": ME, "provider": "gmail"},
     "report": {},
     "resolve": {"ids": ["a@x", "nobody@x"]},
 }
@@ -74,6 +76,7 @@ def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(api, "load_credentials", lambda *_a, **_k: (ME, "pw"))
     monkeypatch.setattr(api, "sweep", _sweep)
     monkeypatch.setattr(api, "download_years", _download_years)
+    monkeypatch.setattr(cron_crontab, "read_crontab", lambda: "")  # init's sample
 
 
 @pytest.mark.parametrize("verb", sorted(api.VERBS))
