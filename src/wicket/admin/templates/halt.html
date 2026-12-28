@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block tools %}
+    {% if in_force %}
+        <div class="d-flex flex-wrap gap-2" data-halt-toolbar>
+            <form method="post" action="/halt/clear/">{{ m.hidden(token, {"all": "1"}) }}<button class="btn btn-sm btn-outline-danger">Clear all</button></form>
+            <form method="post" action="/halt/clear/">{{ m.hidden(token, {"all": "1"}) }}<div class="input-group input-group-sm flex-nowrap"><span class="input-group-text">Clear older than</span><input type="number" min="0" class="form-control" name="min" aria-label="minutes" required><span class="input-group-text">min</span><button class="btn btn-outline-danger">Clear</button></div></form>
+        </div>
+    {% endif %}
+{% endblock %}
+{% block lede %}A HALT pauses fetching for an account; clearing it lets fetching resume.{% endblock %}
+{% block content %}
+    {{ m.block(halts, token) }}
+{% endblock %}

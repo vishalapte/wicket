@@ -37,3 +37,10 @@ cron: ## Write the jobs ~/.config/wicket/cronjobs/ switches on into wicket's cro
 cron-list: ## Show each job, on, off or unavailable and why; never touches crontab
 	@$(RC_PYTHON) -m wicket.cron list
 
+
+# The admin page's Jinja comes with the `admin` extra (pyproject), which the tests need; a
+# prerequisite here, so racecar.mk's install-dev recipe is kept as it is.
+install-dev: install-admin
+
+install-admin: install ## install + the admin page's extra (Jinja): wicket[admin]
+	$(RC_PIP) install -q -e '.[admin]'

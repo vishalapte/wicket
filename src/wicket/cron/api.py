@@ -43,7 +43,7 @@ def install_cron(apply: bool = False) -> InstallCron:
 def run_cron(job: str) -> RunCron:
     """Run one job now, as cron does, appending its output to cron.log. An unknown job,
     and snapshot or syncdata with no racecar folder, are refused."""
-    owners = dict(jobs.JOBS)
+    owners = {j.name: j.owner for j in jobs.JOBS}
     if job not in owners:
         raise ApiError(f"no job is named {job!r}", "unknown_job")
     racecar = jobs.racecar_dir()
@@ -90,7 +90,7 @@ def switch_cron(job: str, switch: str, apply: bool = False) -> SwitchCron:
 
 def _set(job: str, switch: str | None, schedule: str | None, apply: bool) -> SetCron:
     """`set_cron`'s work, for it and `switch_cron`."""
-    if job not in dict(jobs.JOBS):
+    if job not in jobs.NAMES:
         raise ApiError(f"no job is named {job!r}", "unknown_job")
     if switch is None and schedule is None:
         raise ApiError("cron set needs --switch, --schedule or both")

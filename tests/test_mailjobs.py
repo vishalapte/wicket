@@ -208,6 +208,7 @@ def test_a_package_list_narrows_the_global_one_and_a_row_list_narrows_that(
         ([], "no_account"),
         ([ME], None),
     ]
+    assert [job["own_accounts"] for job in jobs] == [False, True, True, True]
 
 
 def test_no_level_that_includes_reads_no_store(

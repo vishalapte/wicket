@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+    {{ m.block(jobs, token) }}
+    {{ m.form(install, token) }}
+{% endblock %}

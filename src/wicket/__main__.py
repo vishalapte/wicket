@@ -118,6 +118,13 @@ def commands() -> list[tuple[str, str]]:
                 "~/.config/wicket/cronjobs/<job>, and wicket's one crontab block."
             ),
         ),
+        (
+            "admin",
+            (
+                "The admin page: wicket's settings and state in a browser, served on "
+                "127.0.0.1 only while `wicket admin serve` runs."
+            ),
+        ),
     ]
 
 

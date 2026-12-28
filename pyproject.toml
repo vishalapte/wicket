@@ -13,6 +13,12 @@ license = "MIT"
 # OAuth, no provider cloud project, no runtime dependencies.
 dependencies = []
 
+# The admin page (`wicket admin serve`) draws its pages with Jinja; nothing else in wicket
+# imports it, so a plain install stays stdlib-only. Without it `admin serve` exits 2 naming
+# this extra (`needs_admin_extra`).
+[project.optional-dependencies]
+admin = ["jinja2==3.1.6", "MarkupSafe"]
+
 [project.scripts]
 wicket = "wicket.__main__:main"
 
@@ -44,7 +50,13 @@ include = ["wicket*"]
 # wicket under mypy --strict instead of treating it as untyped, and the refusal codes
 # `wicket.errors` reads at import.
 [tool.setuptools.package-data]
-wicket = ["py.typed", "error-codes.jsonl"]
+wicket = [
+    "py.typed",
+    "error-codes.jsonl",
+    "admin/templates/*.html",
+    "admin/static/*",
+    "admin/static/fonts/*",
+]
 
 # racecar's seven job files (`wicket.cron.lib.jobs.RACECAR_FILES`, which a test holds this
 # table equal to), installed under <sys.prefix>/share/wicket/racecar/ where `wicket cron`
@@ -161,9 +173,10 @@ name = "wicket layering (the root noun's verbs and the nouns over the shared sto
 type = "layers"
 layers = [
   "wicket.__main__",
-  "wicket.alias.__main__ | wicket.store.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__ | wicket.summary.__main__ | wicket.pin.__main__ | wicket.mailjobs.__main__ | wicket.mailjobs.exit | wicket.cron.__main__",
-  "wicket.root.api | wicket.alias.api | wicket.store.api | wicket.halt.api | wicket.account.api | wicket.exclude.api | wicket.summary.api | wicket.pin.api | wicket.mailjobs.api | wicket.cron.api",
-  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.root.lib.resolve | wicket.root.lib.filter | wicket.root.lib.init | wicket.alias.lib | wicket.store.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib | wicket.summary.lib | wicket.pin.lib | wicket.mailjobs.lib | wicket.cron.lib",
+  "wicket.alias.__main__ | wicket.store.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__ | wicket.summary.__main__ | wicket.pin.__main__ | wicket.mailjobs.__main__ | wicket.mailjobs.exit | wicket.cron.__main__ | wicket.admin.__main__",
+  "wicket.admin.web",
+  "wicket.root.api | wicket.alias.api | wicket.store.api | wicket.halt.api | wicket.account.api | wicket.exclude.api | wicket.summary.api | wicket.pin.api | wicket.mailjobs.api | wicket.cron.api | wicket.admin.api",
+  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.root.lib.resolve | wicket.root.lib.filter | wicket.root.lib.init | wicket.alias.lib | wicket.store.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib | wicket.summary.lib | wicket.pin.lib | wicket.mailjobs.lib | wicket.cron.lib | wicket.admin.lib",
   "wicket.root.lib.ingest | wicket.root.lib.fetch_imap",
   "wicket.root.lib.results | wicket.root.options",
   "wicket.reconcile",

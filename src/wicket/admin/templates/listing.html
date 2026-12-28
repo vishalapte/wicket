@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+    {{ m.heading(heading) }}
+    {{ m.block(rows, token) }}
+    {% for f in forms %}{{ m.form(f, token) }}{% endfor %}
+{% endblock %}

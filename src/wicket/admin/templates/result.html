@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block content %}
+    {% if dry_run %}<div class="alert alert-warning py-2">Dry run: nothing was written. Apply below to write it.</div>{% endif %}
+    {% for part in parts %}
+        {% if part.heading %}{{ m.heading(part.heading) }}{% endif %}
+        {% if part.block is defined %}{{ m.block(part.block, token) }}{% else %}{{ m.outcome(part["items"], token) }}{% endif %}
+    {% endfor %}
+    {% if refused %}{{ m.refused(refused) }}{% endif %}
+    {% if apply %}{{ m.form(apply, token) }}{% endif %}
+    {% if back %}<p class="mt-3"><a href="{{ back[0] }}">back to {{ back[1] }}</a></p>{% endif %}
+{% endblock %}

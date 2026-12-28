@@ -293,6 +293,7 @@ def _row_job(
     at: dict[str, object] = {**where, "row_index": index}
     if not isinstance(row, dict):
         return _skipped(app, "bad_row", **at)
+    at["own_accounts"] = INCLUDED in row or EXCLUDED in row
     query, handler = row.get("query"), row.get("handler")
     if not isinstance(query, str) or not isinstance(handler, str):
         return _skipped(app, "bad_row", **at)
@@ -342,6 +343,7 @@ def _job(app: str, **fields: object) -> Job:
         "handler": None,
         "accounts": [],
         "unknown_accounts": [],
+        "own_accounts": False,
         "status": "ready",
         "reason": None,
         **fields,

@@ -11,13 +11,16 @@ from typing import Literal, TypedDict
 
 CronOwner = Literal["wicket", "racecar"]
 CronState = Literal["on", "off", "unavailable"]
+#: Why a job is not on, as a code: its file is missing, names no switch, switches it off,
+#: names no schedule, or (a racecar job) racecar's files are not installed.
+CronCause = Literal["no_file", "no_switch", "switched_off", "no_schedule", "no_racecar"]
 
 
 class CronJob(TypedDict):
     """One job as ``~/.config/wicket/cronjobs/<job>`` says: whose code it runs (``owner``,
     wicket or racecar), ``on``, ``off`` or ``unavailable`` (a racecar job whose files are in
-    no racecar folder), its ``schedule`` when the file names one, and why it is not on.
-    """
+    no racecar folder), its ``schedule`` when the file names one, and why it is not on:
+    ``reason`` in words, ``cause`` as a code (None when it is on)."""
 
     object: Literal["cron_job"]
     job: str
@@ -25,6 +28,7 @@ class CronJob(TypedDict):
     state: CronState
     schedule: str | None
     reason: str | None
+    cause: CronCause | None
 
 
 class ListCron(TypedDict):

@@ -463,6 +463,33 @@ trailer `Snapshot: hourly`); it never rewrites a commit you made or one a remote
 refuses mid-merge or on a detached HEAD. The mail root's `.gitignore` keeps every `.eml`, and
 each store's `manifest/.lock`, out of git.
 
+### The admin page
+
+`wicket admin serve` shows wicket's settings and state in a browser, served on 127.0.0.1 only
+while it runs. It needs the `admin` extra (`pip install 'wicket[admin]'`: Jinja, which draws
+its pages; without it `serve` exits 2 naming the extra), and nothing else in wicket uses it.
+Its look is wicket.xcv.org's (its colours, Newsreader headings, Inter text, and Monaco, then
+Courier Prime, for code) over Bootstrap 5.3.9, all shipped inside the package and served by the same server under `/static/`
+(`src/wicket/admin/static/README.md` records each release and each file's hash), so the page
+loads nothing from the internet, and no page carries an inline style or script. Its colours follow the system's light or dark setting until the
+navbar's Light, Dark or Auto button picks one, which the browser remembers. It prints an address with a new random token in it, opens it (`--no-open`
+prints it only), and serves until Ctrl-C; `--port N` picks the port (default: a free one).
+The home page shows each account's counts and last download, the HALTs, the cron jobs and
+the mailjobs failures of the last 7 days; the navbar leads to one page per config area:
+accounts, cron jobs, mailjobs, aliases, stores, excludes and HALTs.
+
+Every page calls the same api functions the CLI verbs call, and every button posts to one, so a
+button refuses, or writes, exactly as its verb does. A button whose verb needs `--apply` shows
+its dry run first, then an Apply button; each row's own buttons sit at the right of its table.
+A cron job's on or off is a switch: flipping it runs `cron set --switch --apply`, then
+`cron install --apply`, and a refused set installs nothing. Pages name each job in words and
+say when it runs in words; the Advanced link at the top of a page adds file paths, raw cron
+times and whose code a job runs, and keeps them on across the navbar. The Mailjobs page shows a
+row's accounts only when the row names its own list. A request without the token, or for a host other than
+127.0.0.1 or localhost, is refused, and a write must be a POST carrying the token, so another
+site open in the browser cannot reach it. The page takes no app password (`wicket init` asks for
+it at a terminal) and opens no IMAP connection.
+
 ## Settings
 
 wicket reads its settings from environment variables, the account folders under
@@ -869,6 +896,8 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.cron run   [subcommand] OK
     python -m wicket.cron set   [subcommand] OK
     python -m wicket.cron switch   [subcommand] OK
+  python -m wicket.admin   [Pattern 3 (leaf)] OK
+    python -m wicket.admin serve   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK

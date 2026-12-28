@@ -28,6 +28,14 @@ REVIEWED = Counter(
         # Recorded another way: a line the handler's result already writes.
         ("account/__main__.py", "_show"): 1,  # a refusal: errors.refusals logged it
         ("lib/cli.py", "run"): 1,  # a refusal: errors.refusals logged it
+        ("admin/lib/renderer/templates.py", "<module>"): 1,  # no Jinja: serve refuses
+        ("admin/web.py", "_call"): 1,  # a refusal: errors.refusals logged it
+        (
+            "admin/web.py",
+            "toggle",
+        ): 1,  # cron switch's refusal: errors.refusals logged it
+        ("admin/web.py", "answer"): 1,  # a refusal: errors.refusals logged it, or a
+        # form the page could not hand its api (shown, nothing run)
         (
             "provider.py",
             "parse_staged",
@@ -58,6 +66,7 @@ REVIEWED = Counter(
         ("auth.py", "clear_halt"): 1,  # no HALT file: nothing to clear
         ("auth.py", "logout_quietly"): 1,  # a logout after the work is done
         ("log.py", "running_version"): 1,  # wicket is not installed: no version
+        ("admin/api.py", "serve_admin"): 1,  # Ctrl-C: the stop the owner asked for
         ("log.py", "emit"): 2,  # the log's own write: handleError prints it on stderr
         ("lib/cli.py", "_verb_named"): 1,  # not a verb's name
         ("lib/cli.py", "parse_args"): 1,  # not a verb's name

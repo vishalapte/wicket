@@ -24,20 +24,34 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from wicket.manifest import write_atomic
 
-from .results import CronJob, CronOwner, CronState
+from .results import CronCause, CronJob, CronOwner, CronState
 
-#: Every job: its name, and whose code it runs (``wicket`` or ``racecar``), in listing order.
-JOBS: tuple[tuple[str, CronOwner], ...] = (
-    ("fetch_last2d", "wicket"),
-    ("fetch_full", "wicket"),
-    ("mailjobs", "wicket"),
-    ("summary", "wicket"),
-    ("snapshot", "racecar"),
-    ("syncdata", "racecar"),
+
+class Job(NamedTuple):
+    """One job: its name (its file's and its command's), whose code it runs (``wicket`` or
+    ``racecar``), and the name a person reads (the admin page's)."""
+
+    name: str
+    owner: CronOwner
+    label: str
+
+
+#: Every job, in listing order: the one list of the jobs.
+JOBS: tuple[Job, ...] = (
+    Job("fetch_last2d", "wicket", "Hourly fetch"),
+    Job("fetch_full", "wicket", "Daily full fetch"),
+    Job("mailjobs", "wicket", "Mail jobs"),
+    Job("summary", "wicket", "Store summaries"),
+    Job("snapshot", "racecar", "Backup snapshot"),
+    Job("syncdata", "racecar", "Backup copy from another machine"),
 )
+
+#: Each job's name, in listing order.
+NAMES: tuple[str, ...] = tuple(job.name for job in JOBS)
 
 _EDIT = (
     "# Written by wicket where no file was; change it with wicket cron set, then run "
@@ -222,7 +236,7 @@ def plan(
     is planned from that text, not its file, so a dry run shows the block ``--apply`` would
     install."""
     planned: list[Planned] = []
-    for job, owner in JOBS:
+    for job, owner, _ in JOBS:
         file = cronjobs / job
         text = (pending or {}).get(job)
         if text is not None:
@@ -233,18 +247,20 @@ def plan(
         schedule = _last(settings, "schedule")
         state: CronState = "off"
         reason: str | None = None
+        cause: CronCause | None = None
         line: str | None = None
         noted = True
         if not file.is_file() and text is None:
-            reason, noted = f"no {file}", False
+            reason, cause, noted = f"no {file}", "no_file", False
         elif switch is None:
-            reason, noted = f"no 'switch = on' in {file}", False
+            reason, cause, noted = f"no 'switch = on' in {file}", "no_switch", False
         elif switch != "on":
-            reason = f"switch = {switch} in {file}"
+            reason, cause = f"switch = {switch} in {file}", "switched_off"
         elif schedule is None:
-            reason = f"no schedule in {file}"
+            reason, cause = f"no schedule in {file}", "no_schedule"
         elif owner == "racecar" and racecar is None:
             state, reason = "unavailable", "racecar's job files are not installed"
+            cause = "no_racecar"
         else:
             state, line, noted = "on", f"{schedule} {command(job)}", False
         row: CronJob = {
@@ -254,6 +270,7 @@ def plan(
             "state": state,
             "schedule": schedule,
             "reason": reason,
+            "cause": cause,
         }
         planned.append(Planned(row, line, noted))
     return planned

@@ -68,7 +68,7 @@ def test_each_job_is_on_off_or_unavailable_with_its_reason(tmp_path: Path) -> No
         p.row["job"]: p
         for p in jobs.plan(cronjobs, None, lambda job: f"py -m wicket.cron run {job}")
     }
-    assert list(planned) == [job for job, _ in jobs.JOBS]
+    assert list(planned) == list(jobs.NAMES)
     assert (
         planned["fetch_last2d"].line == "0 * * * * py -m wicket.cron run fetch_last2d"
     )
@@ -82,6 +82,15 @@ def test_each_job_is_on_off_or_unavailable_with_its_reason(tmp_path: Path) -> No
     )
     assert planned["syncdata"].row["reason"] == f"no {cronjobs / 'syncdata'}"
     assert not planned["syncdata"].noted
+    causes = {job: p.row["cause"] for job, p in planned.items()}
+    assert causes == {
+        "fetch_last2d": None,
+        "fetch_full": "no_switch",
+        "mailjobs": "no_schedule",
+        "summary": "switched_off",
+        "snapshot": "no_racecar",
+        "syncdata": "no_file",
+    }
 
 
 def test_racecars_job_files_are_found_only_where_every_one_is(tmp_path: Path) -> None:
@@ -353,43 +362,60 @@ def _file(home: Path, job: str) -> Path:
     return home / "wicket" / "cronjobs" / job
 
 
-def test_set_changes_only_the_line_each_value_is_read_from(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_crontab: FakeCrontab
+_KEPT = "# keep me\nswitch = off  # until June\nlocation = ~/.data/a\n"
+
+
+# The job, its file before (None: no file), the switch and schedule set, its file after.
+# racecar: pins-existing a fold of the three set tests; each is a row, checked alike
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            (
+                "snapshot",
+                _KEPT + "switch = off\nschedule = 50 * * * *\n",
+                "on",
+                "5 * * * *",
+                _KEPT + "switch = on\nschedule = 5 * * * *\n",
+            ),
+            id="set_changes_only_the_line_each_value_is_read_from",
+        ),
+        pytest.param(
+            (
+                "summary",
+                "switch = on",
+                None,
+                "45 * * * *",
+                "switch = on\nschedule = 45 * * * *\n",
+            ),
+            id="set_adds_a_line_the_file_lacks_and_keeps_the_rest",
+        ),
+        pytest.param(
+            (
+                "summary",
+                None,
+                "off",
+                None,
+                jobs.DEFAULTS["summary"].replace("switch = on", "switch = off"),
+            ),
+            id="set_starts_a_job_with_no_file_from_its_default",
+        ),
+    ],
+)
+def test_set_rewrites_only_the_lines_it_sets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_crontab: FakeCrontab,
+    case: tuple[str, str | None, str | None, str | None, str],
 ) -> None:
+    job, before, switch, schedule, after = case
     mail_root(tmp_path, monkeypatch)
-    before = (
-        "# keep me\nswitch = off  # until June\nlocation = ~/.data/a\n"
-        "switch = off\nschedule = 50 * * * *\n"
-    )
-    _job(tmp_path, "snapshot", before)
-    done = api.set_cron("snapshot", switch="on", schedule="5 * * * *", apply=True)
-    after = _file(tmp_path, "snapshot").read_text(encoding="utf-8")
-    assert after == (
-        "# keep me\nswitch = off  # until June\nlocation = ~/.data/a\n"
-        "switch = on\nschedule = 5 * * * *\n"
-    )
+    if before is not None:
+        _job(tmp_path, job, before)
+    done = api.set_cron(job, switch=switch, schedule=schedule, apply=True)
+    assert _file(tmp_path, job).read_text(encoding="utf-8") == after
     assert done["changed"] and not done["dry_run"] and done["text"] == after
     assert fake_crontab.writes == 0
-
-
-def test_set_adds_a_line_the_file_lacks_and_keeps_the_rest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mail_root(tmp_path, monkeypatch)
-    _job(tmp_path, "summary", "switch = on")
-    api.set_cron("summary", schedule="45 * * * *", apply=True)
-    assert _file(tmp_path, "summary").read_text(encoding="utf-8") == (
-        "switch = on\nschedule = 45 * * * *\n"
-    )
-
-
-def test_set_starts_a_job_with_no_file_from_its_default(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mail_root(tmp_path, monkeypatch)
-    api.set_cron("summary", switch="off", apply=True)
-    text = _file(tmp_path, "summary").read_text(encoding="utf-8")
-    assert text == jobs.DEFAULTS["summary"].replace("switch = on", "switch = off")
 
 
 def test_set_writes_nothing_without_apply(

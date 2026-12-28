@@ -1,0 +1,108 @@
+{% macro heading(title) %}
+    <h2 class="h6 text-uppercase text-body-secondary mt-4 mb-2">{{ title }}</h2>
+{% endmacro %}
+
+{% macro refused(message) %}
+    <div class="alert alert-danger" role="alert"><pre class="mb-0">{{ message }}</pre></div>
+{% endmacro %}
+
+{% macro empty(what, command=None) %}
+    <p class="text-body-secondary mb-3">{{ what }}{% if command %} Run <code>{{ command }}</code>.{% endif %}</p>
+{% endmacro %}
+
+{% macro hidden(token, values) %}
+    <input type="hidden" name="token" value="{{ token }}">
+    {% for name, value in values.items() %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+{% endmacro %}
+
+{% macro button(b, token) -%}
+    <form method="post" action="{{ b.action }}">{{ hidden(token, b.hidden) }}
+        {%- if b.fields -%}
+            <div class="input-group input-group-sm flex-nowrap">{% for name, placeholder in b.fields %}<input type="text" class="form-control" name="{{ name }}" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}">{% endfor %}<button class="btn btn-outline-secondary">{{ b.submit }}</button></div>
+        {%- else -%}
+            <button class="btn btn-sm btn-outline-secondary">{{ b.submit }}</button>
+        {%- endif -%}
+    </form>
+{%- endmacro %}
+
+{% macro cell(c, token) -%}
+    {%- if c.toggle is defined -%}
+        <form class="d-inline" method="post" action="{{ c.toggle.action }}">{{ hidden(token, {"job": c.toggle.job, "switch": c.toggle.switch}) }}<div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-submit{% if c.toggle.on %} checked{% endif %} aria-label="{{ c.toggle.label }}"><span class="form-check-label">{{ c.text }}</span></div></form>
+    {%- elif c.badge is defined -%}
+        <span class="badge text-bg-{{ c.badge }}">{{ c.text }}</span>
+    {%- else -%}
+        {{ c.text }}
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro table(t, token) %}
+    <div class="table-responsive table-scroll">
+        {% if t.add is defined %}<form id="{{ t.add.id }}" method="post" action="{{ t.add.action }}">{{ hidden(token, {}) }}</form>{% endif %}
+        <table class="table table-striped table-sm align-middle">
+            <thead><tr>{% for h in t.head %}<th{% if h.num %} class="text-end text-nowrap"{% endif %}>{{ h.label }}</th>{% endfor %}{% if t.actions %}<th class="text-end text-nowrap"></th>{% endif %}</tr>
+                {% if t.add is defined %}{{ add_row(t.add) }}{% endif %}
+            </thead>
+            <tbody>
+                {% if t.none is defined and not t.rows %}
+                    <tr><td colspan="{{ t.head | length + (1 if t.actions else 0) }}" class="text-center text-body-secondary py-3" data-none>{{ t.none }}{% if t.command %} Run <code>{{ t.command }}</code>.{% endif %}</td></tr>
+                {% endif %}
+                {% for r in t.rows %}
+                    <tr>{% for c in r.cells %}<td{% if c.num %} class="text-end text-nowrap"{% endif %}>{{ cell(c, token) }}</td>{% endfor %}{% if t.actions %}<td class="text-end text-nowrap"><div class="d-flex justify-content-end gap-2">{% for b in r.actions %}{{ button(b, token) }}{% endfor %}</div></td>{% endif %}</tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endmacro %}
+
+{% macro input(i, form) -%}
+    {%- if i.kind == "select" -%}
+        <select class="form-select form-select-sm" name="{{ i.name }}" form="{{ form }}" aria-label="{{ i.label }}"><option value="">{{ i.label }}</option>{% for o in i.options %}{% if o is string %}<option>{{ o }}</option>{% else %}<option value="{{ o[0] }}">{{ o[1] }}</option>{% endif %}{% endfor %}</select>
+    {%- elif i.kind == "suggest" -%}
+        <input type="text" class="form-control form-control-sm" name="{{ i.name }}" form="{{ form }}" placeholder="{{ i.label }}" aria-label="{{ i.label }}" list="{{ form }}-{{ i.name }}-list"><datalist id="{{ form }}-{{ i.name }}-list">{% for o in i.options %}<option value="{{ o }}"></option>{% endfor %}</datalist>
+    {%- else -%}
+        <input type="text" class="form-control form-control-sm" name="{{ i.name }}" form="{{ form }}" placeholder="{{ i.label }}" aria-label="{{ i.label }}">
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro add_row(a) %}
+    <tr data-add-row>{% for i in a.cells %}<td>{% if i %}{{ input(i, a.id) }}{% endif %}</td>{% endfor %}<td class="text-end text-nowrap"><div class="d-flex justify-content-end align-items-center gap-2"><button class="btn btn-sm btn-primary" form="{{ a.id }}">{{ a.submit }}</button></div></td></tr>
+{% endmacro %}
+
+{% macro block(b, token) %}
+    {% if b.refused is defined %}
+        {{ refused(b.refused) }}
+    {% elif b.empty is defined %}
+        {{ empty(b.empty, b.command) }}
+    {% else %}
+        {{ table(b.table, token) }}
+        {% if b.note is defined %}<p class="small text-body-secondary">{{ b.note }}</p>{% endif %}
+    {% endif %}
+{% endmacro %}
+
+{% macro form(f, token) %}
+    <form method="post" action="{{ f.action }}" class="row row-cols-auto g-2 align-items-center mb-2" data-inline-form>
+        {{ hidden(token, f.hidden) }}
+        {% if f.title %}<div class="col fw-semibold small">{{ f.title }}</div>{% endif %}
+        {% for name, label in f.fields %}
+            <div class="col"><input type="text" class="form-control form-control-sm" name="{{ name }}" placeholder="{{ label }}" aria-label="{{ label }}"></div>
+        {% endfor %}
+        {% for name, label in f.checks %}
+            <div class="col"><div class="form-check mb-0"><label class="form-check-label small"><input class="form-check-input" type="checkbox" name="{{ name }}" value="1">{{ label }}</label></div></div>
+        {% endfor %}
+        <div class="col ms-auto"><button class="btn btn-sm btn-primary">{{ f.submit }}</button></div>
+    </form>
+{% endmacro %}
+
+{% macro outcome(items, token) %}
+    {% for o in items %}
+        {% if o.table is defined %}
+            {{ heading(o.label) }}{{ table(o.table, token) }}
+        {% else %}
+            <p class="mb-1"><b>{{ o.label }}:</b> {{ o.text }}</p>
+        {% endif %}
+    {% else %}
+        {{ empty("Done.") }}
+    {% endfor %}
+{% endmacro %}

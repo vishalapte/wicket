@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>wicket: {{ title }}</title>
+    <link rel="stylesheet" href="/static/bootstrap.min.css">
+    <link rel="stylesheet" href="/static/admin.css">
+    <script src="/static/admin.js"></script>
+  </head>
+  <body>
+    <nav class="navbar navbar-expand site-nav px-3">
+      <span class="navbar-brand">wicket</span>
+      <ul class="navbar-nav flex-wrap me-auto">
+        {% for path, label in nav %}
+          <li class="nav-item"><a class="nav-link{% if path == active %} active{% endif %}"{% if path == active %} aria-current="page"{% endif %} href="{{ path }}{% if advanced %}?{{ advanced_flag }}=1{% endif %}">{{ label }}</a></li>
+        {% endfor %}
+      </ul>
+      <div class="d-flex align-items-center gap-2">
+        {% if self_path %}
+          {% if advanced %}
+            <a class="btn btn-sm btn-outline-light" href="{{ self_path }}">Hide advanced</a>
+          {% else %}
+            <a class="btn btn-sm btn-outline-light" href="{{ self_path }}?{{ advanced_flag }}=1">Advanced</a>
+          {% endif %}
+        {% endif %}
+        <div class="btn-group btn-group-sm" role="group" aria-label="Colour theme">
+          <button type="button" class="btn btn-sm btn-outline-light" data-theme-set="light" aria-pressed="false">Light</button>
+          <button type="button" class="btn btn-sm btn-outline-light" data-theme-set="dark" aria-pressed="false">Dark</button>
+          <button type="button" class="btn btn-sm btn-outline-light" data-theme-set="auto" aria-pressed="false">Auto</button>
+        </div>
+      </div>
+    </nav>
+    <main class="container-fluid py-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <h1 class="h4 mb-0">{{ title }}</h1>
+          {%- set lede %}{% block lede %}{% endblock %}{% endset %}
+          {% if lede %}<p class="text-body-secondary small mb-0" data-lede>{{ lede }}</p>{% endif %}
+        </div>
+        {% block tools %}{% endblock %}
+      </div>
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>

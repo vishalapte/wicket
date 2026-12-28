@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 
 from wicket.cron import api
-from wicket.cron.lib.jobs import JOBS
+from wicket.cron.lib.jobs import NAMES
 from wicket.cron.lib.renderer import plaintext
 from wicket.errors import ApiError
 from wicket.lib.apply import add_flags
@@ -111,11 +111,11 @@ def parser() -> argparse.ArgumentParser:
     p_install.set_defaults(func=_cmd_install)
 
     p_run = sub.add_parser("run")
-    p_run.add_argument("job", choices=[job for job, _ in JOBS], help="The job to run.")
+    p_run.add_argument("job", choices=NAMES, help="The job to run.")
     p_run.set_defaults(func=_cmd_run)
 
     p_set = sub.add_parser("set")
-    p_set.add_argument("job", choices=[job for job, _ in JOBS], help="The job to set.")
+    p_set.add_argument("job", choices=NAMES, help="The job to set.")
     p_set.add_argument(
         "--switch", choices=["on", "off"], help="Turn the job on or off."
     )
@@ -128,9 +128,7 @@ def parser() -> argparse.ArgumentParser:
     p_set.set_defaults(func=_cmd_set)
 
     p_switch = sub.add_parser("switch")
-    p_switch.add_argument(
-        "job", choices=[job for job, _ in JOBS], help="The job to switch."
-    )
+    p_switch.add_argument("job", choices=NAMES, help="The job to switch.")
     p_switch.add_argument("switch", choices=["on", "off"], help="On or off.")
     add_flags(p_switch)
     p_switch.set_defaults(func=_cmd_switch)

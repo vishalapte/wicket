@@ -23,3 +23,4 @@
 {"reason": "bad_schedule", "exit": 2, "when": "cron set gave a schedule that is not five crontab fields", "fix": "Pass five fields, minute hour day month weekday, such as --schedule '30 * * * *'. Nothing was written."}
 {"reason": "needs_setting", "exit": 2, "when": "cron set would switch snapshot or syncdata on while its file lacks a line the job needs", "fix": "Add <lines> to <file>, then run cron set again. Nothing was written."}
 {"reason": "crontab_refused", "exit": 1, "when": "the user crontab could not be read, holds a wicket BEGIN with no END, or ~/.config/wicket/cronjobs is a file", "fix": "Correct what the message names, then run python -m wicket.cron install again. The crontab was not modified."}
+{"reason": "needs_admin_extra", "exit": 2, "when": "admin serve ran where Jinja, which the admin page draws with, is not installed", "fix": "Install the admin extra: pip install 'wicket[admin]' (pipx: pipx inject wicket jinja2). Nothing was served."}

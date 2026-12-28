@@ -41,9 +41,9 @@ def _path() -> Path:
 
 
 def _account(mail_account: str | None) -> str:
-    """The account a request names: ``"*"`` with no account, else the account, which is
-    the process account (`env`)."""
-    if mail_account is None:
+    """The account a request names: ``"*"`` with no account or with ``"*"``, else the
+    account, which is the process account (`env`)."""
+    if mail_account is None or mail_account == EVERY_ACCOUNT:
         return EVERY_ACCOUNT
     require_name(mail_account, "the account")
     account = env.normalize_account(mail_account)

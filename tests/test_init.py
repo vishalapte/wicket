@@ -167,7 +167,7 @@ def _job_steps(result: InitRoot) -> dict[str, str]:
 
 
 def test_the_defaults_give_every_job_one_file_in_listing_order() -> None:
-    assert list(jobs.DEFAULTS) == [job for job, _ in jobs.JOBS]
+    assert list(jobs.DEFAULTS) == list(jobs.NAMES)
 
 
 def test_init_writes_each_missing_job_file_and_never_changes_one(home: Path) -> None:

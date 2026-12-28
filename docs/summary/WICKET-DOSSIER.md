@@ -221,6 +221,11 @@ external_surface:
       args: "{list,install [--apply | --dry-run],run JOB} [--json]"
       behavior: "The schedule an installed wicket owns. Each job's switch and time are its own file, ~/.config/wicket/cronjobs/<job>, read by racecar's rule (jobs.read_settings, held alike with racecar's _job_settings by a test). list shows each of six jobs on, off or unavailable and why; install writes wicket's one crontab block (# BEGIN wicket jobs ... # END wicket), one line per job on, each `<python> -m wicket.cron run <job>` under the running Python, replacing every earlier wicket block (make cron's included) by install_cron.sh's rule and keeping every other line; run runs one job as cron does. wicket's fetch_last2d, fetch_full, mailjobs and summary run inside the package as the steps their old scripts took; racecar's snapshot and syncdata run racecar's own .py with --config wicket's job file, from the checkout's .racecar/scripts/ or <sys.prefix>/share/wicket/racecar/ (pyproject's data-files install the seven files there), and are unavailable where neither holds them. make cron and make cron-list call it."
       exit: "0 ok, 1 when a run's step failed or the crontab cannot be read, 2 on an unknown job or a racecar job with no racecar folder"
+    - verb: python -m wicket.admin
+      module: wicket.admin.__main__
+      args: "serve [--port N] [--no-open] [--json]"
+      behavior: "The admin page: wicket's web face, served on 127.0.0.1 only while serve runs. It prints an address with a new random token in it and opens it unless --no-open. Every request needs the token (the printed address sets an HttpOnly, SameSite=Strict cookie once) and a Host of 127.0.0.1 or localhost; a write is a POST carrying the token in its form, with an Origin, if any, of this server; a log line holds the path only. A home page (report's accounts view, the account folders, the HALTs, the cron jobs, the mailjobs failures of 7 days) and a navbar to accounts, cron jobs, mailjobs, aliases, stores, excludes and HALTs. Each page calls the other nouns' api functions and renders their results; each button posts to one, its dry run first where its verb has one. No script, no external file; no app password, no IMAP, no store made."
+      exit: "0 once Ctrl-C stops it, 2 when the port cannot be listened on"
   library_exports:
     - name: catalog
       module: wicket.root.api
@@ -266,8 +271,8 @@ inventory:
         glob: src/wicket/*/__main__.py
         id_format: "python -m wicket.{parent}"
   - kind: verb-package
-    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the alias, store, halt, account, exclude, summary, pin, mailjobs and cron nouns.
-    members: [account, alias, cron, exclude, halt, mailjobs, pin, root, store, summary]
+    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the admin, alias, store, halt, account, exclude, summary, pin, mailjobs and cron nouns.
+    members: [account, admin, alias, cron, exclude, halt, mailjobs, pin, root, store, summary]
     sources:
       - match: path
         glob: src/wicket/*/api.py

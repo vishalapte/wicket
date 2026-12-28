@@ -1,0 +1,157 @@
+/* wicket's own rules beside Bootstrap 5.3.9, matched to wicket.xcv.org: its colours
+   over Bootstrap's variables, Newsreader for headings, Inter for text and Monaco, then
+   Courier Prime, for code (all but Monaco shipped in fonts/), 1px rules, no shadows. The
+   body keeps the admin page's own 13px. Every control is rounded-1 (.25rem); a visual,
+   such as a card, rounded-3 (.5rem). The site has no dark theme: the dark colours are the
+   admin page's own. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/fonts/InterVariable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/fonts/InterVariable-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Newsreader";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/static/fonts/Newsreader-Variable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Courier Prime";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/CourierPrime-Regular.woff2") format("woff2");
+}
+
+/* The site's colours: black text on white, its blue and pale blue, rules in the text colour
+   at 20% over white (#ccc), and hover the blue mixed with 10% black (#103aca). */
+:root,
+[data-bs-theme="light"] {
+  --bs-body-font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif;
+  --bs-font-monospace: Monaco, "Courier Prime", monospace;
+  --bs-body-font-size: 0.8125rem;
+  --bs-body-font-weight: 400;
+  --bs-primary: #1240e0;
+  --bs-primary-rgb: 18, 64, 224;
+  --bs-body-bg: #ffffff;
+  --bs-body-bg-rgb: 255, 255, 255;
+  --bs-body-color: #000000;
+  --bs-body-color-rgb: 0, 0, 0;
+  --bs-secondary-color: #4a4f63;
+  --bs-secondary-bg: #eef2ff;
+  --bs-tertiary-bg: #eef2ff;
+  --bs-border-color: #cccccc;
+  --bs-border-width: 1px;
+  --bs-link-color: #1240e0;
+  --bs-link-color-rgb: 18, 64, 224;
+  --bs-link-hover-color: #103aca;
+  --bs-link-hover-color-rgb: 16, 58, 202;
+  --bs-focus-ring-color: rgba(18, 64, 224, 0.25);
+  --bs-box-shadow: none;
+  --bs-box-shadow-sm: none;
+  --bs-border-radius: 0.25rem;
+  --bs-border-radius-sm: 0.25rem;
+  --bs-border-radius-lg: 0.5rem;
+}
+
+[data-bs-theme="dark"] {
+  --bs-body-bg: #0a0d18;
+  --bs-body-bg-rgb: 10, 13, 24;
+  --bs-body-color: #e9ecf7;
+  --bs-body-color-rgb: 233, 236, 247;
+  --bs-secondary-color: #a9b0c8;
+  --bs-secondary-bg: #141a30;
+  --bs-tertiary-bg: #141a30;
+  --bs-border-color: #26304f;
+  --bs-link-color: #91a8ff;
+  --bs-link-color-rgb: 145, 168, 255;
+  --bs-link-hover-color: #b5c4ff;
+  --bs-link-hover-color-rgb: 181, 196, 255;
+}
+
+body, table, input, select, button { font-variant-numeric: tabular-nums; }
+b, strong { font-weight: 600; }
+h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .navbar-brand {
+  font-family: "Newsreader", Georgia, serif;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+/* The navbar: the site's blue in both themes, white brand and links, no shadow. */
+.site-nav {
+  --bs-navbar-padding-y: 16px;
+  --bs-navbar-color: #ffffff;
+  --bs-navbar-hover-color: rgba(255, 255, 255, 0.75);
+  --bs-navbar-active-color: #ffffff;
+  --bs-navbar-brand-color: #ffffff;
+  --bs-navbar-brand-hover-color: #ffffff;
+  background-color: #1240e0;
+  box-shadow: none;
+}
+.site-nav .nav-link.active {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
+.btn { --bs-btn-border-radius: 0.25rem; --bs-btn-font-weight: 600; }
+.btn-primary {
+  --bs-btn-bg: #1240e0;
+  --bs-btn-border-color: #1240e0;
+  --bs-btn-hover-bg: #103aca;
+  --bs-btn-hover-border-color: #103aca;
+  --bs-btn-active-bg: #103aca;
+  --bs-btn-active-border-color: #103aca;
+  --bs-btn-disabled-bg: #1240e0;
+  --bs-btn-disabled-border-color: #1240e0;
+}
+
+/* Inputs: Bootstrap's own, ruled in the border colour, focused in the site's blue. */
+.form-control:focus, .form-select:focus, .form-check-input:focus {
+  border-color: #1240e0;
+  box-shadow: 0 0 0 0.2rem rgba(18, 64, 224, 0.25);
+}
+.form-check-input:checked { background-color: #1240e0; border-color: #1240e0; }
+
+/* Tables: full width, 1px rules between rows and above and below, header in the muted
+   colour, zebra in the pale band, square corners. Rows never have left and right
+   borders: horizontal row lines only. */
+.table {
+  --bs-table-border-color: var(--bs-border-color);
+  --bs-table-striped-bg: var(--bs-secondary-bg);
+  --bs-table-striped-color: var(--bs-body-color);
+  border-top: 1px solid var(--bs-border-color);
+  border-radius: 0;
+}
+.table > :not(caption) > * > * {
+  padding: 9px 10px;
+  border-left-width: 0;
+  border-right-width: 0;
+}
+.table thead th { color: var(--bs-secondary-color); font-weight: 600; }
+
+/* A long table scrolls inside its own box, its head (and add row) kept in view. */
+.table-scroll { max-height: 70vh; overflow-y: auto; }
+.table-scroll thead { position: sticky; top: 0; z-index: 1; }
+
+/* Cards (the Overview's figures): 1px rule, rounded-3 corners, no shadow. */
+.card {
+  --bs-card-border-color: var(--bs-border-color);
+  --bs-card-border-radius: var(--bs-border-radius-lg);
+  --bs-card-spacer-y: 20px;
+  --bs-card-spacer-x: 22px;
+  box-shadow: none;
+}
+.card:hover { border-color: #1240e0; }

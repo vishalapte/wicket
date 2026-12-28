@@ -48,7 +48,9 @@ class Job(TypedDict):
     when ``handlers.json`` could not be read. ``row_index`` (from
     0), ``query`` and ``handler`` are null when no row was read. ``accounts`` is every store
     the row reads (docs/MAILJOBS.md, "Which stores a row reads"), and ``unknown_accounts``
-    each pattern its account lists give that matches no store. ``status`` is ``ready`` or ``skip``;
+    each pattern its account lists give that matches no store. ``own_accounts`` is whether
+    the row names an included or excluded list of its own; a row that does not reads the
+    defaults, so a view shows its accounts only when it does. ``status`` is ``ready`` or ``skip``;
     ``reason`` names why a row is skipped (one of `SKIP_REASONS`), null when it is ready.
     """
 
@@ -61,6 +63,7 @@ class Job(TypedDict):
     handler: str | None
     accounts: list[str]
     unknown_accounts: list[str]
+    own_accounts: bool
     status: Literal["ready", "skip"]
     reason: str | None
 

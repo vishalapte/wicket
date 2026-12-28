@@ -7,6 +7,7 @@ no import.
 
 from __future__ import annotations
 
+import http.client
 import imaplib
 import json
 import logging
@@ -15,9 +16,12 @@ import re
 import stat
 import sys
 import threading
+import webbrowser
 from collections.abc import Callable, Iterator
+from importlib.resources import files
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
+from urllib.parse import urlencode
 
 import pytest
 
@@ -26,6 +30,9 @@ from wicket.cron.lib import crontab as cron_crontab
 from wicket.cron.lib import run as cron_run
 from wicket.manifest import read_shard, shard_path, write_shard
 from wicket.records import Row
+
+if TYPE_CHECKING:
+    from wicket.admin.lib.server import AdminServer
 
 Main = Callable[[list[str] | None], int]
 
@@ -205,6 +212,20 @@ def _no_crontab(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse to open the owner's browser, so no test shows a page on their screen.
+
+    `wicket admin serve` opens its address unless ``--no-open``; a test that runs it gets
+    this refusal instead of the owner's browser.
+    """
+
+    def refuse(*_args: object, **_kwargs: object) -> bool:
+        raise AssertionError("a test opened the browser")
+
+    monkeypatch.setattr(webbrowser, "open", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_state(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -296,3 +317,58 @@ def _no_logging_left() -> Iterator[None]:
     log._PROCESS.update(  # pylint: disable=protected-access
         account=None, request=None, start=None
     )
+
+
+#: The admin page's static folder, as the package ships it.
+STATIC_DIR = files("wicket.admin").joinpath("static")
+
+
+@pytest.fixture(name="server")
+def _server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[AdminServer]:
+    """The admin page on a free port over a scratch mail root and home, holding ME."""
+    # pylint: disable-next=import-outside-toplevel
+    from wicket.admin import web
+
+    # pylint: disable-next=import-outside-toplevel
+    from wicket.admin.lib import server as admin_server
+
+    mail_root(tmp_path, monkeypatch, ME)
+    link_account(tmp_path, ME)
+    server = admin_server.make_server(0, web.ROUTES)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def admin_request(  # pylint: disable=too-many-arguments
+    server: AdminServer,
+    method: str,
+    path: str,
+    *,
+    cookie: bool = True,
+    host: str | None = None,
+    form: dict[str, str] | None = None,
+    origin: str | None = None,
+) -> tuple[int, dict[str, str], str]:
+    """One request to the admin ``server``: its status, its headers (lower-cased) and its
+    text; with the token's cookie unless ``cookie`` is False."""
+    # pylint: disable-next=import-outside-toplevel
+    from wicket.admin.lib import server as admin_server
+
+    conn = http.client.HTTPConnection(admin_server.HOST, server.port, timeout=10)
+    headers = {"Host": host or f"{admin_server.HOST}:{server.port}"}
+    if cookie:
+        headers["Cookie"] = f"{server.cookie}={server.token}"
+    if origin:
+        headers["Origin"] = origin
+    body = None
+    if form is not None:
+        body = urlencode(form)
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    conn.request(method, path, body=body, headers=headers)
+    resp = conn.getresponse()
+    text = resp.read().decode("utf-8", errors="replace")
+    conn.close()
+    return resp.status, {k.lower(): v for k, v in resp.getheaders()}, text
