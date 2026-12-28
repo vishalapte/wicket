@@ -81,15 +81,34 @@ def _change(
     return routes, accounts
 
 
+#: A route's kind, as ``create_store`` takes it: the flag that names it.
+ROUTE_KINDS = ("from", "to")
+
+
 @refusals
-def create_store(
+def create_store(  # pylint: disable=too-many-arguments
     store: str,
     from_: list[str] | None = None,
     to: list[str] | None = None,
     apply: bool = False,
+    *,
+    kind: str | None = None,
+    value: str | None = None,
 ) -> CreateStore:
-    """Add sender domains and your addresses to a store; written only with ``apply``."""
+    """Add sender domains and your addresses to a store; written only with ``apply``.
+
+    ``kind`` and ``value`` add one more: ``value`` as a sender domain (``from``) or one of
+    your addresses (``to``). Any other kind is refused."""
     require_name(store, "the store")
+    if kind is not None:
+        if kind not in ROUTE_KINDS:
+            raise ApiError(f"the kind {kind!r} is neither from nor to")
+        if not value:
+            raise ApiError(f"a {kind} route needs a value")
+        if kind == "from":
+            from_ = [*(from_ or []), value]
+        else:
+            to = [*(to or []), value]
     return {
         **row(store, *_change(store, from_, to, add_items, apply)),
         "dry_run": not apply,

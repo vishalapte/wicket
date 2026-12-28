@@ -135,6 +135,24 @@ def test_neither_from_nor_to_refuses(fn: Any, root: Path) -> None:
     assert _files(root) == before
 
 
+@pytest.mark.usefixtures("root")
+def test_a_kind_adds_its_value_to_the_list_it_names() -> None:
+    api.create_store("travel", kind="from", value="x.com", apply=True)
+    result = api.create_store("travel", kind="to", value="ba@xcv.org")
+    assert "x.com" in result["domains"] and "ba@xcv.org" in result["addresses"]
+    assert result["dry_run"]
+
+
+@pytest.mark.parametrize("kind, value", [("cc", "x.com"), ("from", None), ("to", "")])
+@pytest.mark.usefixtures("root")
+def test_an_unknown_kind_or_a_kind_with_no_value_is_refused(
+    kind: str, value: str | None
+) -> None:
+    with pytest.raises(ApiError):
+        api.create_store("travel", kind=kind, value=value, apply=True)
+    assert "x.com" not in json.dumps(api.list_store())
+
+
 def test_an_invalid_store_is_refused(root: Path) -> None:
     with pytest.raises(ApiError, match="invalid primary"):
         api.create_store("Not A Store", from_=["x.com"], apply=True)

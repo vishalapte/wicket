@@ -217,17 +217,18 @@ def plan(
     reason, or unavailable (a racecar job with no racecar folder). ``command`` gives what
     cron runs for a job; an on job's line is ``<schedule> <command(job)>``. An
     ``# off:`` comment goes in the block for a file that names the job but does not switch
-    it on, as ``install_cron.sh`` writes one. ``pending`` holds the text of job files not
-    written yet (an ``init`` dry run's defaults): a job with no file is planned from it, so
-    a dry run shows the block ``--apply`` would install."""
+    it on, as ``install_cron.sh`` writes one. ``pending`` holds the text of job files as a
+    dry run would write them (``init``'s defaults, ``switch``'s switched file): a job in it
+    is planned from that text, not its file, so a dry run shows the block ``--apply`` would
+    install."""
     planned: list[Planned] = []
     for job, owner in JOBS:
         file = cronjobs / job
         text = (pending or {}).get(job)
-        if file.is_file():
-            settings = read_settings(file)
+        if text is not None:
+            settings = parse_settings(text)
         else:
-            settings = parse_settings(text) if text is not None else {}
+            settings = read_settings(file) if file.is_file() else {}
         switch = _last(settings, "switch")
         schedule = _last(settings, "schedule")
         state: CronState = "off"

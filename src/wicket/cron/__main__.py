@@ -3,8 +3,8 @@
 The cron jobs an installed wicket owns: each job's switch and time are its own file,
 ``~/.config/wicket/cronjobs/<job>``. ``list`` shows each job, ``install`` writes wicket's one
 block of the user crontab, ``run`` is what that block's lines call, and ``set`` changes
-one job's switch or schedule in its file (``install`` then writes the crontab). No verb opens an
-IMAP connection.
+one job's switch or schedule in its file (``install`` then writes the crontab); ``switch`` turns
+one job on or off and installs in one step. No verb opens an IMAP connection.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
 and hands its result to a renderer. It decides nothing and prints nothing itself. Every
@@ -62,6 +62,11 @@ def _cmd_set(args: argparse.Namespace) -> int:
     return json_renderer.show(args, result, plaintext.print_set)
 
 
+def _cmd_switch(args: argparse.Namespace) -> int:
+    result = api.switch_cron(args.job, args.switch, apply=args.apply)
+    return json_renderer.show(args, result, plaintext.print_switch)
+
+
 def subcommands() -> list[tuple[str, str]]:
     """One (verb, summary) per verb: the one home of each verb's help text."""
     return [
@@ -77,6 +82,10 @@ def subcommands() -> list[tuple[str, str]]:
         (
             "set",
             "Change one job's switch or schedule in ~/.config/wicket/cronjobs/<job>.",
+        ),
+        (
+            "switch",
+            "Turn one job on or off, then write the crontab: set, then install.",
         ),
     ]
 
@@ -117,6 +126,14 @@ def parser() -> argparse.ArgumentParser:
     )
     add_flags(p_set)
     p_set.set_defaults(func=_cmd_set)
+
+    p_switch = sub.add_parser("switch")
+    p_switch.add_argument(
+        "job", choices=[job for job, _ in JOBS], help="The job to switch."
+    )
+    p_switch.add_argument("switch", choices=["on", "off"], help="On or off.")
+    add_flags(p_switch)
+    p_switch.set_defaults(func=_cmd_switch)
 
     for verb_parser in sub.choices.values():
         json_renderer.add_flag(verb_parser)

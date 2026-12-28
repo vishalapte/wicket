@@ -215,6 +215,15 @@ def test_clear_min_refuses_anything_but_a_whole_number(
     assert _halt().exists() and _log() == []
 
 
+def test_star_as_the_account_is_every_account_for_set_and_clear() -> None:
+    rows = api.set_halt("*")["data"]
+    assert [r["account"] for r in rows] == [WORK, ME]
+    assert sorted(p.name for p in (_base() / "halt").iterdir()) == [WORK, ME]
+    cleared = api.clear_halt("*")["cleared"]
+    assert sorted(r["account"] for r in cleared) == sorted([WORK, ME])
+    assert list((_base() / "halt").iterdir()) == []
+
+
 # --- --all and --mail-account: exactly one ------------------------------------
 
 

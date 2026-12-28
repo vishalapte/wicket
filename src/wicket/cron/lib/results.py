@@ -81,3 +81,14 @@ class SetCron(TypedDict):
     text: str
     changed: bool
     dry_run: bool
+
+
+class SwitchCron(TypedDict):
+    """What ``cron switch`` returns: the job's ``set`` (its file after the switch) and the
+    ``install`` that followed it. With ``dry_run`` (no ``--apply``) nothing was written, and
+    the install's block is the one the switched file would give."""
+
+    object: Literal["cron_switch"]
+    set: SetCron
+    install: InstallCron
+    dry_run: bool

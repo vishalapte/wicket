@@ -13,6 +13,7 @@ from collections.abc import Callable
 
 from wicket.env import normalize_account
 from wicket.errors import ApiError, refusals
+from wicket.exclusions import EVERY_ACCOUNT
 from wicket.log import set_process_account
 
 from .lib import all_accounts, clear_one, rows, set_one
@@ -21,9 +22,12 @@ from .lib.results import ClearHalt, ClearRow, ListHalt, SetHalt
 
 def _accounts(mail_account: str | None, all_: bool) -> list[str]:
     """The one account ``mail_account`` names, normalized as text only, else every
-    account for ``all_`` (`lib.all_accounts`). Exactly one of the two is required. Nothing
-    outside the state base and the accounts dir is read: the noun depends on no mail root,
-    alias file or credential. The one account named is the process account (`env`)."""
+    account for ``all_`` (`lib.all_accounts`); ``"*"`` as the account is every account, as
+    in excluded-lists.json. Exactly one of the two is required. Nothing outside the state
+    base and the accounts dir is read: the noun depends on no mail root, alias file or
+    credential. The one account named is the process account (`env`)."""
+    if mail_account == EVERY_ACCOUNT and not all_:
+        mail_account, all_ = None, True
     if bool(mail_account) == bool(all_):
         raise ApiError("name exactly one of --mail-account or --all")
     if all_:

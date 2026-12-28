@@ -15,7 +15,7 @@ from wicket.errors import ApiError, refusals
 
 from .lib import crontab, jobs
 from .lib import run as run_lib
-from .lib.results import InstallCron, ListCron, RunCron, SetCron
+from .lib.results import InstallCron, ListCron, RunCron, SetCron, SwitchCron
 
 
 @refusals
@@ -66,6 +66,30 @@ def set_cron(
     line each key's value is read from changes, or the line is added; a job with no file
     starts from the file ``wicket init`` writes. Written only with ``apply``; the crontab is
     never touched (``install`` writes it)."""
+    return _set(job, switch, schedule, apply)
+
+
+@refusals
+def switch_cron(job: str, switch: str, apply: bool = False) -> SwitchCron:
+    """Turn one job on or off and write the crontab: ``set`` with the switch, then
+    ``install``, each refusing as it does alone; a refused set installs nothing. Written
+    only with ``apply``; a dry run's crontab block is planned from the file as ``set``
+    would write it."""
+    done = _set(job, switch, None, apply)
+    pending = None if apply else {job: done["text"]}
+    installed = crontab.install(
+        resolve_cronjobs_dir(), jobs.racecar_dir(), apply, pending
+    )
+    return {
+        "object": "cron_switch",
+        "set": done,
+        "install": installed,
+        "dry_run": not apply,
+    }
+
+
+def _set(job: str, switch: str | None, schedule: str | None, apply: bool) -> SetCron:
+    """`set_cron`'s work, for it and `switch_cron`."""
     if job not in dict(jobs.JOBS):
         raise ApiError(f"no job is named {job!r}", "unknown_job")
     if switch is None and schedule is None:
@@ -112,4 +136,5 @@ VERBS: dict[str, Callable[..., object]] = {
     "install": install_cron,
     "run": run_cron,
     "set": set_cron,
+    "switch": switch_cron,
 }

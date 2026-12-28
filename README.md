@@ -868,6 +868,7 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.cron install   [subcommand] OK
     python -m wicket.cron run   [subcommand] OK
     python -m wicket.cron set   [subcommand] OK
+    python -m wicket.cron switch   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK

@@ -79,6 +79,7 @@ CASES = {
     "mailjobs run": (mailjobs_cli.main, ["run", "--last", "2d"]),
     "cron install": (cron_cli.main, ["install"]),
     "cron set": (cron_cli.main, ["set", "summary", "--schedule", "45 * * * *"]),
+    "cron switch": (cron_cli.main, ["switch", "summary", "off"]),
     "root init": (root_cli.main, ["init", NEW, "--provider", "gmail"]),
 }
 

@@ -443,6 +443,33 @@ def test_set_names_each_line_syncdata_lacks(
     assert jobs.read_settings(_file(tmp_path, "syncdata"))["switch"] == ["on"]
 
 
+def test_switch_sets_the_job_then_installs_and_a_dry_run_writes_neither(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_crontab: FakeCrontab
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    _job(tmp_path, "summary", "switch = off\nschedule = 40 * * * *\n")
+    dry = api.switch_cron("summary", "on")
+    assert dry["dry_run"] and fake_crontab.writes == 0
+    assert "switch = off" in _file(tmp_path, "summary").read_text(encoding="utf-8")
+    assert "run summary" in dry["install"]["block"]
+    done = api.switch_cron("summary", "on", apply=True)
+    assert _file(tmp_path, "summary").read_text(encoding="utf-8") == (
+        "switch = on\nschedule = 40 * * * *\n"
+    )
+    assert done["set"]["changed"] and fake_crontab.writes == 1
+    assert "run summary" in fake_crontab.text
+
+
+def test_a_refused_switch_installs_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_crontab: FakeCrontab
+) -> None:
+    mail_root(tmp_path, monkeypatch)
+    with pytest.raises(ApiError) as caught:
+        api.switch_cron("snapshot", "on", apply=True)
+    assert caught.value.reason == "needs_setting" and fake_crontab.writes == 0
+    assert not _file(tmp_path, "snapshot").exists()
+
+
 def test_set_from_the_command_line_prints_the_file_and_the_next_step(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
