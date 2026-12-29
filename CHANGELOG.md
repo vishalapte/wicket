@@ -10,6 +10,18 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.32.0 - 2026-12-29
+
+### Added
+
+- feat(filter): search stored mail by the date it was received (`90a2701`)
+- feat(contacts): harvest a census of the addresses in stored mail (`c7d565e`)
+- feat(filter): match an address's local part by a regex between slashes (`3ceeb49`)
+
+### Changed
+
+- chore(racecar): sync to racecar v0.213.0-8-ge19ed00e (`b8e8105`)
+
 ## 0.31.0 - 2026-12-29
 
 ### Added
