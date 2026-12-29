@@ -28,7 +28,7 @@ packages, ADRs, delivered scripts — is in `WICKET-INVENTORY.md`, which
 `check_brief.py --apply` generates from the tree. No fact is stated in two of them.
 
 ## What it is, and who it is for
-<!-- {version: "0.29.0", sources: {"README.md": "c7696ec13438", "pyproject.toml": "07c1a5477529", "src/wicket/admin": "5b366a473a24", "src/wicket/auth.py": "eb7878e0207f"}} -->
+<!-- {version: "0.30.0", sources: {"README.md": "604ed42ce791", "pyproject.toml": "e3ceb7928ec6", "src/wicket/admin": "5b366a473a24", "src/wicket/auth.py": "eb7878e0207f"}} -->
 
 wicket archives a personal mailbox to local `.eml` files, one file per message
 under its store by month, and keeps a queryable record of what it has seen and what it holds. The
@@ -69,7 +69,7 @@ The alternative — a "seen" index and a "held" index — was rejected because t
 indexes over the same messages drift, and nothing tells you which one is wrong.
 
 ## The primitives
-<!-- {version: "0.29.0", sources: {"src/wicket/env.py": "11f30f00978a", "src/wicket/manifest.py": "ab14e20ab827", "src/wicket/message.py": "c03c59d50bd1"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/manifest.py": "ab14e20ab827", "src/wicket/message.py": "c03c59d50bd1"}} -->
 
 Six kinds, described here at the level of kind; the dossier names the members.
 
@@ -153,7 +153,7 @@ as a duplicate) is never downloaded again, so a re-run costs only what is new.
 no `--query` or `--domains` until the portable query compiler exists.
 
 ### ingest — the offline path
-<!-- {version: "0.29.0", sources: {"src/wicket/filing.py": "06d7cbe94e72", "src/wicket/message.py": "c03c59d50bd1", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/ingest.py": "b46825e84d9a"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/filing.py": "85b2b818101f", "src/wicket/message.py": "c03c59d50bd1", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/ingest.py": "b46825e84d9a"}} -->
 
 **Why it exists.** One mailbox in the corpus cannot be reached over IMAP at all:
 basic auth is dead there and an OAuth app registration was ruled out. Without an
@@ -205,7 +205,7 @@ know about, and a plain report is only as fresh as the last `summary refresh`. I
 has no full-text search — it reads rows, not bodies.
 
 ### The destination model — stores, and the owner's maps
-<!-- {version: "0.29.0", sources: {"src/wicket/domains.py": "8b42cf6ddc78", "src/wicket/env.py": "11f30f00978a", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/init.py": "f0527b047613"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/domains.py": "c77df6e698d7", "src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/init.py": "f0527b047613"}} -->
 
 **Why it exists.** Deciding where a message goes is the one question every verb
 asks, and it was originally answered in three different places.
@@ -232,7 +232,7 @@ validates that a domain route reflects what you actually want, and nothing
 notices that an alias has gone stale.
 
 ### alias, store and exclude — editing the maps
-<!-- {version: "0.29.0", sources: {"src/wicket/account": "81eb47c61c0f", "src/wicket/alias": "b40051b6a1dd", "src/wicket/env.py": "11f30f00978a", "src/wicket/exclude": "c9f5d774e380", "src/wicket/halt": "5b6f352a095e", "src/wicket/maps.py": "91e4ca2e0f86", "src/wicket/store": "44acbceba2f2"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/account": "81eb47c61c0f", "src/wicket/alias": "b40051b6a1dd", "src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/exclude": "c9f5d774e380", "src/wicket/halt": "5b6f352a095e", "src/wicket/maps.py": "91e4ca2e0f86", "src/wicket/store": "44acbceba2f2"}} -->
 
 **Why it exists.** The maps above were hand-edited JSON before this: no
 validation, and a malformed row surfaced only the next time something tried to
@@ -262,7 +262,9 @@ independently of the mail root and of each other (`$WICKET_ACCOUNT_ALIASES`,
 **What it catches.** A malformed address, an invalid bucket name, a domain
 that doesn't parse, or a domain or address already sent to another store —
 before it ever reaches disk. An exact entry beats a wildcard, so
-`*.delta.com` in one store and `t.delta.com` in another are both valid.
+`*.delta.com` in one store and `t.delta.com` in another are both valid, and by RFC
+4592's closest encloser the exact entry also stops the wildcard below it:
+`x.t.delta.com` then goes to neither store.
 
 **What it does NOT catch.** It validates *shape*, never *intent*: nothing
 stops an owner from routing a domain to the wrong bucket, or aliasing an
@@ -289,7 +291,7 @@ has been copied. The read-only guarantee covers the *mailbox* only — ingest do
 move files out of a local source folder, which is not a mailbox.
 
 ## Decisions, and what they rejected
-<!-- {version: "0.29.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/env.py": "11f30f00978a", "src/wicket/filing.py": "06d7cbe94e72", "src/wicket/root/lib/ingest.py": "b46825e84d9a"}} -->
+<!-- {version: "0.30.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/filing.py": "85b2b818101f", "src/wicket/root/lib/ingest.py": "b46825e84d9a"}} -->
 
 - **The mailbox wins a message's physical home; a topical rule never relocates
   it.** A manifest is the observation record *of a mailbox*, so if a counterparty
@@ -370,7 +372,7 @@ code for every refusal), `cron.log`, `mailjobs failures` and the admin page. The
 this repo replaced still lives in the repo it was lifted out of.
 
 ## Seams, and the invariants a change may not cost
-<!-- {version: "0.29.0", sources: {"AGENTS.md": "49c4ff1bcc78", "pyproject.toml": "07c1a5477529", "src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/provider.py": "2f11b65969b1", "src/wicket/root/api.py": "23d60a380680"}} -->
+<!-- {version: "0.30.0", sources: {"AGENTS.md": "49c4ff1bcc78", "pyproject.toml": "e3ceb7928ec6", "src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/provider.py": "2f11b65969b1", "src/wicket/root/api.py": "23d60a380680"}} -->
 
 **Seams.** New behaviour plugs in at three places: a new verb is built in its noun's form (an api
 function, a worker under `lib/`, a `p_<verb>` block in the noun's `__main__.py`)
@@ -399,7 +401,7 @@ consequence attached:
   packaging config that must report one contract kept and none broken.
 
 ## Vocabulary
-<!-- {version: "0.29.0", sources: {"src/wicket/env.py": "11f30f00978a", "src/wicket/filing.py": "06d7cbe94e72", "src/wicket/manifest.py": "ab14e20ab827"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/filing.py": "85b2b818101f", "src/wicket/manifest.py": "ab14e20ab827"}} -->
 
 - **Store** — one directory under the mail root holding one destination's
   manifest and messages. Not a database.
