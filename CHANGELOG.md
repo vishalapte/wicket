@@ -10,6 +10,12 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.32.1 - 2026-12-30
+
+### Fixed
+
+- fix(filter): look for a * local part by its longest literal run (`75c5ac2`)
+
 ## 0.32.0 - 2026-12-29
 
 ### Added
