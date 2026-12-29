@@ -3,8 +3,8 @@
 # install_cron.sh — write the repo's cron jobs into the user crontab.
 #
 # A job is an executable in the repo's scripts/cron/ (`scripts/cron/summary.sh` is the job
-# `summary`), or one of racecar's delivered jobs (DELIVERED below: snapshot and syncdata, in
-# .racecar/scripts/cron/). On each machine every job has one file of its own,
+# `summary`), or one of racecar's delivered jobs (DELIVERED below: snapshot, syncdata and edgecase,
+# in .racecar/scripts/cron/). On each machine every job has one file of its own,
 # ~/.config/<repo>/cronjobs/<job>, one `key = value` per line, holding all of its cron task:
 #
 #     switch = on                  (on or off; without `switch = on` the job is off)
@@ -12,8 +12,8 @@
 #     location = ~/.data/<repo>    (any other setting the job's own script reads)
 #
 # A setting belongs in that file when it is related to the cron task: the program that reads it
-# exists to be the task (snapshot.py, syncdata.py, a repo's own scripts/cron/ job). A setting of
-# an application the task only calls goes with that application, in
+# exists to be the task (snapshot.py, syncdata.py, edgecase.py, a repo's own scripts/cron/ job). A
+# setting of an application the task only calls goes with that application, in
 # ~/.config/<repo>/<job>/settings, whose name and format are the job's own. make cron reads
 # `switch` and `schedule`; the job's own script reads the rest. Every job follows one rule:
 #
@@ -74,30 +74,21 @@ set -euo pipefail
 # jobs with exit 0: `make cron` doing nothing, silently, everywhere. Outside a work tree there
 # is no repo to install for, and that is said rather than guessed.
 #
-# It is the repo's main checkout, the first entry of `git worktree list`, even when the script
-# runs in a linked worktree. Every name below comes from it: the block, the cronjobs and
-# settings files, and each job's path. Named after a worktree instead, a `make cron` there would
-# read another cronjobs file, write a second block that the repo's own run never removes, and
-# point it into a folder that is deleted with the worktree. The crontab runs the main
-# checkout's code. Asked of `git worktree list` and not of `--git-common-dir`, whose parent in
-# a submodule is `.git/modules/<name>`. A bare repo has no main checkout, and that is said.
+# It is the repo's main checkout, even when the script runs in a linked worktree, and every
+# name below comes from it: the block, the cronjobs and settings files, and each job's path. The
+# crontab runs the main checkout's code. lib/shared/_checkout.py holds the rule and why; it sits
+# beside this script once delivered, and one folder up in racecar's own scripts/shell/.
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-git -C "$HERE" rev-parse --show-toplevel >/dev/null 2>&1 || {
-	echo "install_cron: $HERE is not inside a git work tree; cannot tell which repo's scripts/cron/ to install" >&2
-	exit 1
-}
-worktrees=$(git -C "$HERE" worktree list --porcelain)
-REPO=$(printf '%s\n' "$worktrees" | sed -n '1s/^worktree //p')
-if [ "$(printf '%s\n' "$worktrees" | sed -n 2p)" = bare ]; then
-	echo "install_cron: $REPO is a bare repository; there is no main checkout to install from" >&2
-	exit 1
-fi
+SCRIPTS=$HERE
+[ -f "$SCRIPTS/lib/shared/_checkout.py" ] || SCRIPTS=$(dirname "$HERE")
+checkout=$(python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1])
+from lib.shared._checkout import print_checkout
+sys.exit(print_checkout("install_cron", sys.argv[2]))' "$SCRIPTS" "$HERE") || exit 1
+REPO=${checkout%$'\n'*}
+REPO_NAME=${checkout##*$'\n'}
 CRON_DIR=$REPO/scripts/cron
-# Namespaced by repo so two governed checkouts on one machine own separate
-# blocks instead of silently overwriting each other's. Keyed on the directory
-# name because that is what an adopter sees in the crontab and can match back
-# to a tree.
-REPO_NAME=$(basename "$REPO")
+# Namespaced by repo, REPO_NAME, so two governed checkouts on one machine own separate
+# blocks instead of silently overwriting each other's.
 CONFIG="$HOME/.config/$REPO_NAME"
 CRONJOBS="$CONFIG/cronjobs"
 BEGIN="# BEGIN $REPO_NAME jobs (managed by make cron from $CRONJOBS)"
@@ -111,6 +102,7 @@ OLD_SWITCHES="$CONFIG/config"
 DELIVERED=(
 	"snapshot|$REPO/.racecar/scripts/cron/snapshot.sh"
 	"syncdata|$REPO/.racecar/scripts/cron/syncdata.sh"
+	"edgecase|$REPO/.racecar/scripts/cron/edgecase.sh"
 )
 FOLDER="cronjobs became a folder"
 # The layout before the folder: cronjobs a file, one `<job> = on|off` per line.

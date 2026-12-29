@@ -24,6 +24,7 @@ does.
   `_result_form`   a function's declared result, read against the Stripe form
   `_python`        which Python runs a repo's own code: its virtualenv's, where it has one
   `_job_settings`  a cron job's own file in ~/.config/<repo>/cronjobs/, read the one way
+  `_checkout`      the repo's main checkout, and the name its per-repo folders take
   `error/`         the error packet: its schema as data, its types, and `packet()`
 
 Each is a leaf: it imports only the standard library, except that any may import `_root` or

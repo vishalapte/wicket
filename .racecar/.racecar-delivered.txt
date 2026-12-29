@@ -47,9 +47,11 @@
 .racecar/scripts/cli_launcher.sh
 .racecar/scripts/code_skeletons.py
 .racecar/scripts/commit_preflight.sh
+.racecar/scripts/cron/edgecase.sh
 .racecar/scripts/cron/snapshot.sh
 .racecar/scripts/cron/syncdata.sh
 .racecar/scripts/docs_orchestrate.py
+.racecar/scripts/edgecase.py
 .racecar/scripts/error.json
 .racecar/scripts/graph.py
 .racecar/scripts/identifiers.json
@@ -132,6 +134,7 @@
 .racecar/scripts/lib/shared/__init__.py
 .racecar/scripts/lib/shared/_agent_docs.py
 .racecar/scripts/lib/shared/_as_json.py
+.racecar/scripts/lib/shared/_checkout.py
 .racecar/scripts/lib/shared/_cli.py
 .racecar/scripts/lib/shared/_commits.py
 .racecar/scripts/lib/shared/_config.py

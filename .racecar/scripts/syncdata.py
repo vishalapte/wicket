@@ -33,7 +33,8 @@ cannot log in, the run prints ``skipped`` with the dry run to make by hand, and 
 terminal a failed login (a wrong password, the host down) fails the run.
 Files git ignores are not data to this check: one that exists only here is deleted.
 
-Delivered by racecar with ``.racecar/scripts/cron/syncdata.sh``, which runs it under ``make cron``.
+Delivered by racecar with ``.racecar/scripts/cron/syncdata.sh``, a copy of
+``templates/classic/cron/job.sh``, which runs it under ``make cron``.
 
 Usage:
     .venv/bin/python .racecar/scripts/syncdata.py --repo NAME [--apply]

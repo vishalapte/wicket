@@ -17,7 +17,9 @@ module-level class. For each unit it measures:
 
 Units that share a skeleton form a cluster: the same code with different data. A unit with
 nothing in it once its docstring is dropped joins no cluster. The report lists the clusters,
-most lines first, then every unit.
+most lines first, then every unit. With `--changed <rev>`, a cluster is kept only when one of
+its units holds a line that differs from `<rev>`, as `git diff -U0 <rev>` shows the working tree,
+or a line of a file git does not yet track, so copies already in the code do not count.
 
 It reads `.py` files only, never a data file, and it never prints a literal's value: it
 prints paths, names of functions, counts and hashes. It writes nothing.
@@ -26,9 +28,11 @@ Usage:
     .venv/bin/python .racecar/scripts/code_skeletons.py <path> [<path> ...]
     .venv/bin/python .racecar/scripts/code_skeletons.py --unit function --match 'test*' tests
     .venv/bin/python .racecar/scripts/code_skeletons.py --json src/<pkg>/readers
+    .venv/bin/python .racecar/scripts/code_skeletons.py --changed main src/<pkg>
 
 Exit codes: 0 every file was measured; 2 a path does not exist, is not Python, or a file
-could not be parsed. Everything else is still measured and reported.
+could not be parsed. Everything else is still measured and reported. With `--changed`, a git
+command that fails also exits 2, and nothing is reported.
 
 Complexity: O(n), n = syntax-tree nodes across the files read.
 """
@@ -43,6 +47,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass
@@ -71,6 +76,9 @@ _CONSTANT_NAME = re.compile(r"^_*[A-Z][A-Z0-9_]*$")
 _MASKED = (str, bytes, int, float, complex)
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SCOPES = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_HUNK = re.compile(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+# A diff whose headers read `+++ b/<path>`, unquoted, whatever the git config says.
+_DIFF = "-c core.quotePath=false diff -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/"
 
 
 @dataclass
@@ -332,6 +340,49 @@ def clusters(units: list[Unit]) -> list[dict[str, Any]]:
     ]
 
 
+def _git(*args: str) -> str:
+    done = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise ValueError(f"git: {done.stderr.strip()}")
+    return done.stdout
+
+
+def changed_lines(rev: str) -> dict[Path, list[tuple[int, int]]]:
+    """Each file's line ranges that differ from `rev`; a file git does not track, whole."""
+    root = Path(_git("rev-parse", "--show-toplevel").strip())
+    ranges: dict[Path, list[tuple[int, int]]] = {}
+    path = None
+    # `--end-of-options`: a rev such as `--output=<path>` is a rev, never an option.
+    for line in _git(*_DIFF.split(), "--end-of-options", rev, "--").splitlines():
+        if line.startswith("+++ "):
+            path = (root / line[6:]).resolve() if line.startswith("+++ b/") else None
+        elif path is not None and (hunk := _HUNK.match(line)):
+            start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
+            # A hunk that only deletes changes the code around line `start`.
+            ranges.setdefault(path, []).append((start, start + max(count, 1) - 1))
+    others = _git(
+        "ls-files", "--others", "--exclude-standard", "--full-name", root.as_posix()
+    )
+    for name in others.splitlines():
+        ranges[(root / name).resolve()] = [(1, sys.maxsize)]
+    return ranges
+
+
+def touching(
+    found: list[dict[str, Any]],
+    units: list[Unit],
+    ranges: dict[Path, list[tuple[int, int]]],
+) -> list[dict[str, Any]]:
+    """The clusters with a unit that holds a line in `ranges`."""
+    by_label = {u.label: u for u in units}
+
+    def holds(u: Unit) -> bool:
+        spans = ranges.get(Path(u.path).resolve(), [])
+        return any(a <= u.line + u.lines - 1 and b >= u.line for a, b in spans)
+
+    return [c for c in found if any(holds(by_label[m]) for m in c["members"])]
+
+
 def _row(u: Unit) -> str:
     return (
         f"{u.label}  {u.lines} lines  string {u.strings}  number {u.numbers}"
@@ -369,6 +420,11 @@ def main(argv: list[str] | None = None) -> int:
         help="with --unit function, a glob on the function name",
     )
     parser.add_argument("--json", action="store_true", help="print the record")
+    parser.add_argument(
+        "--changed",
+        metavar="REV",
+        help="keep only clusters that hold a line changed against REV",
+    )
     args = parser.parse_args(argv)
     if args.match is not None and args.unit != "function":
         parser.error("--match needs --unit function")
@@ -383,6 +439,12 @@ def main(argv: list[str] | None = None) -> int:
         except UnicodeDecodeError:
             problems.append(f"{path}: could not parse: not UTF-8")
     found = clusters(units)
+    if args.changed is not None:
+        try:
+            found = touching(found, units, changed_lines(args.changed))
+        except ValueError as exc:
+            print(f"code_skeletons: --changed {args.changed}: {exc}", file=sys.stderr)
+            return 2
     if args.json:
         record = {
             "unit": args.unit,

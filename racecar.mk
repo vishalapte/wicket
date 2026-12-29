@@ -1323,7 +1323,7 @@ docs: ## doc-coherence pre-pass (links / §N / vocab) + doc graph + placement + 
 	  exit 1; \
 	fi
 
-# A cron job is an executable in scripts/cron/, or racecar's snapshot and syncdata in
+# A cron job is an executable in scripts/cron/, or one of racecar's delivered jobs in
 # .racecar/scripts/cron/. It runs where its own ~/.config/<repo>/cronjobs/<job> says
 # `switch = on`, at that file's `schedule =` line (install_cron.sh's header). A crontab
 # edited by hand is per-machine, unreviewed, and drifts silently from what anyone believes is

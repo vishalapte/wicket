@@ -30,7 +30,8 @@ cherry-pick or revert in progress, or a detached HEAD: that location refuses wit
 because staging then would mark conflicts as resolved. After a write, ``git gc --auto``
 prunes what the day's amends left.
 
-Delivered by racecar with ``.racecar/scripts/cron/snapshot.sh``, which runs it under ``make cron``.
+Delivered by racecar with ``.racecar/scripts/cron/snapshot.sh``, a copy of
+``templates/classic/cron/job.sh``, which runs it under ``make cron``.
 
 Usage:
     .venv/bin/python .racecar/scripts/snapshot.py --repo NAME [--apply] [--today YYYY-MM-DD]
