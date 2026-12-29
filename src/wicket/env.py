@@ -14,7 +14,7 @@ import functools
 import json
 import os
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
@@ -563,6 +563,16 @@ def resolve_account(account: str | None) -> str:
             f"{account_aliases_path().name}."
         )
     return resolved
+
+
+def resolve_accounts(accounts: Sequence[str]) -> list[str]:
+    """The accounts ``accounts`` name, each resolved once (`resolve_account`), in the
+    order named; every account that exists, sorted, when none is named. The one home of
+    "``--mail-account`` repeatable, absent is every account" (``wicket filter`` and
+    ``wicket contacts harvest``)."""
+    if not accounts:
+        return sorted(known_accounts())
+    return list(dict.fromkeys(resolve_account(account) for account in accounts))
 
 
 class NotLinked(Exception):

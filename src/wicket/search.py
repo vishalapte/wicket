@@ -156,6 +156,25 @@ def build_tree(
     return parts[0] if len(parts) == 1 else Node("and", tuple(parts))
 
 
+def flag_fields(  # pylint: disable=too-many-arguments
+    *,
+    from_: Sequence[str] | None = None,
+    to: Sequence[str] | None = None,
+    cc: Sequence[str] | None = None,
+    bcc: Sequence[str] | None = None,
+    subject: Sequence[str] | None = None,
+    attachment: Sequence[str | None] | None = None,
+    after: str | None = None,
+    before: str | None = None,
+) -> dict[str, Sequence[str | None]]:
+    """The field flags of a stored-mail search (``wicket filter``, ``wicket contacts
+    harvest``) as `build_tree` takes them: each `FLAG_TAGS` tag to its values, none when
+    the flag is absent; ``after`` and ``before`` are one value each."""
+    dates = ([] if moment is None else [moment] for moment in (after, before))
+    flags = (from_, to, cc, bcc, subject, attachment, *dates)
+    return {tag: values or [] for tag, values in zip(FLAG_TAGS, flags)}
+
+
 # --- step 1: tokens, grammar, aliases ------------------------------------
 
 Token = tuple[str, str]  # (kind, text): kind is "(", ")", "op", "word" or "quoted"

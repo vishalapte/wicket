@@ -22,6 +22,8 @@ stored file (no IMAP). Every filing rule lives in `wicket.filing`, and the resol
 `wicket.lookup`. The nouns: `python -m wicket.alias` and
 `python -m wicket.account.routes` edit three of the owner-authored maps,
 `python -m wicket.exclude` the fourth (mailing lists never fetched or filed),
+`python -m wicket.contacts harvest` counts the addresses in the stored mail filter's
+params select (one row per address and account, its from, to, cc and bcc counts; no IMAP),
 `python -m wicket.halt` lists, sets and clears an account's HALT (each logged), and
 `python -m wicket.account` lists, creates and deletes an account's two folders, its
 config folder in `~/.config/wicket/accounts` (it holds an `imap.json` link; a bucket has

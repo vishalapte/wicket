@@ -1,0 +1,10 @@
+depends_on: [message]
+required: [object, email_address, mail_account, from_count, to_count, cc_count, bcc_count]
+fields:
+  object: {type: enum, values: [contact]}
+  email_address: string
+  mail_account: string
+  from_count: integer
+  to_count: integer
+  cc_count: integer
+  bcc_count: integer

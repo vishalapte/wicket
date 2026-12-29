@@ -21,7 +21,8 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     and so are the HALT (`wicket/halt/__main__.py`), the account
     (`wicket/account/__main__.py`, whose `main` hands `routes` its words as the root's
     `main` hands a noun its words), each account's summary
-    (`wicket/summary/__main__.py`), the pin (`wicket/pin/__main__.py`) and the
+    (`wicket/summary/__main__.py`), the pin (`wicket/pin/__main__.py`), the
+    contacts (`wicket/contacts/__main__.py`) and the
     mail jobs (`wicket/mailjobs/__main__.py`), all listed by `commands()`;
     a bare `python -m wicket` prints the nouns and
     verbs (`_print_commands`). Each `_cmd_<verb>` calls one `root/api.py`
@@ -115,6 +116,15 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `manifest.row_file` finds each file (the one home of a row's file: its shard year,
     its own month first, by `year_files`). `MessageRow` and `message_row` are the
     ``message`` record every caller returns, here so `root` and `mailjobs` shape it once.
+    `flag_fields` reads the field flags into `build_tree`'s form, and `env.resolve_accounts`
+    the repeatable `--mail-account` (absent: every account); `wicket.lib.search_flags` is the
+    one home of those flags, which `wicket filter` and `wicket contacts harvest` both take.
+  - `contacts/` (a noun): `harvest` feeds filter's params to filter's own search
+    (`search.flag_fields`, `search.build_tree`, `env.resolve_accounts`, `search.held`) and
+    the selected messages to the census (`contacts/lib`'s `census`): one `ContactRow` per
+    address and account, each field's count the messages that hold it, the addresses
+    `message.addresses`'. With no search it passes no tree, so every stored message counts;
+    filter's own refusal of no search is unchanged.
   - `mailjobs/` (a noun, docs/MAILJOBS.md): wicket's settings are
     `~/.config/wicket/mailjobs/settings.json`, owner-written, parsed into its declared
     shape by `env.read_mailjobs_settings` (`env.MailjobsSettings`; `BadMailjobsSettings`

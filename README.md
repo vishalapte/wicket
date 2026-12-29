@@ -165,7 +165,9 @@ deletion (the macOS user-immutable flag), unlocks it, or checks it. Linux has no
 user can set, so there each pin verb refuses (`no_file_flags`) and changes nothing. An
 eighth, `python -m wicket.mailjobs <failures|list|run>`, hands the mail wicket filed within
 `--last` to the packages `~/.config/wicket/mailjobs/settings.json` lists whose `mailjobs.json` rows match
-it, and names the handlers that failed ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)).
+it, and names the handlers that failed ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). A ninth,
+`python -m wicket.contacts harvest`, is a census of the addresses in the stored mail
+`wicket filter`'s params select.
 
 | Verb | What it does |
 |---|---|
@@ -177,6 +179,7 @@ it, and names the handlers that failed ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)).
 | `wicket resolve ID...` | Each Message-ID's normalized form and its stored file, from every account's manifest: the bare row first, then later copies; the first account in sorted order wins. Exits 1 when an ID has no stored file, after printing every line. No IMAP. |
 | `python -m wicket.alias` | Edit `domain-aliases.json`: which domains are really another (`us.icapenergy.com` is `icapenergy.com`). No IMAP. |
 | `python -m wicket.exclude` | Edit `excluded-lists.json`: the mailing lists never fetched or filed. No IMAP. |
+| `python -m wicket.contacts harvest` | The census of the stored mail `wicket filter`'s params select: one row per address and account in from, to, cc and bcc, with each field's message count. With no param, every stored message. No IMAP. |
 | `python -m wicket.halt` | List, set or clear an account's HALT, each set and clear logged. No IMAP. |
 | `python -m wicket.account` | List, create or delete an account: its config folder `~/.config/wicket/accounts/<name>/`, holding an `imap.json` link (a bucket has none), and its data folder `<mail-root>/accounts/<name>/`. `create` is the one verb that makes an account (`wicket init` asks first); `delete` refuses one whose data folder holds anything. No IMAP. |
 | `python -m wicket.account.routes` | Edit which account mail goes to: a sender domain (`--from`, `domain-routes.json`) or one of your addresses (`--to`, `account-aliases.json`). No IMAP. |
@@ -392,6 +395,29 @@ is a search.
 | `--after TIME`, `--before TIME` | Received at or after `TIME` (`after:TIME`), or before it (`before:TIME`): the manifest's `date`, in UTC. `TIME` is an ISO 8601 date-time with its offset (`2026-12-29T09:00+05:30`, or `Z`), or a date (`2026-12-29` or `2026/12/29`), the start of that day in UTC. A date-time with no offset exits 2. |
 | `--mail-account ACCOUNT` | Search only this account (a mailbox or a bucket); repeatable. Absent: every account. A name with no folder under `accounts/` exits 2. |
 | `--json` | A list object of `message` rows: every key of the manifest row as stored, and `object`, `account` (the account) and `file`. |
+
+**`wicket contacts harvest`** is the census of the addresses in stored mail: the harvest
+params are fed to filter, which subsets the stored mail, and then to the census, one row per
+address and account seen in the selected messages' `from`, `to`, `cc` and `bcc`. No IMAP,
+no credentials. It takes every `wicket filter` flag above, `--after` and `--before` among
+them, with filter's meaning; `--mail-account` absent is every account. With no flag at all
+it counts every stored message, where filter exits 2.
+
+| Column | Meaning |
+|---|---|
+| `email_address` | The address, lowercased, as the search's address tags parse it. |
+| `mail_account` | The account the messages are in (a mailbox or a bucket). |
+| `from_count`, `to_count`, `cc_count`, `bcc_count` | The number of selected messages in that account whose field holds the address; twice in one field of one message is once. |
+
+Rows are ordered by their total count, highest first, then `email_address`, then
+`mail_account`. Text is a header line, then one tab-separated row per line; `--json` is a
+list object of `contact` rows (`ontology/domain/mail/contact.md`). The owner's own
+addresses are counted like any other.
+
+```bash
+python -m wicket.contacts harvest --after 2026-12-01
+python -m wicket.contacts harvest --mail-account you@example.com --json
+```
 
 **`wicket ingest`** is the only verb that files: it writes a body to
 `messages/YYYY/MM/<stem>.eml` and records `downloaded` and `stem` on its row
@@ -950,6 +976,8 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.exclude create   [subcommand] OK
     python -m wicket.exclude delete   [subcommand] OK
     python -m wicket.exclude list   [subcommand] OK
+  python -m wicket.contacts   [Pattern 3 (leaf)] OK
+    python -m wicket.contacts harvest   [subcommand] OK
   python -m wicket.summary   [Pattern 3 (leaf)] OK
     python -m wicket.summary refresh   [subcommand] OK
   python -m wicket.pin   [Pattern 3 (leaf)] OK

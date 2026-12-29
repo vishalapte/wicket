@@ -1,6 +1,6 @@
 ---
 name: mail
-summary: "an account's manifest row, the stored message the filter and report verbs return, and the records mailjobs reads and writes"
+summary: "an account's manifest row, the stored message the filter and report verbs return, the contact harvest returns, and the records mailjobs reads and writes"
 pnode: [../README.md]
 bearing: contract
 ---
@@ -12,6 +12,7 @@ mailbox or a bucket.
 
 - [`manifest_row`](manifest_row.md): one line of an account's year shard.
 - [`message`](message.md): a stored message as `wicket filter` and `report --subjects` return it.
+- [`contact`](contact.md): one address in one account's selected mail, as `wicket contacts harvest` returns it.
 - [`mailjobs_settings`](mailjobs_settings.md): `~/.config/wicket/mailjobs/settings.json`, the packages whose rows may run.
 - [`mailjobs_package`](mailjobs_package.md): one package of it: an app, its handlers' folder, its mailbox lists.
 - [`mailjobs_row`](mailjobs_row.md): one job of an app's `mailjobs.json`.

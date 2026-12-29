@@ -1,6 +1,7 @@
 """The record declarations in ontology/domain/mail/ and their TypedDicts say the same keys
 and types (ontology/domain/README.md): `records.Row` is ``manifest_row``,
-`search.MessageRow` is ``message``, the row and three keys more, and mailjobs' four
+`search.MessageRow` is ``message``, the row and three keys more,
+`contacts.lib.results.ContactRow` is ``contact``, and mailjobs' four
 records are `MailjobsRow`, `HandlerInput`, `env.MailjobsSettings` and `env.MailjobsPackage`.
 
 The five owner maps in the mail root's ``mappings/`` are held to their readers instead: each
@@ -26,6 +27,7 @@ import pytest
 import yaml
 
 from wicket import domains, env, exclusions
+from wicket.contacts.lib.results import ContactRow
 from wicket.env import BadMap, MailjobsPackage, MailjobsSettings
 from wicket.mailjobs.lib.results import HandlerInput, MailjobsRow
 from wicket.records import Row
@@ -100,6 +102,15 @@ def test_the_message_declaration_is_the_row_and_three_keys() -> None:
     hints = _annotated(MessageRow)
     _agree({**_declared("manifest_row"), **own}, hints)
     assert set(MessageRow.__required_keys__) == set(own)
+
+
+def test_the_contact_declaration_is_contact_row() -> None:
+    contact = _yml("contact")
+    assert contact["depends_on"] == ["message"]
+    _agree(_declared("contact"), _annotated(ContactRow))
+    # pylint reads a TypedDict class as a dict, with no __required_keys__.
+    required = getattr(ContactRow, "__required_keys__")
+    assert set(required) == _required("contact")
 
 
 def _required(name: str) -> set[str]:

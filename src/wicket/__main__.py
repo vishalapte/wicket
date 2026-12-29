@@ -17,6 +17,7 @@ the text view.
 The owner-authored maps are nouns, each its own node: `python -m wicket.alias`
 (domain-aliases.json), `python -m wicket.account.routes` (domain-routes.json and
 account-aliases.json) and `python -m wicket.exclude` (excluded-lists.json). So are the
+contacts, `python -m wicket.contacts`, the census of the addresses in stored mail, the
 HALT, `python -m wicket.halt`, the one door that sets and clears it (each logged), the
 account, `python -m wicket.account`, its config folder in ~/.config/wicket/accounts and its
 data folder under the mail root, each account's summary, `python -m wicket.summary`, and the pin,
@@ -42,6 +43,7 @@ from wicket.errors import ApiError
 from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.renderer import json as json_renderer
+from wicket.lib.search_flags import add_search_flags
 from wicket.log import configure_logging, running_version
 from wicket.provider import PROVIDERS
 from wicket.root import api
@@ -80,6 +82,13 @@ def commands() -> list[tuple[str, str]]:
             (
                 "A mailing list whose mail is never fetched or filed "
                 "(excluded-lists.json), for every account or one."
+            ),
+        ),
+        (
+            "contacts",
+            (
+                "The addresses in stored mail, one per account, and how often each "
+                "appears in from, to, cc and bcc."
             ),
         ),
         (
@@ -548,55 +557,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
             "time the message was received, in UTC."
         ),
     )
-    p_filter.add_argument(
-        "--mail-account",
-        action="append",
-        default=None,
-        help="Search only this account (a mailbox or a bucket); repeatable (any of "
-        "them). Absent: every account.",
-    )
-    p_filter.add_argument(
-        "--query",
-        default=None,
-        help='A search in the archive grammar (docs/SEARCH.md): "from:example.com '
-        'subject:invoice", "has:attachment", "attachment:pdf", "a OR b", "NOT x".',
-    )
-    for flag, dest, what in (
-        ("--from", "from_", "A sender address, domain or *.domain (from:)"),
-        ("--to", "to", "A to address, domain or *.domain (to:)"),
-        ("--cc", "cc", "A cc address, domain or *.domain (cc:)"),
-        ("--bcc", "bcc", "A bcc address, domain or *.domain (bcc:)"),
-        ("--subject", "subject", "Text the subject contains, case ignored (subject:)"),
-    ):
-        p_filter.add_argument(
-            flag,
-            dest=dest,
-            action="append",
-            default=None,
-            metavar="TEXT" if dest == "subject" else "ADDRESS",
-            help=f"{what}; repeatable.",
-        )
-    p_filter.add_argument(
-        "--attachment",
-        action="append",
-        nargs="?",
-        const=None,
-        default=None,
-        metavar="EXT",
-        help="With no value, a message with any attachment (has:attachment); with an "
-        "extension (pdf or .pdf), one with an attachment of that type "
-        "(attachment:pdf); repeatable.",
-    )
-    for flag, what in (("--after", "at or after"), ("--before", "before")):
-        p_filter.add_argument(
-            flag,
-            default=None,
-            metavar="TIME",
-            help=f"Received {what} TIME ({flag[2:]}:TIME): an ISO 8601 date-time with "
-            "its offset (2026-12-29T09:00+05:30, or Z), or a date (2026-12-29 or "
-            "2026/12/29), the start of that day in UTC. A date-time with no offset "
-            "exits 2.",
-        )
+    add_search_flags(p_filter)
     p_filter.set_defaults(func=_cmd_filter)
 
     p_resolve = sub.add_parser(

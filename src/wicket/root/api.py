@@ -69,7 +69,7 @@ import imaplib
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -101,6 +101,7 @@ from wicket.env import (
     require_mail_root,
     resolve_account,
     resolve_account_dir,
+    resolve_accounts,
     resolve_cronjobs_dir,
     resolve_duplicates_dir,
     resolve_manifest_dir,
@@ -126,7 +127,7 @@ from wicket.provider import (
     year_span,
 )
 from wicket.records import Row
-from wicket.search import FLAG_TAGS, QuerySet, build_tree, held, parse_query
+from wicket.search import QuerySet, build_tree, flag_fields, held, parse_query
 
 from .lib import init as init_lib
 from .lib import report as report_lib
@@ -471,15 +472,8 @@ def filter(  # pylint: disable=redefined-builtin
     `search.BadQuery`, and a malformed map ``ValueError``, both ``ValueError``s."""
     aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
     tree = None if query is None else parse_query(query, aliases)
-    for name in _accounts([account] if account else []):
+    for name in resolve_accounts([account] if account else []):
         yield from held(name, tree)
-
-
-def _accounts(accounts: Sequence[str]) -> list[str]:
-    """The accounts ``accounts`` name, each resolved once; every account when none is named."""
-    if not accounts:
-        return sorted(known_accounts())
-    return list(dict.fromkeys(resolve_account(account) for account in accounts))
 
 
 def _resolver() -> tuple[AccountFor, set[str]]:
@@ -775,7 +769,7 @@ def report_root(
                 "bucket": _bucket_view(bucket),
             }
         if subjects:
-            accounts = _accounts([mail_account] if mail_account else [])
+            accounts = resolve_accounts([mail_account] if mail_account else [])
             return {
                 "object": "report",
                 "view": "subjects",
@@ -999,14 +993,19 @@ def filter_root(  # pylint: disable=too-many-arguments
         _named(named)
     with refusing():
         require_mail_root()
-        dates = ([] if moment is None else [moment] for moment in (after, before))
-        flags = (from_, to, cc, bcc, subject, attachment, *dates)
-        fields: dict[str, Sequence[str | None]] = {
-            tag: values or [] for tag, values in zip(FLAG_TAGS, flags)
-        }
+        fields = flag_fields(
+            from_=from_,
+            to=to,
+            cc=cc,
+            bcc=bcc,
+            subject=subject,
+            attachment=attachment,
+            after=after,
+            before=before,
+        )
         aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
         tree = build_tree(query, fields, aliases)
-        found = newest_first(message_rows(_accounts(mail_account or []), tree))
+        found = newest_first(message_rows(resolve_accounts(mail_account or []), tree))
     return {"object": "list", "data": found, "has_more": False}
 
 
