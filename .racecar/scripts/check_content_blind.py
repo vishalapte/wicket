@@ -64,8 +64,9 @@ from check_docs import ignore_patterns
 from check_red import is_test
 from identifiers import BY_NAME
 from identifiers import scan as identifier_scan
-from lib.shared import _frontmatter, _markdown
+from lib.shared import _markdown
 from lib.shared._constants import DELIVERED_RECORDS
+from lib.shared._content_blind import load_policy
 from lib.shared._files import git_ls, repo_files
 from lib.shared._report import Findings, emit
 from lib.shared._root import find_repo_root
@@ -148,73 +149,6 @@ CODE_SPAN = re.compile(r"`[^`\n]*`")
 # ---------------------------------------------------------------------------
 # Discovery
 # ---------------------------------------------------------------------------
-_BOOL_TRUE = frozenset({"true", "yes", "on"})
-_BOOL_FALSE = frozenset({"false", "no", "off"})
-
-
-def parse_policy(frontmatter: str) -> dict[str, object]:
-    """Parse the flat content-blind keys from a frontmatter block, stdlib-only.
-
-    Handles a boolean scalar (`content_blind: true`), an inline list (`key: [a, b]`),
-    and a block list (`key:` then `  - item` lines).
-    """
-    policy: dict[str, object] = {}
-    keys = {
-        "content_blind",
-        "content_blind_exempt",
-        "content_blind_placeholders",
-        "content_blind_structural",
-        "content_blind_identifiers_off",
-        "content_blind_known_names",
-    }
-    lines = frontmatter.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
-        if not m or m.group(1) not in keys:
-            i += 1
-            continue
-        key, rest = m.group(1), m.group(2).strip()
-        if key == "content_blind":
-            # Present and not explicitly false means true (R-10): a typo such as `ture`
-            # must not disable the scan. Strip a trailing comment first so
-            # `false  # why` reads as false.
-            literal = re.split(r"\s+#", rest, maxsplit=1)[0].strip().lower()
-            if literal not in _BOOL_TRUE | _BOOL_FALSE:
-                policy["content_blind_malformed"] = rest
-            policy[key] = literal not in _BOOL_FALSE
-        elif rest.startswith("["):
-            policy[key] = _parse_inline_list(rest)
-        elif not rest:
-            items, i = _consume_block_list(lines, i + 1)
-            policy[key] = items
-            continue
-        else:
-            policy[key] = [rest]
-        i += 1
-    return policy
-
-
-def _parse_inline_list(rest: str) -> list[str]:
-    """Parse a `[a, b, c]` inline YAML list into a list of stripped strings."""
-    inner = rest.strip().lstrip("[").rstrip("]")
-    return [item.strip().strip("'\"") for item in inner.split(",") if item.strip()]
-
-
-def _consume_block_list(lines: list[str], start: int) -> tuple[list[str], int]:
-    """Consume `  - item` lines starting at `start`; return (items, next_index)."""
-    items: list[str] = []
-    i = start
-    while i < len(lines):
-        item = re.match(r"^\s*-\s+(.*)$", lines[i])
-        if not item:
-            break
-        items.append(item.group(1).strip().strip("'\""))
-        i += 1
-    return items, i
-
-
 def _declared_out_of_scope(root: Path) -> Callable[[str], bool]:
     """A predicate over repo-relative paths, from the repo's own `ignore-paths`.
 
@@ -554,15 +488,6 @@ def delivered_exempt(root: Path) -> frozenset[str]:
             if isinstance(source, str) and source:
                 paths.add(source)
     return frozenset(paths)
-
-
-def load_policy(root: Path) -> dict[str, object]:
-    """Read the content-blind policy from the repo-root README.md frontmatter."""
-    readme = root / "README.md"
-    if not readme.is_file():
-        return {}
-    block = _frontmatter.block(readme.read_text(encoding="utf-8"))
-    return parse_policy(block) if block else {}
 
 
 def structural_set(policy: dict[str, object]) -> frozenset[float]:

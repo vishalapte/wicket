@@ -300,6 +300,10 @@ def record_type(domain: Domain, qualified: str) -> Type:
         raise ValueError(f"`{qualified}` is no type under ontology/domain/")
     if kind.is_scalar:
         raise ValueError(f"`{qualified}` is a named scalar, not a record type")
+    if "entries" in kind.spec:
+        raise ValueError(
+            f"`{qualified}` holds entries, whose keys are data: no model mirrors it"
+        )
     return kind
 
 

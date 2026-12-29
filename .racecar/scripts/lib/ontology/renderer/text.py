@@ -16,21 +16,15 @@ if TYPE_CHECKING:
     from lib.ontology._kinds import Checked, Proposal
     from lib.ontology._mirror import MirrorReport
     from lib.ontology._records import Report
-    from lib.ontology._rewrite import Rewritten
-
-#: Said wherever stored data is told to change form: the repo's own code reads the old form.
-READER = "The data and the code that reads it change together."
 
 #: The remedy for a map keyed by id, printed after a `deprecated` or `holds` finding. The
 #: finding is derived from the versions; this text is written for the one form v2 drops.
 MAP_ADVICE = (
-    "From v2 a `map` holds only plain values: store a list of records whose type declares "
-    "a `key:`. `ontology rewrite --data <root>` does this for a whole JSON file. "
-    + READER
+    "From v2 a `map` holds only plain values, and a type that declares `entries:` holds a "
+    "map whose keys are data, a record file or a field typed with it, and the data stays as "
+    "it is. Or store a list of records whose type declares a `key:`, and change the code "
+    "that reads it with the data."
 )
-
-#: How many lines of a file's rewrite `rewrite` shows before `--apply`.
-PREVIEW_LINES = 20
 
 
 def proposal(record: Proposal) -> str:
@@ -84,42 +78,6 @@ def validate(report: Report) -> str:
     lines.append(
         f"validate: {report.records} record(s) against {report.types} type(s); "
         f"{report.majors} Major, {minors} Minor: {result}"
-    )
-    return "\n".join(lines)
-
-
-def rewrite(record: Rewritten) -> str:
-    """`rewrite`: each file keyed by id, with what it becomes, its refusal, or that it was
-    written; each file it could not judge, with why; then the counts, and that the reader
-    changes too."""
-    skips = [f"  skipped  {s.file}: {s.reason}" for s in record.skipped]
-    if not record.files:
-        tail = f"; {len(skips)} file(s) skipped" if skips else ""
-        return "\n".join(
-            [*skips, f"rewrite: no record file under --data is a map keyed by id{tail}"]
-        )
-    lines = []
-    for f in record.files:
-        if f.refused:
-            lines.append(f"  refused  {f.file}: {f.refused}")
-        elif f.written:
-            lines.append(f"  wrote    {f.file}: {f.records} record(s) of `{f.type}`")
-        else:
-            lines.append(
-                f"  rewrite  {f.file}: {f.records} record(s) of `{f.type}`; "
-                "--apply writes:"
-            )
-            shown = f.becomes.splitlines()
-            lines += [f"    {line}" for line in shown[:PREVIEW_LINES]]
-            if len(shown) > PREVIEW_LINES:
-                lines.append(f"    ... {len(shown) - PREVIEW_LINES} more line(s)")
-    lines += skips
-    written = sum(1 for f in record.files if f.written)
-    tail = "" if record.applied else "; a dry run, --apply writes"
-    lines.append(f"  {READER}")
-    lines.append(
-        f"rewrite: {len(record.files)} file(s) keyed by id; {written} written, "
-        f"{record.refused} refused, {len(record.skipped)} skipped{tail}"
     )
     return "\n".join(lines)
 

@@ -50,9 +50,20 @@
 # safe to run repeatedly: the block is rebuilt from scratch each time, so removing a file
 # or switching it off removes the entry.
 #
+# It prints what changes in this repo's lines, every earlier block of this repo against the new
+# block, one line per job: `created <job>: <line>`, `updated <job>: <old line> -> <new line>`
+# (a new schedule, or a job switched on or off) or `deleted <job>: <line>`. The job is named
+# as above: the file name, without its directory or `.sh`, of the script a `<schedule>
+# <command>` line runs (the first word after the schedule that holds a `/`, else the first
+# word), or of the script a `# off: <script> (<reason>)` line names. Markers and blank lines are not compared, and any other line of an
+# earlier block is its own job, printed as `deleted: <line>`. A job whose line matches prints
+# nothing. When none differs it prints `crontab unchanged`, or, where the write still changes
+# the table (an old marker, a block moved to the end, blank lines), `no job changed; markers
+# or blank lines rewritten`. A line outside this repo's blocks is never printed.
+#
 # Usage:
-#   bash install_cron.sh            # show what would change, then apply
-#   bash install_cron.sh --dry-run  # show only
+#   bash install_cron.sh            # print what changes, then apply
+#   bash install_cron.sh --dry-run  # print what would change; write nothing
 #   bash install_cron.sh --list     # each job, on or off, and why
 set -euo pipefail
 
@@ -432,15 +443,18 @@ fi
 # That takes this block from any earlier run, the block racecar wrote under its old marker,
 # and the `<repo> jobs` block a repo's own scheduler wrote before cronjobs switched its jobs,
 # so each repo's jobs sit in one block and none runs twice. A BEGIN with no END would take
-# every line after it, so the crontab is left alone instead.
-if ! without=$(printf '%s\n' "$current" | awk -v r="$REPO_NAME" '
-  !skip && ($0 == "# BEGIN " r || index($0, "# BEGIN " r " ") == 1) {skip=1; next}
-  skip && ($0 == "# END " r || $0 == "# END " r " jobs") {skip=0; next}
-  !skip {print}
+# every line after it, so the crontab is left alone instead. Each line comes out tagged `k `
+# (kept) or `o ` (stripped): the stripped lines are the old block the new one is compared with.
+if ! tagged=$(printf '%s\n' "$current" | awk -v r="$REPO_NAME" '
+  !skip && ($0 == "# BEGIN " r || index($0, "# BEGIN " r " ") == 1) {skip=1; print "o " $0; next}
+  skip && ($0 == "# END " r || $0 == "# END " r " jobs") {skip=0; print "o " $0; next}
+  {print (skip ? "o " : "k ") $0}
   END {exit skip}'); then
 	echo "error: a '# BEGIN $REPO_NAME' line in the crontab has no '# END $REPO_NAME' after it; crontab not modified" >&2
 	exit 1
 fi
+without=$(printf '%s\n' "$tagged" | sed -n 's/^k //p')
+old=$(printf '%s\n' "$tagged" | sed -n 's/^o //p')
 # Every block in the crontab, this repo's or another's, has one blank line before its BEGIN
 # and one after its END, as a margin: two blocks side by side share one, a run of blank
 # lines becomes one, and none is kept at the top.
@@ -450,8 +464,53 @@ without=$(printf '%s\n' "$without" | awk '/^# BEGIN / {print ""} {print} /^# END
 # A blank line before and after the block, so each repo's block stands apart.
 proposed=${without:+$without$'\n'}$'\n'$block$'\n'
 
-echo "managed block:"
-printf '%s\n' "$block" | sed 's/^/  /'
+# What changes, job by job, old block against new (the header's rule). Only lines of this
+# repo's blocks go in, so no other crontab line can come out.
+changes=$({
+	printf '%s\n' "$old" | sed 's/^/o /'
+	printf '%s\n' "$block" | sed 's/^/n /'
+} | awk '
+  # The key of a line: `j<job>` for a job, `l<line>` for any other line, "" for none.
+  function key(l,   c, i, n, w) {
+    if (l ~ /^[ \t]*$/ || l ~ /^# (BEGIN|END) /) return ""
+    if (index(l, "# off: ") == 1) {
+      c = substr(l, 8); i = index(c, " (")
+      return named(i ? substr(c, 1, i - 1) : c)
+    }
+    if (l ~ /^#/) return "l" l
+    c = l
+    n = (c ~ /^[ \t]*@/) ? 1 : 5
+    for (i = 0; i < n; i++) if (!sub(/^[ \t]*[^ \t]+[ \t]+/, "", c)) return "l" l
+    n = split(c, w, /[ \t]+/)
+    for (i = 1; i <= n; i++) if (index(w[i], "/")) return named(w[i])
+    return named(w[1])
+  }
+  # The job a program path names: its file name without the directory or `.sh`.
+  function named(c) { sub(/.*\//, "", c); sub(/\.sh$/, "", c); return "j" c }
+  function label(verb, k) { return substr(k, 1, 1) == "j" ? verb " " substr(k, 2) ":" : verb ":" }
+  { l = substr($0, 3); k = key(l) }
+  k == "" { next }
+  /^o / { no++; ol[no] = l; ok[no] = k; next }
+  { nn++; nl[nn] = l; nk[nn] = k }
+  END {
+    for (i = 1; i <= nn; i++)
+      for (j = 1; j <= no; j++)
+        if (!used[j] && ok[j] == nk[i] && ol[j] == nl[i]) { used[j] = 1; same[i] = 1; break }
+    for (i = 1; i <= nn; i++) {
+      if (same[i]) continue
+      for (j = 1; j <= no; j++) if (!used[j] && ok[j] == nk[i]) break
+      if (j <= no) { used[j] = 1; print label("updated", nk[i]) " " ol[j] " -> " nl[i] }
+      else print label("created", nk[i]) " " nl[i]
+    }
+    for (j = 1; j <= no; j++) if (!used[j]) print label("deleted", ok[j]) " " ol[j]
+  }')
+if [ -n "$changes" ]; then
+	printf '%s\n' "$changes"
+elif [ "$current" = "$(printf '%s\n' "$proposed")" ]; then
+	echo "crontab unchanged"
+else
+	echo "no job changed; markers or blank lines rewritten"
+fi
 
 if [ "$mode" = "--dry-run" ]; then
 	echo

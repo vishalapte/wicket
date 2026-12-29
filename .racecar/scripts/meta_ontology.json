@@ -1,5 +1,5 @@
 {
-  "doc": "The meta-ontology's versions: the forms every domain type and lexicon node may use. Each version states only the rules it adds or changes (adds) and the inherited rules it removes (drops); a rule's `holds` names the classes a map's values may be, a `list` among them holding its items to the same classes; its full set is v1's rules with each later version applied in order. A released version is never edited. Read by scripts/lib/shared/_meta_ontology.py; argued in architecture/ontology/ontology/README.md.",
+  "doc": "The meta-ontology's versions: the forms every domain type and lexicon node may use. Each version states only the rules it adds or changes (adds) and the inherited rules it removes (drops); a rule's `holds` names the classes a map's values may be, a `list` among them holding its items to the same classes; its full set is v1's rules with each later version applied in order. Read by scripts/lib/shared/_meta_ontology.py; argued in architecture/ontology/ontology/README.md.",
   "versions": [
     {
       "version": 1,
@@ -44,7 +44,8 @@
     {
       "version": 2,
       "adds": {
-        "type.map": {"accepts": ["map"], "holds": ["str", "int", "float", "bool", "date", "datetime", "list", "null"]}
+        "type.map": {"accepts": ["map"], "holds": ["str", "int", "float", "bool", "date", "datetime", "list", "null"]},
+        "kind_key.entries": {}
       },
       "drops": []
     }

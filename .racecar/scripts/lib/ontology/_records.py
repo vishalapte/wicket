@@ -6,32 +6,39 @@ records of it, one per `.yml`/`.json` map, one per item of a top-level list, or 
 `.jsonl` line. A type with no `records:` occurs only nested, as the value of a field typed
 with it, and the record that holds it is its parent.
 
+A type that declares `entries: {key, value}` holds a map whose keys are data, and occurs
+wherever a record would; its rules, `$entry` among them, are `kind.md`, "Record types".
+
 A `key:` part may name where a record is stored instead of a field: `$file` is its file's
 name without the suffix, and `$<name>` is the folder a `<name>` part of every `records:`
 glob matched (`loyalty/*/<account>/activity.jsonl`). A record's position in its file is
 never part of its identity.
 
 Grades: a required field missing, a null where the field does not allow one, a value of the
-wrong type or outside its constraints, a duplicate key, a dangling ref, a file two types'
-globs match, or a bad declaration is Major; a field the type does not name and a namespace
-with no README are Minor. A type whose `records:` globs match no file reads zero records,
-and zero records are a list like any other, so it is no finding. A misnamed record file is
-found where the fault is, with `unclaimed`: a file under the data root with a record suffix
-that no type's glob matches is Major (`unclaimed`): the repo says every record file is
-declared. A folder whose name starts with `.` is not walked.
+wrong type or outside its constraints, a duplicate key, a JSON file an entries type claims that
+repeats a key in one map, a dangling ref, a file two types' globs match, or a bad declaration
+is Major; a field the type does not name and a namespace with no README are Minor. A type whose
+`records:` globs match no file reads zero records, and zero records are a list like any other,
+so it is no finding. A misnamed record file is found where the fault is, with `unclaimed`: a
+file under the data root with a record suffix that no type's glob matches is Major
+(`unclaimed`): the repo says every record file is declared. A folder whose name starts with `.`
+is not walked.
 
 Several data roots are held in one run, so a key repeated in two roots is a Major and a ref
 resolves against a record in any root. Each type's globs apply under every root, each relative
-to its own root. A finding names a file by its path under its root when there is one root, and
-by the root as given and that path when there are several.
+to its own root. With several roots, a finding names a file by the root as given and its name
+under it.
+
+A finding prints positions and declaration text, never data; how it names a record, a field
+and a file, and where `content_blind` hides paths, is `architecture/ontology/ontology/kind.md`,
+"Record types" (`_named_as`, `_unreadable`).
 
 Versions: values are held to the meta-ontology version the domain was read under (`pinned`).
 A value that version accepts and the newest rejects is a Minor `deprecated`; a map whose values
 the pinned version's `holds` rejects is a Major `holds`, recorded as a form the version does not
 declare. A single-document file whose type names none of its keys, every value a map, is a map
 keyed by id (`keyed_by_id`): it is still read as one record, as before, and it gets one line
-naming the form, which replaces only its per-key `unknown` Minors. `rewrite` turns such a file
-into a list of records.
+naming the form, which replaces only its per-key `unknown` Minors.
 
 Complexity: O(R x F) in the records read and the fields each type names
 """
@@ -43,7 +50,7 @@ import datetime
 import json
 import os
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -51,8 +58,11 @@ import yaml
 from lib import not_a_command
 from lib.ontology import _domain
 from lib.ontology._domain import Domain, Finding, Type, load_yaml
-from lib.shared import _meta_ontology
+from lib.shared import _content_blind, _meta_ontology
 from lib.shared._meta_ontology import RuleSet
+
+#: The value types a JSON map key, which is always text, is read as JSON under.
+_PARSED_KEYS = ("integer", "number", "boolean")
 
 #: The suffixes a record file may have, and how many records each holds.
 RECORD_SUFFIXES: tuple[str, ...] = (".yml", ".yaml", ".json", ".jsonl")
@@ -61,6 +71,8 @@ RECORD_SUFFIXES: tuple[str, ...] = (".yml", ".yaml", ".json", ".jsonl")
 _REF = re.compile(r"^ref\[(?P<type>[^\]]+)\]$")
 #: A glob part naming the folder it matches: `<account>`.
 _SLOT = re.compile(r"^<(?P<name>[a-z_][a-z0-9_]*)>$")
+#: A glob part that matches by a pattern, once each `<name>` is `*`.
+_WILD = re.compile(r"[*?\[]")
 
 
 @dataclasses.dataclass
@@ -95,6 +107,14 @@ def _fields(spec: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return (
         {str(k): _entry(v) for k, v in raw.items()} if isinstance(raw, Mapping) else {}
     )
+
+
+def _entries(spec: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """An entries type's `key` and `value`, each as a field's map; empty for any other type."""
+    raw = spec.get("entries")
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(k): _entry(v) for k, v in raw.items()}
 
 
 @dataclasses.dataclass
@@ -154,9 +174,7 @@ class _Run:
         ok = True
         values = entry.get("values")
         if values is not None and value not in values:
-            self.add(
-                "Major", where, f"{label} is {value!r}, not one of {values}", "values"
-            )
+            self.add("Major", where, f"{label} is not one of {values}", "values")
             ok = False
         pattern = entry.get("pattern")
         if pattern is not None and not (
@@ -165,7 +183,7 @@ class _Run:
             self.add(
                 "Major",
                 where,
-                f"{label} is {value!r}, which does not match {pattern}",
+                f"{label} does not match {pattern}",
                 "pattern",
             )
             ok = False
@@ -181,7 +199,7 @@ class _Run:
                 self.add(
                     "Major",
                     where,
-                    f"{label} is {value!r}, past its {bound} {limit}",
+                    f"{label} is past its {bound} {limit}",
                     bound,
                 )
                 ok = False
@@ -273,6 +291,31 @@ class _Run:
             return
         self.record(value, named, where, label, holder=holder)
 
+    def _base(self, kind: str, namespace: tuple[str, ...]) -> str:
+        """The value type `kind` means from `namespace`, through any named scalar."""
+        seen: set[str] = set()
+        while kind not in seen:
+            seen.add(kind)
+            named = self.domain.resolve(kind, namespace)
+            if named is None or not named.is_scalar:
+                return kind
+            kind, namespace = str(named.spec.get("type")), named.namespace
+        return kind
+
+    def _from_key(
+        self, name: Any, entry: Mapping[str, Any], namespace: tuple[str, ...]
+    ) -> Any:
+        """A JSON map key as the value type its entry declares: JSON writes every key as
+        text, so under `integer`, `number` or `boolean` it is read as JSON; a date is read
+        by `_as_date`, as a JSON value is."""
+        kind = self._base(str(entry.get("type") or ""), namespace)
+        if not (self.json_source and isinstance(name, str)) or kind not in _PARSED_KEYS:
+            return name
+        try:
+            return json.loads(name)
+        except ValueError:
+            return name
+
     def _deprecated(self, value: Any, kind: str, where: str, label: str) -> None:
         """A Minor when the pinned version accepts `value` and the newest rejects it."""
         if self.newest.version == self.rules.version:
@@ -292,7 +335,8 @@ class _Run:
         `map` rejects it, Minor `deprecated` when only the newest does."""
         message = (
             f"the file is a map keyed by id ({len(value)} entries): "
-            f"`{kind.qualified}` names none of its keys"
+            f"`{kind.qualified}` names none of its keys; a type that declares `entries:` "
+            "holds it"
         )
         pinned = self.rules.value_test("map")
         if pinned is not None and not pinned(value):
@@ -323,8 +367,8 @@ class _Run:
             self.add(
                 "Major",
                 where,
-                f"{label} is {value!r}; a ref to `{target.qualified}` "
-                f"holds its key {key}",
+                f"{label} holds {len(parts)} part(s); a ref to "
+                f"`{target.qualified}` holds its key {key}",
                 "ref",
             )
             return
@@ -340,20 +384,25 @@ class _Run:
         label: str,
         *,
         holder: dict[tuple[Any, ...], str] | None = None,
-        location: Mapping[str, str] | None = None,
+        location: Mapping[str, Any] | None = None,
         keyed: bool = False,
     ) -> None:
         """Hold one record to its type; `holder` scopes a nested type's key to its parent,
         and `location` names where a top-level record is stored. `keyed` is a file keyed by
-        id (`keyed_by_id`): its keys are ids, so they earn no `unknown` Minor."""
+        id (`keyed_by_id`): its keys are ids, so they earn no `unknown` Minor. An entries
+        type's instance is a map of entries (`_held_entries`)."""
+        entries = _entries(kind.spec)
         if not isinstance(value, Mapping):
             self.add(
                 "Major",
                 where,
                 f"{label} is a {type(value).__name__}, not a "
-                f"`{kind.qualified}` record",
+                f"`{kind.qualified}` {'map' if entries else 'record'}",
                 "type",
             )
+            return
+        if entries:
+            self._held_entries(value, kind, entries, where, label, holder, location)
             return
         fields = _fields(kind.spec)
         named = _named(kind)
@@ -365,30 +414,66 @@ class _Run:
                     f"{label} lacks `{field}`, which " f"`{kind.qualified}` requires",
                     "required",
                 )
-        for field in sorted(set(value) - named) if not keyed else ():
-            self.add(
-                "Minor",
-                where,
-                f"{label} carries `{field}`, which "
-                f"`{kind.qualified}` does not name",
-                "unknown",
-            )
+        for i, field in enumerate(value) if not keyed else ():
+            if field not in named:
+                self.add(
+                    "Minor",
+                    where,
+                    f"{label} field [{i}] is not named by `{kind.qualified}`",
+                    "unknown",
+                )
         for field, entry in fields.items():
-            if field not in value:
-                continue
-            item = value[field]
-            if item is None:
-                if not entry.get("null"):
-                    self.add(
-                        "Major",
-                        where,
-                        f"{label}.{field} is null; "
-                        f"`{kind.qualified}` does not allow it (`null: true`)",
-                        "null",
-                    )
-                continue
-            self.value(item, entry, kind.namespace, where, f"{label}.{field}")
+            if field in value:
+                self._field(value[field], entry, kind, where, f"{label}.{field}")
         self._key(value, kind, where, label, holder=holder, location=location or {})
+
+    def _field(
+        self, item: Any, entry: Mapping[str, Any], kind: Type, where: str, label: str
+    ) -> None:
+        """Hold one field's, or one entry's key's or value's, value: null only where its
+        entry says `null: true`."""
+        if item is None:
+            if not entry.get("null"):
+                self.add(
+                    "Major",
+                    where,
+                    f"{label} is null; "
+                    f"`{kind.qualified}` does not allow it (`null: true`)",
+                    "null",
+                )
+            return
+        self.value(item, entry, kind.namespace, where, label)
+
+    def _held_entries(  # pylint: disable=too-many-positional-arguments
+        self,
+        value: Mapping[Any, Any],
+        kind: Type,
+        entries: Mapping[str, Mapping[str, Any]],
+        where: str,
+        label: str,
+        holder: dict[tuple[Any, ...], str] | None,
+        location: Mapping[str, Any] | None,
+    ) -> None:
+        """Hold each entry of an entries type's map: its key to `entries.key`, its value to
+        `entries.value`. A `key:` naming `$entry` identifies each entry by its map key; any
+        other identifies the map."""
+        each = "$entry" in (kind.spec.get("key") or [])
+        for i, (name, item) in enumerate(value.items()):
+            at = f"{label} entry [{i}]"
+            key = self._from_key(name, entries["key"], kind.namespace)
+            self._field(key, entries["key"], kind, where, f"{at} key")
+            self._field(item, entries["value"], kind, where, at)
+            if each:
+                self._key(
+                    {},
+                    kind,
+                    where,
+                    at,
+                    holder=holder,
+                    location={**(location or {}), "entry": key},
+                )
+        if not each:
+            self._key({}, kind, where, label, holder=holder, location=location or {})
 
     def _key(
         self,
@@ -398,7 +483,7 @@ class _Run:
         label: str,
         *,
         holder: dict[tuple[Any, ...], str] | None,
-        location: Mapping[str, str],
+        location: Mapping[str, Any],
     ) -> None:
         """Record this record's key; a second record with the same key is Major."""
         key = kind.spec.get("key") or []
@@ -417,8 +502,7 @@ class _Run:
             self.add(
                 "Major",
                 where,
-                f"{label} repeats `{kind.qualified}` key "
-                f"{_shown(parts)}, first at {seen[found]}",
+                f"{label} repeats `{kind.qualified}`'s key, first at {seen[found]}",
                 "key",
             )
         else:
@@ -431,8 +515,7 @@ class _Run:
                 self.add(
                     "Major",
                     where,
-                    f"{label} refers to "
-                    f"`{qualified}` {_shown(parts)}, which no record holds",
+                    f"{label} refers to a `{qualified}` no record holds",
                     "ref",
                 )
 
@@ -449,9 +532,10 @@ def _named(kind: Type) -> set[str]:
 def keyed_by_id(path: Path, value: Any, kind: Type) -> bool:
     """Whether the record `path` holds is a map keyed by id: a single-document file whose type
     names none of its keys, every value a map. A `.jsonl` file is read line by line, so it
-    never is."""
+    never is; nor is an entries type's map, whose keys are data by declaration."""
     return (
         path.suffix != ".jsonl"
+        and "entries" not in kind.spec
         and isinstance(value, Mapping)
         and bool(value)
         and not set(value) & _named(kind)
@@ -459,26 +543,20 @@ def keyed_by_id(path: Path, value: Any, kind: Type) -> bool:
     )
 
 
-def matches(kind: Type, data: Path) -> dict[Path, str]:
-    """Each record file under `data` a `records:` glob of `kind` matches, with that glob."""
-    matched: dict[Path, str] = {}
+def matches(kind: Type, data: Path) -> dict[Path, tuple[str, int]]:
+    """Each record file under `data` a `records:` glob of `kind` matches, with the first glob
+    that matches it and the file's index among that glob's matches, in pathlib's sorted order.
+    """
+    matched: dict[Path, tuple[str, int]] = {}
     for g in (str(g) for g in kind.spec.get("records") or []):
-        for p in data.glob(_glob(g)):
-            if p.is_file() and p.suffix in RECORD_SUFFIXES:
-                matched.setdefault(p, g)
+        found = sorted(
+            p
+            for p in data.glob(_glob(g))
+            if p.is_file() and p.suffix in RECORD_SUFFIXES
+        )
+        for i, p in enumerate(found):
+            matched.setdefault(p, (g, i))
     return matched
-
-
-def _shown(parts: tuple[Any, ...]) -> str:
-    """A key as a reader writes it: `[F1, 2026-01-02, null, {"a": 1}]`."""
-    return "[" + ", ".join(_part(p) for p in parts) + "]"
-
-
-def _part(value: Any) -> str:
-    """One key part as written: a string or date bare, anything else as JSON."""
-    if isinstance(value, str | datetime.date):
-        return str(value)
-    return json.dumps(value, default=str, sort_keys=True)
 
 
 def _hashable(value: Any) -> Any:
@@ -512,9 +590,31 @@ def _location(glob: str, rel: Path) -> dict[str, str]:
     return found
 
 
+def _entries_problems(kind: Type) -> list[str]:
+    """What is wrong with the shape of a type's `entries:`."""
+    if "entries" not in kind.spec:
+        return []
+    raw = kind.spec["entries"]
+    problems = []
+    if not isinstance(raw, Mapping) or set(raw) != {"key", "value"}:
+        problems.append(
+            "`entries:` maps exactly `key` and `value`, each a field's type"
+        )
+    named = [k for k in ("fields", "required", "optional") if k in kind.spec]
+    if named:
+        problems.append(
+            f"a type with `entries:` declares no {', '.join(f'`{k}:`' for k in named)}: "
+            "the keys of its map are data"
+        )
+    return problems
+
+
 def _location_problems(kind: Type) -> list[str]:
     """What is wrong with a type's location keys and `<name>` glob parts."""
     globs = [str(g) for g in kind.spec.get("records") or []]
+    entries = "entries" in kind.spec
+    # `$entry` is reserved only where a type declares `entries:`; elsewhere it is a folder.
+    reserved = ("file", "entry") if entries else ("file",)
     problems = []
     for glob in globs:
         parts = glob.split("/")
@@ -525,20 +625,27 @@ def _location_problems(kind: Type) -> list[str]:
                 problems.append(
                     f"`{part}` in `{glob}`: a `<name>` is a whole folder, in lower case"
                 )
-            elif slot and slot["name"] == "file":
-                problems.append(f"`<file>` in `{glob}`: `$file` is the file's name")
+            elif slot and slot["name"] in reserved:
+                problems.append(
+                    f"`{part}` in `{glob}`: `${slot['name']}` is not a folder's name"
+                )
             elif slot and len(stars) > 1 and stars[0] < i < stars[-1]:
                 problems.append(f"`{part}` in `{glob}` sits between two `**`")
     for part in (str(f) for f in kind.spec.get("key") or []):
         name = part[1:]
         if not part.startswith("$"):
+            if entries:
+                problems.append(
+                    f"key `{part}` names a field; an entry has none, so an entries "
+                    "type's `key:` names only `$entry`, `$file` and `$<name>`"
+                )
             continue
         if not globs:
             problems.append(
                 f"key `{part}` names where a record is stored; this "
                 "type has no `records:`"
             )
-        elif name != "file":
+        elif name not in reserved:
             missing = [g for g in globs if f"<{name}>" not in g.split("/")]
             if missing:
                 problems.append(
@@ -547,34 +654,67 @@ def _location_problems(kind: Type) -> list[str]:
     return problems
 
 
-def load(path: Path) -> tuple[str, Any]:
-    """A single-document record file's text and the value it holds; raises ValueError (or
-    `yaml.YAMLError`, `OSError`) when unreadable. A `.jsonl` file is read line by line instead.
+#: A JSON object hook: the map a JSON object's pairs make.
+Pairs = Callable[[list[tuple[str, Any]]], dict[str, Any]]
+
+
+def load(path: Path, pairs: Pairs | None = None) -> Any:
+    """The value a single-document record file holds, a JSON one read with `pairs`; raises
+    ValueError (or `yaml.YAMLError`, `OSError`) when unreadable. A `.jsonl` file is read
+    line by line instead.
     """
     text = path.read_text(encoding="utf-8")
-    return text, json.loads(text) if path.suffix == ".json" else load_yaml(text)
+    if path.suffix == ".json":
+        return json.loads(text, object_pairs_hook=pairs)
+    return load_yaml(text)
 
 
-def claims(kinds: list[Type], data: Path) -> dict[Path, list[tuple[Type, str]]]:
+def _noting_repeats(repeats: list[int]) -> Pairs:
+    """A JSON object hook that keeps the loader's map, the last value of a repeated key,
+    and appends to `repeats` how many keys each object repeats."""
+
+    def pairs(found: list[tuple[str, Any]]) -> dict[str, Any]:
+        out = dict(found)
+        if len(out) < len(found):
+            repeats.append(len(found) - len(out))
+        return out
+
+    return pairs
+
+
+def claims(kinds: list[Type], data: Path) -> dict[Path, list[tuple[Type, str, int]]]:
     """Each record file under `data` a `records:` glob of one of `kinds` matches, with each
-    type that claims it and the glob it claims it by. More than one claim holds it to none.
+    type that claims it, the glob it claims it by and its index among that glob's matches.
+    More than one claim holds it to none.
     """
-    claimed: dict[Path, list[tuple[Type, str]]] = {}
+    claimed: dict[Path, list[tuple[Type, str, int]]] = {}
     for kind in kinds:
-        for path, glob in matches(kind, data).items():
-            claimed.setdefault(path, []).append((kind, glob))
+        for path, (glob, index) in matches(kind, data).items():
+            claimed.setdefault(path, []).append((kind, glob, index))
     return claimed
 
 
-def _records_in(path: Path) -> Iterator[tuple[str, Any]]:
-    """(label, record) for each record a file holds; raises ValueError when unreadable."""
+class _Unreadable(ValueError):
+    """A record file that cannot be read, said by position alone."""
+
+
+def _records_in(path: Path, pairs: Pairs | None = None) -> Iterator[tuple[str, Any]]:
+    """(label, record) for each record a file holds, JSON read with `pairs`; raises
+    ValueError when unreadable."""
     if path.suffix == ".jsonl":
         text = path.read_text(encoding="utf-8")
         for number, line in enumerate(text.splitlines(), 1):
-            if line.strip():
-                yield f"line {number}", json.loads(line)
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line, object_pairs_hook=pairs)
+            except json.JSONDecodeError as err:
+                raise _Unreadable(
+                    f"line {number} cannot be read as JSON at column {err.colno}"
+                ) from None
+            yield f"line {number}", record
         return
-    _, loaded = load(path)
+    loaded = load(path, pairs)
     if isinstance(loaded, list):
         for i, item in enumerate(loaded):
             yield f"[{i}]", item
@@ -588,7 +728,11 @@ def _check_declarations(run: _Run) -> list[Type]:
     for kind in run.domain.record_types():
         fields = _fields(kind.spec)
         broken = False
-        for field, entry in fields.items():
+        for problem in _entries_problems(kind):
+            run.add("Major", kind.where, problem, "keys")
+            broken = True
+        entries = {f"entries.{k}": v for k, v in _entries(kind.spec).items()}
+        for field, entry in {**fields, **entries}.items():
             allowed = run.rules.words("field_key")
             extra = sorted(set(entry) - set(allowed))
             if extra:
@@ -695,25 +839,33 @@ def record_files(data: Path) -> Iterator[Path]:
                 yield path
 
 
-def _unclaimed(run: _Run, data: Path, several: bool) -> None:
+def _unclaimed(run: _Run, data: Path, several: bool, blind: bool) -> None:
     """A Major for each record file under `data` that no record type's glob claims. A type
     whose declaration is broken still claims its files: its own Major names them."""
     claimed = claims(run.domain.record_types(), data)
-    for path in record_files(data):
+    for i, path in enumerate(sorted(record_files(data))):
         if path not in claimed:
             run.add(
                 "Major",
-                _named_as(data, path, several),
+                _named_as(data, path, several, f"record file [{i}]" if blind else None),
                 "no type's `records:` glob claims this file",
                 "unclaimed",
             )
 
 
-def _named_as(data: Path, path: Path, several: bool) -> str:
-    """How a finding names a record file: by its path under its data root, or, when there are
-    several roots, by the root as given and that path, since two roots can hold one path.
+def _named_as(data: Path, path: Path, several: bool, hidden: str | None) -> str:
+    """How a finding names a record file: by its path under its data root, or by `hidden`,
+    what stands for that path where paths are hidden; when there are several roots, by the
+    root as given and that name, since two roots can hold one path.
     """
-    return str(path) if several else str(path.relative_to(data))
+    name = str(path.relative_to(data)) if hidden is None else hidden
+    return str(data / name) if several else name
+
+
+def _claimed_as(glob: str, index: int) -> str:
+    """What stands for a file a glob claims where paths are hidden: the glob, and the file's
+    index among its matches when a part of it matches by a pattern."""
+    return f"{glob} [{index}]" if _WILD.search(_glob(glob)) else glob
 
 
 def _held(
@@ -724,19 +876,23 @@ def _held(
     record file no type claims is a Major too."""
     roots = [data] if isinstance(data, Path) else list(data)
     several = len(roots) > 1
+    blind = _content_blind.blind(domain.root)
     run = _Run(domain, list(domain.findings))
     usable = _check_declarations(run)
     claimed = [(root, claims(usable, root)) for root in roots]
     if unclaimed:
         for root in roots:
-            _unclaimed(run, root, several)
+            _unclaimed(run, root, several, blind)
     count = 0
     read: list[str] = []
     for root, held in claimed:
         for path, owners in sorted(held.items()):
-            rel = _named_as(root, path, several)
+            _, first, index = owners[0]
+            rel = _named_as(
+                root, path, several, _claimed_as(first, index) if blind else None
+            )
             if len(owners) > 1:
-                names = ", ".join(f"`{k.qualified}`" for k, _ in owners)
+                names = ", ".join(f"`{k.qualified}`" for k, _, _ in owners)
                 run.add(
                     "Major",
                     rel,
@@ -744,7 +900,7 @@ def _held(
                     "records",
                 )
                 continue
-            ((kind, glob),) = owners
+            ((kind, glob, _),) = owners
             count += _read(
                 run, path, kind, rel, _location(glob, path.relative_to(root))
             )
@@ -760,16 +916,43 @@ def _read(
     be read is one Major. `rel` is how the findings name the file."""
     count = 0
     run.json_source = path.suffix in (".json", ".jsonl")
+    repeats: list[int] = []
+    pairs = _noting_repeats(repeats) if "entries" in kind.spec else None
     try:
-        for label, record in _records_in(path):
+        for label, record in _records_in(path, pairs):
             count += 1
             keyed = label == "record" and keyed_by_id(path, record, kind)
             run.record(record, kind, rel, label, location=location, keyed=keyed)
             if keyed:
                 run.keyed(record, kind, rel)
     except (OSError, ValueError, yaml.YAMLError) as err:
-        run.add("Major", rel, f"cannot be read: {err}", "read")
+        run.add("Major", rel, _unreadable(err), "read")
+    if repeats:
+        run.add(
+            "Major",
+            rel,
+            "a map repeats a key; a loader keeps only its last value",
+            "key",
+        )
     return count
+
+
+def _unreadable(err: OSError | ValueError | yaml.YAMLError) -> str:
+    """Why a record file cannot be read, by format and position: never the loader's message,
+    which can quote the source, nor an `OSError`'s, which holds the path."""
+    if isinstance(err, _Unreadable):
+        return str(err)
+    if isinstance(err, UnicodeDecodeError):
+        return f"cannot be read as UTF-8 at byte {err.start}"
+    if isinstance(err, json.JSONDecodeError):
+        return f"cannot be read as JSON at line {err.lineno}, column {err.colno}"
+    if isinstance(err, yaml.YAMLError):
+        mark = getattr(err, "problem_mark", None) or getattr(err, "context_mark", None)
+        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        return f"cannot be read as YAML{where}"
+    if isinstance(err, OSError) and err.strerror:
+        return f"cannot be read: {err.strerror}"
+    return "cannot be read"
 
 
 if __name__ == "__main__":

@@ -1329,11 +1329,20 @@ docs: ## doc-coherence pre-pass (links / §N / vocab) + doc graph + placement + 
 # edited by hand is per-machine, unreviewed, and drifts silently from what anyone believes is
 # running; `cron` rewrites only its own managed block, so unrelated entries survive and
 # re-running is safe.
+#
+# RC_CRON_INSTALL: the command `cron` runs. RC_CRON_LIST: the command `cron-list` runs, which
+# must change nothing. A repo whose own tool owns its crontab block sets both before the include,
+# each command whole (for example `$(RC_PYTHON) -m acme.cron install --apply` and
+# `$(RC_PYTHON) -m acme.cron list`), rather than redefining these recipes, for the same reason
+# as LINT_PATHS. A variable left unset keeps its install_cron.sh default.
+RC_CRON_INSTALL ?= bash $(call racecar_script,install_cron.sh)
+RC_CRON_LIST ?= bash $(call racecar_script,install_cron.sh) --list
+
 cron: ## Write the jobs ~/.config/<repo>/cronjobs/ switches on into the user crontab
-	bash $(call racecar_script,install_cron.sh)
+	$(RC_CRON_INSTALL)
 
 cron-list: ## Show each job, on or off and why; never touches crontab
-	@bash $(call racecar_script,install_cron.sh) --list
+	@$(RC_CRON_LIST)
 
 clean: ## Remove caches, *.pyc, .DS_Store, build artifacts (never the venv)
 	bash $(call racecar_script,clean_files.sh)

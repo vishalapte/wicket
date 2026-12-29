@@ -100,7 +100,6 @@
 .racecar/scripts/lib/ontology/_kinds.py
 .racecar/scripts/lib/ontology/_mirror.py
 .racecar/scripts/lib/ontology/_records.py
-.racecar/scripts/lib/ontology/_rewrite.py
 .racecar/scripts/lib/ontology/_validate.py
 .racecar/scripts/lib/ontology/renderer/__init__.py
 .racecar/scripts/lib/ontology/renderer/text.py
@@ -137,6 +136,7 @@
 .racecar/scripts/lib/shared/_commits.py
 .racecar/scripts/lib/shared/_config.py
 .racecar/scripts/lib/shared/_constants.py
+.racecar/scripts/lib/shared/_content_blind.py
 .racecar/scripts/lib/shared/_cores.py
 .racecar/scripts/lib/shared/_files.py
 .racecar/scripts/lib/shared/_frontmatter.py
