@@ -35,15 +35,17 @@ from wicket.env import BadMap
             id="wildcard",
         ),
         # File order does not decide: the less specific wildcard is listed first here.
+        # t.delta.com exists, as *.t.delta.com's parent, so *.delta.com never names it.
         pytest.param(
             {"*.delta.com": "delta.com", "*.t.delta.com": "t-delta.com"},
-            {"x.t.delta.com": "t-delta.com", "t.delta.com": "delta.com"},
+            {"x.t.delta.com": "t-delta.com", "t.delta.com": "t.delta.com"},
             id="most-specific",
         ),
-        # A domain with no parent is unchanged; a wildcard never matches its own parent.
+        # A domain with no parent is unchanged; a wildcard never matches its own parent,
+        # and a wider one stops at it, since it exists as the narrower one's parent.
         pytest.param(
             {"*.com": "dotcom", "*.delta.com": "delta.com"},
-            {"": "", "com": "com", "delta.com": "dotcom"},
+            {"": "", "com": "com", "delta.com": "delta.com"},
             id="no-parent",
         ),
     ],
@@ -61,6 +63,29 @@ def test_route_of_folds_then_matches_exact_or_wildcard() -> None:
     assert route_of("a@notdelta.com", routes, aliases) is None
     routes = {"*.delta.com": "travel", "*.t.delta.com": "deals"}
     assert route_of("a@x.t.delta.com", routes, {}) == "deals"
+
+
+# RFC 4592 §3.3.1: only *.<closest encloser> may match a name that is no key, the closest
+# encloser being its closest ancestor that exists; each key exists, and so does every
+# name above one (§2.2.2, an empty non-terminal). So *.c.com names none of these.
+@pytest.mark.parametrize(
+    ("keys", "name"),
+    [
+        pytest.param({"*.c.com", "b.c.com"}, "a.b.c.com", id="a key in between"),
+        pytest.param(
+            {"*.c.com", "x.b.c.com"}, "a.b.c.com", id="an empty non-terminal in between"
+        ),
+        pytest.param(
+            {"*.c.com", "a.b.c.com"}, "b.c.com", id="the name is an empty non-terminal"
+        ),
+        pytest.param(
+            {"*.c.com", "*.b.c.com"}, "b.c.com", id="the name is a wildcard's parent"
+        ),
+    ],
+)
+def test_a_name_the_map_holds_stops_a_wider_wildcard(keys: set[str], name: str) -> None:
+    assert canonical_domain(name, dict.fromkeys(keys, "folded.com")) == name
+    assert route_of(f"x@{name}", dict.fromkeys(keys, "travel"), {}) is None
 
 
 def test_expand_domain_skips_wildcards() -> None:

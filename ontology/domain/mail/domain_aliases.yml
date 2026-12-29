@@ -1,0 +1,3 @@
+depends_on: [domain, domain_or_wildcard]
+records: ["domain-aliases.json"]
+entries: {key: domain, value: "list[domain_or_wildcard]"}

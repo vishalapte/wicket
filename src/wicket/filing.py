@@ -17,8 +17,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from wicket.domains import DOMAIN_RE, expand_domain
-from wicket.env import ADDRESS_RE
+from wicket.domains import expand_domain
+from wicket.env import ADDRESS_RE, DOMAIN_RE
 from wicket.message import ThreadMember, earliest
 from wicket.records import Row
 

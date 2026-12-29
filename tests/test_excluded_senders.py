@@ -1,9 +1,10 @@
 """Sender exclusions: the map, the match, and fetch consuming it.
 
 ``excluded-senders.json`` at the mail root holds ``{"*": [rule], "<account>": [rule]}``, a
-rule being ``{"domain": D, "subject": S}`` with ``subject`` optional. A message matches
-when its sender's domain is D or a subdomain of it and, when S is given, its Subject holds
-S in any case. fetch does not download a match, ingest skips it and leaves its file where
+rule being ``{"domain": D, "subject": S}`` with ``subject`` optional. D is a domain, which
+names only itself, or ``*.parent``, which names a domain below ``parent`` when no rule names
+one in between (RFC 4592's closest encloser). A message matches when, among the rules whose
+D names its sender's domain, one has no S or an S its Subject holds in any case. fetch does not download a match, ingest skips it and leaves its file where
 it is, report counts its row as excluded, and catalog records it. No test reaches the
 network. ingest and report over this map are rows in test_exclusions.py's tables, beside
 the excluded-lists map.
@@ -40,8 +41,8 @@ from wicket.root.lib.fetch import FetchRun
 from wicket.root.lib.fetch_imap import _fetch_plan_metadata_batch
 
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
-RULE = {"domain": "anthropic.com", "subject": "secure link"}
-RULES = (SenderRule("anthropic.com", "secure link"),)
+RULE = {"domain": "*.anthropic.com", "subject": "secure link"}
+RULES = (SenderRule("*.anthropic.com", "secure link"),)
 
 
 def _write_map(mail: Path, mapping: object) -> None:
@@ -55,15 +56,15 @@ def test_the_map_reads_rules_under_every_account_and_one_account() -> None:
     raw = {"*": [RULE], ME: [{"domain": "Claude.com"}]}
     parsed = parse_excluded_senders(raw, Path("m.json"), [ME])
     assert parsed == {
-        EVERY_ACCOUNT: [SenderRule("anthropic.com", "secure link")],
+        EVERY_ACCOUNT: [SenderRule("*.anthropic.com", "secure link")],
         ME: [SenderRule("claude.com", None)],
     }
     assert senders_for(ME, parsed) == [
-        SenderRule("anthropic.com", "secure link"),
+        SenderRule("*.anthropic.com", "secure link"),
         SenderRule("claude.com", None),
     ]
     assert senders_for("other@x.com", parsed) == [
-        SenderRule("anthropic.com", "secure link")
+        SenderRule("*.anthropic.com", "secure link")
     ]
 
 
@@ -75,6 +76,10 @@ def test_the_map_reads_rules_under_every_account_and_one_account() -> None:
         {"*": RULE},
         {"*": ["anthropic.com"]},
         {"*": [{"domain": "not a domain"}]},
+        # "*" only as the leftmost label, then a domain of two labels (RFC 4592)
+        {"*": [{"domain": "*.com"}]},
+        {"*": [{"domain": "foo.*.bar.com"}]},
+        {"*": [{"domain": "*@anthropic.com"}]},
         {"*": [{"domain": "anthropic.com", "subject": ""}]},
         {"*": [{"domain": "anthropic.com", "from": "x"}]},
     ],
@@ -91,20 +96,54 @@ def test_bad_json_names_its_file(tmp_path: Path) -> None:
         load_excluded_senders(path, ["you@example.com"])
 
 
+PLAIN = (SenderRule("anthropic.com", "secure link"),)
+# A closer rule's subject is not widened by a farther rule's.
+CLOSEST = (
+    SenderRule("*.anthropic.com", None),
+    SenderRule("mail.anthropic.com", "link"),
+)
+
+
 @pytest.mark.parametrize(
     ("sender", "subject", "rules", "matches"),
     [
         ("no-reply-x@mail.anthropic.com", LOGIN_MAIL, RULES, True),
-        (
+        ("no-reply@a.b.anthropic.com", "SECURE LINK to log in", RULES, True),
+        pytest.param(
             "no-reply@anthropic.com",
-            "SECURE LINK to log in to the Claude Console",
+            LOGIN_MAIL,
             RULES,
-            True,
+            False,
+            id="a wildcard never names its parent",
+        ),
+        ("no-reply@anthropic.com", "SECURE LINK to log in", PLAIN, True),
+        pytest.param(
+            "no-reply@mail.anthropic.com",
+            LOGIN_MAIL,
+            PLAIN,
+            False,
+            id="a plain domain names only itself",
         ),
         # a suffix, not a subdomain
         ("no-reply@notanthropic.com", LOGIN_MAIL, RULES, False),
         ("no-reply@mail.anthropic.com", "Your receipt from Anthropic", RULES, False),
         ("someone@acme.com", LOGIN_MAIL, RULES, False),
+        pytest.param(
+            "x@mail.anthropic.com",
+            "Your receipt",
+            CLOSEST,
+            False,
+            id="the closest rule wins",
+        ),
+        ("x@mail.anthropic.com", "Your link", CLOSEST, True),
+        pytest.param(
+            "x@a.mail.anthropic.com",
+            "Your receipt",
+            CLOSEST,
+            False,
+            id="a closer rule's domain stops the wider wildcard below it",
+        ),
+        ("x@www.anthropic.com", "Your receipt", CLOSEST, True),
         pytest.param(
             "x@claude.com",
             "anything",
@@ -114,7 +153,7 @@ def test_bad_json_names_its_file(tmp_path: Path) -> None:
         ),
     ],
 )
-def test_a_sender_matches_by_domain_or_subdomain_and_subject_text(
+def test_a_sender_matches_by_the_closest_domain_and_subject_text(
     sender: str, subject: str, rules: tuple[SenderRule, ...], matches: bool
 ) -> None:
     assert sender_excluded(sender, subject, rules) is matches

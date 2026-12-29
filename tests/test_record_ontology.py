@@ -2,23 +2,36 @@
 and types (ontology/domain/README.md): `records.Row` is ``manifest_row``,
 `search.MessageRow` is ``message``, the row and three keys more, and mailjobs' four
 records are `MailjobsRow`, `HandlerInput`, `env.MailjobsSettings` and `env.MailjobsPackage`.
+
+The five owner maps at the mail root are held to their readers instead: each named scalar's
+pattern is the code's regex, holds the values its RFC allows and refuses the rest, and
+stands nested in or disjoint from each other one, never equal and never overlapping; each
+map's values are those types, each map's file is the code's file name, and racecar's
+``ontology.py validate`` passes a map its reader accepts and fails one its reader refuses.
 """
 
 from __future__ import annotations
 
+import json
+import re
+import subprocess
+import sys
 import types
 import typing
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import yaml
 
-from wicket.env import MailjobsPackage, MailjobsSettings
+from wicket import domains, env, exclusions
+from wicket.env import BadMap, MailjobsPackage, MailjobsSettings
 from wicket.mailjobs.lib.results import HandlerInput, MailjobsRow
 from wicket.records import Row
 from wicket.search import MessageRow
 
-DOMAIN = Path(__file__).resolve().parents[1] / "ontology" / "domain" / "mail"
+ROOT = Path(__file__).resolve().parents[1]
+DOMAIN = ROOT / "ontology" / "domain" / "mail"
 
 # A Python annotation's ontology value type; a ``str`` may be declared as a narrower
 # string (a datetime, a path, an enum).
@@ -105,3 +118,270 @@ def _required(name: str) -> set[str]:
 def test_each_mailjobs_declaration_is_its_typeddict(name: str, cls: type) -> None:
     _agree(_declared(name), _annotated(cls))
     assert set(cls.__required_keys__) == _required(name)  # type: ignore[attr-defined]
+
+
+def _yml(name: str) -> dict[str, typing.Any]:
+    loaded: dict[str, typing.Any] = yaml.safe_load((DOMAIN / f"{name}.yml").read_text())
+    return loaded
+
+
+def _either(*regexes: typing.Any) -> str:
+    """The anchored alternation of anchored regexes: ``^(a|b)$`` from ``^a$`` and ``^b$``."""
+    return "^(" + "|".join(r.pattern[1:-1] for r in regexes) + ")$"
+
+
+# Each mail value type and the code's regex for it (ontology/domain/mail/<type>.md).
+SCALARS = {
+    "domain": env.DOMAIN_RE.pattern,
+    "domain_or_wildcard": _either(env.DOMAIN_RE, env.WILDCARD_RE),
+    "address": env.ADDRESS_RE.pattern,
+    "wildcard_address": _either(env.ADDRESS_RE, env.WILDCARD_ADDRESS_RE),
+    "list_id": exclusions.LIST_ID_RE.pattern,
+}
+
+
+@pytest.mark.parametrize(("name", "pattern"), SCALARS.items())
+def test_each_scalar_pattern_is_the_code_regex(name: str, pattern: str) -> None:
+    assert _yml(name) == {"type": "string", "pattern": pattern}
+
+
+# Values on both sides of each type's edges: hyphens, digit-led labels, the label and name
+# lengths, a wildcard only as the leftmost label, *@domain, a list-id's namespace and length.
+SAMPLES = {
+    "domain": (
+        ["bar.com", "a-b.bar.com", "3m.com", "bbc.co.uk", "example.123"]
+        + ["x" * 63 + ".com", ".".join(["a" * 49] * 5) + ".com"]
+    ),
+    "not domain": [
+        "com",
+        "-a.com",
+        "a-.com",
+        "a..com",
+        "a_b.com",
+        "x" * 64 + ".com",
+        ".".join(["a" * 50] * 5) + ".com",
+        "bar.com.",
+    ],
+    "wildcard domain": ["*.bar.com", "*.co.uk", "*.a.b.bar.com"],
+    "not wildcard domain": ["*.com", "foo.*.bar.com", "**.bar.com", "*bar.com", "*"],
+    "address": [
+        "a@bar.com",
+        "first.last+tag@bbc.co.uk",
+        "o'neil@x.org",
+        "*a@bar.com",
+        "a.*@bar.com",
+    ],
+    "not address": [
+        '"a b"@bar.com',
+        "a..b@bar.com",
+        ".a@bar.com",
+        "a@b@bar.com",
+        "a@com",
+    ],
+    "wildcard address": ["*@bar.com", "*@bbc.co.uk"],
+    "not wildcard address": ["*@*.bar.com", "*@*"],
+    "list id": [
+        "made-of-meat.googlegroups.com",
+        "news_letter.example.org",
+        "team.localhost",
+        "a.example",
+        "a" * 249 + ".b.com",
+    ],
+    "not list id": [
+        "localhost",
+        "a.localhost.",
+        "<x.example.com>",
+        "x y.example.com",
+        "a@b.com",
+        "a" * 250 + ".b.com",
+    ],
+}
+VALUES = sorted({v for vs in SAMPLES.values() for v in vs})
+
+
+def _members(name: str) -> set[str]:
+    pattern = re.compile(SCALARS[name])
+    return {v for v in VALUES if pattern.fullmatch(v)}
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("domain", "domain"),
+        ("domain_or_wildcard", "domain"),
+        ("domain_or_wildcard", "wildcard domain"),
+        ("address", "address"),
+        ("wildcard_address", "address"),
+        ("wildcard_address", "wildcard address"),
+        ("list_id", "list id"),
+        ("list_id", "domain"),
+        ("list_id", "wildcard domain"),
+    ],
+)
+def test_each_type_holds_its_samples(name: str, kind: str) -> None:
+    assert set(SAMPLES[kind]) <= _members(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("domain", "not domain"),
+        ("domain", "wildcard domain"),
+        ("domain_or_wildcard", "not domain"),
+        ("domain_or_wildcard", "not wildcard domain"),
+        ("address", "not address"),
+        ("address", "wildcard address"),
+        ("wildcard_address", "not address"),
+        ("wildcard_address", "not wildcard address"),
+        ("list_id", "not list id"),
+    ],
+)
+def test_each_type_refuses_its_counter_samples(name: str, kind: str) -> None:
+    assert not set(SAMPLES[kind]) & _members(name)
+
+
+def _relation(a: str, b: str) -> str:
+    left, right = _members(a), _members(b)
+    if left == right:
+        return "equal"
+    if left < right or right < left:
+        return "nested"
+    return "overlap" if left & right else "disjoint"
+
+
+# Every pair of the five, all strings, is nested or disjoint, never equal and never
+# overlapping. `address` refuses `*@bar.com`, which `wildcard_address` holds; and RFC 2919's
+# namespace is a dot-atom-text, so every domain and `*.domain` is a list-id, while
+# `news_letter.example.org` is a list-id only.
+@pytest.mark.parametrize(
+    ("a", "b", "relation"),
+    [
+        ("domain", "domain_or_wildcard", "nested"),
+        ("domain", "address", "disjoint"),
+        ("domain", "wildcard_address", "disjoint"),
+        ("domain", "list_id", "nested"),
+        ("domain_or_wildcard", "address", "disjoint"),
+        ("domain_or_wildcard", "wildcard_address", "disjoint"),
+        ("domain_or_wildcard", "list_id", "nested"),
+        ("address", "wildcard_address", "nested"),
+        ("address", "list_id", "disjoint"),
+        ("wildcard_address", "list_id", "disjoint"),
+    ],
+)
+def test_each_pair_of_types_is_nested_or_disjoint(
+    a: str, b: str, relation: str
+) -> None:
+    assert _relation(a, b) == relation
+
+
+def test_the_maps_hold_their_values_to_the_types() -> None:
+    entries = {m[0]: _yml(m[0])["entries"] for m in MAPS}
+    assert entries == {
+        "account_aliases": {"key": "string", "value": "list[wildcard_address]"},
+        "domain_aliases": {"key": "domain", "value": "list[domain_or_wildcard]"},
+        "domain_routes": {"key": "string", "value": "list[domain_or_wildcard]"},
+        "excluded_lists": {"key": "string", "value": "list[list_id]"},
+        "excluded_senders": {"key": "string", "value": "list[sender_rule]"},
+    }
+
+
+def test_the_sender_rule_declaration_is_sender_rule() -> None:
+    declared = _yml("sender_rule")
+    assert set(declared["fields"]) == set(exclusions.SenderRule._fields)
+    assert declared["fields"]["domain"] == "domain_or_wildcard"
+    assert declared["required"] == ["domain"]
+
+
+Parse = Callable[[object, Path], object]
+
+# Each map: its type, the reader's rule over a map in memory (no store and no account
+# exists, so a key of the exclusion maps can only be "*"), one map that rule accepts
+# (README, "The owner maps") and one it refuses for a value no pattern allows.
+MAPS: list[tuple[str, str, Parse, object, object]] = [
+    (
+        "account_aliases",
+        env.ACCOUNT_ALIASES_FILENAME,
+        lambda raw, path: env.parse_account_aliases(raw, path, set()),
+        {"travel": ["hyatt@xcv.org"], "shopping": ["*@shop.you.com"]},
+        {"travel": ["not-an-address"]},
+    ),
+    (
+        "domain_aliases",
+        env.ALIASES_FILENAME,
+        domains.parse_domain_aliases,
+        {"delta.com": ["*.delta.com", "delta.co.uk"]},
+        {"delta.com": ["delta"]},
+    ),
+    (
+        "domain_routes",
+        env.DOMAIN_ROUTES_FILENAME,
+        domains.parse_domain_routes,
+        {"shopping": ["ikea.com", "*.thuma.co"], "you@work.com": ["acme.com"]},
+        {"shopping": ["*.com"]},
+    ),
+    (
+        "excluded_lists",
+        env.EXCLUDED_LISTS_FILENAME,
+        lambda raw, path: exclusions.parse_excluded_lists(raw, path, []),
+        {"*": ["made-of-meat.googlegroups.com"]},
+        {"*": ["not a list-id"]},
+    ),
+    (
+        "excluded_senders",
+        env.EXCLUDED_SENDERS_FILENAME,
+        lambda raw, path: exclusions.parse_excluded_senders(raw, path, []),
+        {
+            "*": [
+                {"domain": "*.anthropic.com", "subject": "secure link"},
+                {"domain": "x.org"},
+            ]
+        },
+        {"*": [{"domain": "anthropic.com", "subject": "  "}]},
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "filename"), [(m[0], m[1]) for m in MAPS])
+def test_each_map_is_read_from_the_code_file_name(name: str, filename: str) -> None:
+    assert _yml(name)["records"] == [filename]
+
+
+def _majors(data: Path) -> dict[str, int]:
+    """The Majors ``ontology.py validate`` finds under ``data``, counted by file."""
+    ran = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / ".racecar" / "scripts" / "ontology.py"),
+            "validate",
+            "--root",
+            str(ROOT),
+            "--data",
+            str(data),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    counts: dict[str, int] = {}
+    for finding in json.loads(ran.stdout)["findings"]:
+        if finding["severity"] == "Major":
+            file = finding["where"].split(" ")[0]
+            counts[file] = counts.get(file, 0) + 1
+    return counts
+
+
+def test_the_ontology_passes_what_each_reader_accepts_and_fails_what_it_refuses(
+    tmp_path: Path,
+) -> None:
+    good, bad = tmp_path / "good", tmp_path / "bad"
+    good.mkdir()
+    bad.mkdir()
+    for _, filename, parse, accepted, refused in MAPS:
+        parse(accepted, good / filename)
+        with pytest.raises(BadMap):
+            parse(refused, bad / filename)
+        (good / filename).write_text(json.dumps(accepted))
+        (bad / filename).write_text(json.dumps(refused))
+    assert not _majors(good)
+    assert set(_majors(bad)) == {m[1] for m in MAPS}

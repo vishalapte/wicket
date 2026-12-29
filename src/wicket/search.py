@@ -26,8 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from wicket.domains import DOMAIN_RE, canonical_domain
-from wicket.env import resolve_messages_dir, resolve_store_dir
+from wicket.domains import canonical_domain
+from wicket.env import DOMAIN_RE, resolve_messages_dir, resolve_store_dir
 from wicket.exclusions import account_excluded, is_excluded
 from wicket.manifest import row_file, scan_store, year_files
 from wicket.message import addresses

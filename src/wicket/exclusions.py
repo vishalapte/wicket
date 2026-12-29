@@ -12,8 +12,10 @@ else. ``fetch`` leaves an excluded list out of every search; ``ingest`` skips it
 
 The fifth map, ``excluded-senders.json``, names senders the same way, keyed the same way:
 ``{"*": [{"domain": "anthropic.com", "subject": "secure link"}], "<account>": [...]}``. A
-message matches a rule when its sender's domain is the rule's domain or a subdomain of
-it, and, when the rule names a ``subject``, its Subject holds that text in any case
+rule's domain is a domain, which names only itself, or ``*.parent``, which names every
+domain below ``parent`` that no closer name in the map holds (RFC 4592). A message
+matches when the rules for the one that names its sender's domain (`env.closest_key`)
+include one with no ``subject``, or one whose ``subject`` its Subject holds, in any case
 (`sender_excluded`). ``fetch`` does not download a match, ``ingest`` skips it, ``report``
 counts it as excluded, and ``catalog`` records it. The owner writes this map by hand.
 
@@ -30,13 +32,16 @@ from pathlib import Path
 from typing import NamedTuple
 
 from wicket.env import (
-    ADDRESS_RE,
+    DOMAIN_RE,
+    DOT_ATOM_TEXT,
     EXCLUDED_LISTS_ENV_VAR,
     EXCLUDED_LISTS_FILENAME,
     EXCLUDED_SENDERS_ENV_VAR,
     EXCLUDED_SENDERS_FILENAME,
+    WILDCARD_RE,
     BadMap,
     account_dirs,
+    closest_key,
     map_path,
     normalize_account,
     read_json_map,
@@ -45,10 +50,12 @@ from wicket.env import (
 # The key every account reads.
 EVERY_ACCOUNT = "*"
 
-# RFC 2919's list-id: a dot-atom (atext and dots; no brackets, no spaces). Matched whole,
-# and searched with its angle brackets, so a part of one list's name never matches another.
+# RFC 2919 §2's list-id, as written: list-label "." list-id-namespace, the label a
+# dot-atom-text, the namespace a domain-name (itself a dot-atom-text) or "localhost", the
+# whole at most 255 octets. Matched whole, and searched with its angle brackets, so a part
+# of one list's name never matches another.
 LIST_ID_RE = re.compile(
-    r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$"
+    rf"^(?=.{{1,255}}$){DOT_ATOM_TEXT}\.(?:{DOT_ATOM_TEXT}|localhost)$"
 )
 
 ExcludedLists = dict[str, list[str]]
@@ -138,8 +145,8 @@ def excluded_for(account: str, mapping: ExcludedLists) -> list[str]:
 
 
 class SenderRule(NamedTuple):
-    """One sender the owner never fetches or files: a domain (its subdomains too) and,
-    when not None, text its Subject holds, matched in any case."""
+    """One sender the owner never fetches or files: a domain (itself) or ``*.parent``
+    (every domain below it) and, when not None, text its Subject holds, in any case."""
 
     domain: str
     subject: str | None
@@ -159,7 +166,9 @@ def _rule(item: object, key: str, path: Path) -> SenderRule:
     if not isinstance(item, dict) or not set(item) <= {"domain", "subject"}:
         raise BadMap(f"{path}: {item!r} under {key!r} is not {shape}")
     domain, subject = item.get("domain"), item.get("subject")
-    if not isinstance(domain, str) or not ADDRESS_RE.match(f"x@{domain}"):
+    if not isinstance(domain, str) or not (
+        DOMAIN_RE.match(domain) or WILDCARD_RE.match(domain)
+    ):
         raise BadMap(f"{path}: {item!r} under {key!r} needs a domain ({shape})")
     if subject is not None and (not isinstance(subject, str) or not subject.strip()):
         raise BadMap(f"{path}: {item!r} under {key!r}: subject must be non-empty text")
@@ -211,16 +220,22 @@ def senders_for(account: str, mapping: ExcludedSenders) -> list[SenderRule]:
 def sender_excluded(sender: str, subject: str, rules: Collection[SenderRule]) -> bool:
     """Whether a message from address ``sender`` with ``subject`` matches a rule.
 
-    The domain is what follows the last ``@`` of ``sender``, lowercased; it matches a
-    rule's domain when equal to it or ending in ``.`` and it, so ``mail.anthropic.com``
-    matches ``anthropic.com`` and ``notanthropic.com`` does not.
+    The domain is what follows the last ``@`` of ``sender``, lowercased. The rules that
+    apply are those whose domain names it (`env.closest_key`, as the domain maps are
+    looked up, RFC 4592): the domain itself, else ``*.<its closest encloser>``. So
+    ``anthropic.com`` names only ``anthropic.com``, ``*.anthropic.com`` names
+    ``mail.anthropic.com`` and never ``anthropic.com``, a rule for ``mail.anthropic.com``
+    stops ``*.anthropic.com`` naming ``a.mail.anthropic.com``, and a closer rule's
+    subject is not widened by a farther rule. One of those rules must hold the subject,
+    or have none.
     """
-    domain = sender.rpartition("@")[2].strip().lower()
+    by_domain: dict[str, list[SenderRule]] = {}
+    for rule in rules:
+        by_domain.setdefault(rule.domain, []).append(rule)
+    key = closest_key(sender.rpartition("@")[2].strip().lower(), by_domain.keys())
     text = subject.lower()
-    return any(
-        (domain == r.domain or domain.endswith(f".{r.domain}"))
-        and (r.subject is None or r.subject in text)
-        for r in rules
+    return key is not None and any(
+        r.subject is None or r.subject in text for r in by_domain[key]
     )
 
 

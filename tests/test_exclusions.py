@@ -40,7 +40,7 @@ from wicket.root import api as root_api
 
 LIST = "made-of-meat.googlegroups.com"
 LOGIN_MAIL = "Your secure link to Claude.ai is here"
-RULE = {"domain": "anthropic.com", "subject": "secure link"}
+RULE = {"domain": "*.anthropic.com", "subject": "secure link"}
 Run = Callable[..., tuple[int, str, str]]
 
 

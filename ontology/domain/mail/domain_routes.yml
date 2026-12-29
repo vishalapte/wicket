@@ -1,0 +1,3 @@
+depends_on: [domain_or_wildcard]
+records: ["domain-routes.json"]
+entries: {key: string, value: "list[domain_or_wildcard]"}

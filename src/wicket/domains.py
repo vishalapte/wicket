@@ -5,8 +5,9 @@ owner-authored alias file (``domain-aliases.json``); a domain that isn't
 listed maps to itself. Folding ``us.icapenergy.com`` into ``icapenergy.com``
 or ``airindia.in`` into ``airindia.com`` is an explicit owner decision recorded
 in the alias file, never inferred. An alias may be a literal domain or the
-wildcard ``*.parent.com``, which folds every subdomain of ``parent.com`` into
-the primary (an owner-authorized subdomain strip, scoped to that parent).
+wildcard ``*.parent.com``, which folds the subdomains of ``parent.com`` into the
+primary (an owner-authorized subdomain strip, scoped to that parent), except at and
+below a name the map holds, by RFC 4592's closest encloser (`env.closest_key`).
 
 Consumers: fetch, ingest and report, through ``wicket.root.api``, and the alias and
 store nouns, which check a map through its ``parse_*`` rule before they write it. It
@@ -15,25 +16,21 @@ imports only `wicket.env`, so it sits in the shared layer below the tools.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from wicket.env import (
     ALIASES_FILENAME,
     DOMAIN_ALIASES_ENV_VAR,
+    DOMAIN_RE,
     DOMAIN_ROUTES_ENV_VAR,
     DOMAIN_ROUTES_FILENAME,
+    WILDCARD_RE,
+    closest_key,
     flatten_aliases,
     is_destination,
     map_path,
     read_json_map,
 )
-
-# A bare domain: dot-joined [A-Za-z0-9-] labels ending in a 2+ alpha TLD.
-# Validates alias-file entries and --domains query inputs.
-DOMAIN_RE = re.compile(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
-# A subdomain wildcard alias: "*.parent.com" folds every subdomain into primary.
-WILDCARD_RE = re.compile(r"^\*\.[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
 def domain_routes_path(mail_root: Path) -> Path:
@@ -118,20 +115,12 @@ def canonical_domain(domain: str, aliases: dict[str, str]) -> str:
 
 
 def _lookup(domain: str, mapping: dict[str, str]) -> str | None:
-    """The value for `domain`'s exact key, else for its most specific ``*.parent`` key.
-
-    For ``a.b.c.com`` the keys tried are ``a.b.c.com``, ``*.b.c.com``, ``*.c.com``
-    and ``*.com``, in that order: one lookup per dot, however large the map. A
-    ``*.parent`` key matches every domain below ``parent`` and never ``parent`` itself.
+    """The value for `domain`'s exact key, else for ``*.<its closest encloser>``
+    (`env.closest_key`, RFC 4592: below ``parent``, never ``parent`` itself, and never at
+    or below a name between them that the map holds).
     """
-    if domain in mapping:
-        return mapping[domain]
-    rest = domain
-    while "." in rest:
-        rest = rest.split(".", 1)[1]
-        if f"*.{rest}" in mapping:
-            return mapping[f"*.{rest}"]
-    return None
+    key = closest_key(domain, mapping.keys())
+    return None if key is None else mapping[key]
 
 
 def expand_domain(domain: str, aliases: dict[str, str]) -> list[str]:

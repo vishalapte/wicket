@@ -1,0 +1,3 @@
+depends_on: [list_id]
+records: ["excluded-lists.json"]
+entries: {key: string, value: "list[list_id]"}

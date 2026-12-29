@@ -1,0 +1,5 @@
+depends_on: [domain_or_wildcard]
+required: [domain]
+fields:
+  domain: domain_or_wildcard
+  subject: {type: string, null: true, pattern: '[\s\S]*\S[\s\S]*'}

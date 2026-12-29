@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import functools
 import json
 import os
 import re
@@ -78,13 +79,30 @@ EXCLUDED_LISTS_ENV_VAR = "WICKET_EXCLUDED_LISTS"
 EXCLUDED_SENDERS_FILENAME = "excluded-senders.json"
 EXCLUDED_SENDERS_ENV_VAR = "WICKET_EXCLUDED_SENDERS"
 
-# An email address. Deliberately permissive in the local part (burner services
-# mint odd ones) and strict in the domain.
-ADDRESS_RE = re.compile(r"^[^@\s]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+# The mail value types, each the grammar of its RFC (ontology/domain/mail/, one .md each).
+# A label: RFC 1035 §2.3.1 <label> as RFC 1123 §2.1 relaxes it (a digit may lead):
+# letters, digits and inner hyphens, 1-63 characters.
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+# A domain: RFC 1035 §2.3.1 <subdomain>, at least two labels, the whole name at most 253
+# characters (§2.3.4's 255 octets). No TLD rule: no RFC defines one. Unanchored, so it
+# ends a pattern; its lookahead holds the length to the end of the text.
+DOMAIN_TEXT = rf"(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})+"
+# RFC 5322 §3.2.3 dot-atom-text: atext runs joined by single dots.
+DOT_ATOM_TEXT = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
 
-# A catch-all alias: every address at a domain is yours ("*@shopping.you.com").
-# Only the local part may be wildcarded; a bare "*@*" would swallow the world.
-WILDCARD_ADDRESS_RE = re.compile(r"^\*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+DOMAIN_RE = re.compile(rf"^{DOMAIN_TEXT}$")
+# A wildcard domain: RFC 4592 §2.1.1, "*" only as the leftmost label, then a domain.
+WILDCARD_RE = re.compile(rf"^\*\.{DOMAIN_TEXT}$")
+
+# An email address: RFC 5322 §3.4.1 addr-spec with the dot-atom local part only (no
+# quoted-string, no obs- forms), "@", a domain. A local part of exactly "*" is refused,
+# wicket's own narrowing: RFC 5322 counts "*" as atext, but wicket reads "*@domain" as
+# the catch-all below, so an address is never one.
+ADDRESS_RE = re.compile(rf"^(?!\*@){DOT_ATOM_TEXT}@{DOMAIN_TEXT}$")
+
+# A catch-all alias, wicket's own (RFC 5322 has none): every address at a domain is
+# yours ("*@shopping.you.com"). *@domain only; *@*.domain is not supported.
+WILDCARD_ADDRESS_RE = re.compile(rf"^\*@{DOMAIN_TEXT}$")
 
 # A bucket: a destination that is not a mailbox ("travel", "shopping"). It is a
 # path segment, so it is kept to a conservative slug — no dots, no separators,
@@ -233,6 +251,46 @@ def _is_bucket(value: object) -> bool:
 def is_destination(value: object) -> bool:
     """A place mail can be filed: an account address, or a bucket name."""
     return _is_address(value) or _is_bucket(value)
+
+
+def closest_key(domain: str, keys: Collection[str]) -> str | None:
+    """The key of ``keys`` that names ``domain`` by RFC 4592's rule, else None.
+
+    The keys are the names of one tree: each domain or ``*.parent`` key exists, and so does
+    every name above one (an empty non-terminal, §2.2.2). A key that is neither (a store's
+    own entry in a flattened map) is no name. A ``domain`` that is a key names itself. One
+    that exists but is no key matches nothing. Otherwise its closest encloser (§3.3.1) is
+    its closest ancestor that exists, and only ``*.<closest encloser>`` may match it: so
+    ``b.c.com``, or any key below it, stops ``*.c.com`` from naming ``a.b.c.com`` (§2.2.1).
+    """
+    if domain in keys:
+        return domain
+    path = [domain]
+    rest = domain
+    while "." in rest:
+        rest = rest.split(".", 1)[1]
+        if f"*.{rest}" in keys:
+            # ``rest`` exists, as the wildcard's parent; it is the closest encloser unless
+            # a name between it and ``domain`` exists too.
+            names = _existing_names(frozenset(keys))
+            return None if any(n in names for n in path) else f"*.{rest}"
+        path.append(rest)
+    return None
+
+
+@functools.lru_cache(maxsize=8)
+def _existing_names(keys: frozenset[str]) -> frozenset[str]:
+    """Every name that exists in the tree ``keys`` make (`closest_key`): each domain or
+    wildcard key, and each name above one."""
+    names: set[str] = set()
+    for key in keys:
+        if DOMAIN_RE.match(key) or WILDCARD_RE.match(key):
+            name = key
+            names.add(name)
+            while "." in name:
+                name = name.split(".", 1)[1]
+                names.add(name)
+    return frozenset(names)
 
 
 def flatten_aliases(

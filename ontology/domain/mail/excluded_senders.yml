@@ -1,0 +1,3 @@
+depends_on: [sender_rule]
+records: ["excluded-senders.json"]
+entries: {key: string, value: "list[sender_rule]"}
