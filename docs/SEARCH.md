@@ -1,5 +1,5 @@
 ---
-summary: The grammar of a search over the archive's manifest (wicket filter, filter): terms, operators, alias folding, and the four steps.
+summary: The grammar of a search over the archive's manifest (wicket filter, filter): terms, date terms, operators, alias folding, and the four steps.
 pnode: [../README.md]
 bearing: contract
 ---
@@ -45,6 +45,17 @@ A query is one or more terms.
   them, a carried (forwarded) message's files included. A reply that does not reattach
   the files lists none of them. A row whose `attachments` is missing or null has none:
   `has:attachment` and `attachment:EXT` are false for it, and `NOT has:attachment` is true.
+- **`after:T`** matches a row whose `date` is `T` or later; **`before:T`** one whose
+  `date` is earlier than `T`. So `after:2026-12-29 before:2026-12-30` is exactly one day.
+  The date is the row's `date` in the manifest: the time the server received the
+  message, in UTC. The message's own `Date:` header is never read. A row with no `date`
+  matches neither.
+- `T` is an ISO 8601 date-time with its offset, `Z` or `±HH:MM`
+  (`2026-12-29T09:00:00+05:30`, `2026-12-29T03:30Z`): one instant, in any zone. Or a date
+  alone, `2026-12-29` or `2026/12/29`: the start of that day in UTC, the zone the manifest
+  stores. A date-time with no offset (`2026-12-29T09:00`) is refused, so no zone is
+  guessed, and so is a value that is no date. There is no relative date
+  (`newer_than:`, `older_than:`): a word like `newer_than:2d` is a plain word.
 - A tag followed by a quoted phrase takes the phrase as its value:
   `subject:"do not reply"`. A bare tag (`subject:`, `attachment:`, `attachment:.`) is
   refused.
@@ -63,11 +74,13 @@ A query is one or more terms.
 ## The field flags
 
 `wicket filter` takes `--query` and the field flags `--from`, `--to`, `--cc`, `--bcc`,
-`--subject` and `--attachment`. Each flag is the shorthand for its tag: `--from x` is
-`from:x`, `--subject "do not reply"` is `subject:"do not reply"`, `--attachment pdf` is
-`attachment:pdf`, and a bare `--attachment` is `has:attachment`. A flag repeated is OR;
-different flags and `--query` are AND (`search.build_tree`). An empty or blank value is
-refused, and so is a command with no `--query` and no field flag.
+`--subject`, `--attachment`, `--after` and `--before`. Each flag is the shorthand for its
+tag: `--from x` is `from:x`, `--subject "do not reply"` is `subject:"do not reply"`,
+`--attachment pdf` is `attachment:pdf`, a bare `--attachment` is `has:attachment`, and
+`--after T` is `after:T`. A flag repeated is OR; different flags and `--query` are AND
+(`search.build_tree`), so `--from delta.com --after 2026-12-01` is both. A date range is a
+search on its own: `wicket filter --after 2026-12-29T09:00+05:30` needs no other term. An
+empty or blank value is refused, and so is a command with no `--query` and no field flag.
 
 ## Aliases
 
@@ -100,7 +113,11 @@ newest first; under `--json` each is a `message` row
    match (`search.shard_lines`). Each term is looked for as the shard writes it
    (`json.dumps`: `"` and `\` escaped, non-ASCII as `\uXXXX`, either case):
    `subject:V` as `V`, `attachment:EXT` as `.EXT`, and `has:attachment` as the raw
-   bytes `"attachments": ["`. `NOT` keeps every line. No line is decoded here.
+   bytes `"attachments": ["`. `NOT` keeps every line. A date term cannot be found by its
+   text (a range is no string), so it keeps every line too, as `NOT` does, and step 3
+   tests it on the decoded row. No line is decoded here. A shard holds the rows of one
+   UTC year (its file name), so a shard wholly outside a date range is not read at all
+   (`search.shard_years`): `--after` a day ago reads only this year's shards.
 3. Decode the kept lines, match each row field by field (`search.row_test`), and drop
    a row that is excluded or not downloaded.
 4. Find each row's file by its `stem` in its shard's year (`manifest.year_files`; the

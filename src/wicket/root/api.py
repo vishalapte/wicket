@@ -987,16 +987,20 @@ def filter_root(  # pylint: disable=too-many-arguments
     bcc: list[str] | None = None,
     subject: list[str] | None = None,
     attachment: list[str | None] | None = None,
+    after: str | None = None,
+    before: str | None = None,
 ) -> FilterRoot:
     """The stored messages the one tree of ``query`` and the field flags matches
     (`search.build_tree`), newest first, in each account ``mail_account`` names, else every
-    account. Read-only. Refuses a refused query, an empty value, no search, an account with
-    no account, and an absent mail root (a locked vault)."""
+    account. ``after`` and ``before`` are ``after:`` and ``before:``: the row's ``date``, the
+    UTC time the message was received. Read-only. Refuses a refused query, an empty value,
+    no search, an account with no account, and an absent mail root (a locked vault)."""
     for named in mail_account or []:
         _named(named)
     with refusing():
         require_mail_root()
-        flags = (from_, to, cc, bcc, subject, attachment)
+        dates = ([] if moment is None else [moment] for moment in (after, before))
+        flags = (from_, to, cc, bcc, subject, attachment, *dates)
         fields: dict[str, Sequence[str | None]] = {
             tag: values or [] for tag, values in zip(FLAG_TAGS, flags)
         }

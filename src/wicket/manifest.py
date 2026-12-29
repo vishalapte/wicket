@@ -186,16 +186,21 @@ def manifest_shards(manifest_dir: Path) -> list[Path]:
 
 
 def scan_account(
-    manifest_dir: Path, lines: Callable[[bytes], set[int] | None]
+    manifest_dir: Path,
+    lines: Callable[[bytes], set[int] | None],
+    years: Callable[[int], bool] | None = None,
 ) -> Iterator[tuple[int, Row]]:
     """Each row on a line ``lines`` picks, with its shard's UTC year, oldest shard first.
 
     ``lines`` is given the whole shard, lower-cased as bytes, and returns the offset
     where each line it picks starts, or None for every line; no other line is decoded
-    (`wicket.search.shard_lines`).
+    (`wicket.search.shard_lines`). With ``years``, a shard whose year it refuses is not
+    read (`wicket.search.shard_years`).
     """
     for path in manifest_shards(manifest_dir):
         year = int(path.stem)
+        if years is not None and not years(year):
+            continue
         data = path.read_bytes()
         picked = lines(data.lower())
         if picked is None:

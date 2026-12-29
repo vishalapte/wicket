@@ -44,7 +44,7 @@ that is enforced rather than promised.** `SELECT` is always read-only, so the
 tool cannot send, flag, delete, or modify, whatever anyone later asks it to do.
 
 ## The thesis, and what follows from it
-<!-- {version: "0.30.0", sources: {"docs/adr/0002-unified-message-manifest.md": "d65954783e5a", "src/wicket/manifest.py": "e2231f2e3bde", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/lib/catalog.py": "95b4442b0a5b"}} -->
+<!-- {version: "0.31.0", sources: {"docs/adr/0002-unified-message-manifest.md": "d65954783e5a", "src/wicket/manifest.py": "08d3bfe7a2c7", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/lib/catalog.py": "95b4442b0a5b"}} -->
 
 One idea does most of the work: **separate what the mailbox says exists from
 what you actually hold, and keep both in the same row.**
@@ -69,7 +69,7 @@ The alternative — a "seen" index and a "held" index — was rejected because t
 indexes over the same messages drift, and nothing tells you which one is wrong.
 
 ## The primitives
-<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/manifest.py": "e2231f2e3bde", "src/wicket/message.py": "1ad703566c63"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/manifest.py": "08d3bfe7a2c7", "src/wicket/message.py": "1ad703566c63"}} -->
 
 Six kinds, described here at the level of kind; the dossier names the members.
 
@@ -87,7 +87,7 @@ test rather than a list, because a catch-all cannot be enumerated.
 ## The subsystems
 
 ### The manifest — the record everything else reads
-<!-- {version: "0.30.0", sources: {"src/wicket/manifest.py": "e2231f2e3bde", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/lib/fetch.py": "f3a129c259cd"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/manifest.py": "08d3bfe7a2c7", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/lib/fetch.py": "f3a129c259cd"}} -->
 
 **Why it exists.** Before it, "what do I have" and "what does the mailbox have"
 were separate questions with separate answers, reconciled by hand.
@@ -111,7 +111,7 @@ server's RFC822.SIZE, but nothing re-checks a file once it is filed.
 And it holds no backup property whatsoever (see State of play).
 
 ### catalog — observation
-<!-- {version: "0.30.0", sources: {"src/wicket/__main__.py": "21c287dc2dca", "src/wicket/root/lib/catalog.py": "95b4442b0a5b"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/__main__.py": "c094a96ed8f6", "src/wicket/root/lib/catalog.py": "95b4442b0a5b"}} -->
 
 **Why it exists.** Sweeping headers is cheap and sweeping bodies is not; the two
 belong on separate schedules, and conflating them made every "what's new" query
@@ -153,7 +153,7 @@ as a duplicate) is never downloaded again, so a re-run costs only what is new.
 no `--query` or `--domains` until the portable query compiler exists.
 
 ### ingest — the offline path
-<!-- {version: "0.30.0", sources: {"src/wicket/filing.py": "a48e76498e81", "src/wicket/message.py": "1ad703566c63", "src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/filing.py": "a48e76498e81", "src/wicket/message.py": "1ad703566c63", "src/wicket/root/api.py": "0376161fe14f", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c"}} -->
 
 **Why it exists.** One mailbox in the corpus cannot be reached over IMAP at all:
 basic auth is dead there and an OAuth app registration was ruled out. Without an
@@ -183,7 +183,7 @@ account and the folder's recipients are not consulted, so naming the wrong one
 files the whole folder there; omit it to route.
 
 ### report — the views
-<!-- {version: "0.30.0", sources: {"docs/SEARCH.md": "909894f1cafa", "src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/report.py": "74e3b7d62aed", "src/wicket/summary": "7b6fadf9726e"}} -->
+<!-- {version: "0.31.0", sources: {"docs/SEARCH.md": "4dfd2e684ee8", "src/wicket/root/api.py": "0376161fe14f", "src/wicket/root/lib/report.py": "74e3b7d62aed", "src/wicket/summary": "7b6fadf9726e"}} -->
 
 **Why it exists.** Every question that does not need the network should not pay
 for it.
@@ -205,7 +205,7 @@ know about, and a plain report is only as fresh as the last `summary refresh`. I
 has no full-text search — it reads rows, not bodies.
 
 ### The destination model — accounts, and the owner's maps
-<!-- {version: "0.30.0", sources: {"src/wicket/domains.py": "9faad51a620a", "src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/init.py": "70a38c5f2373"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/domains.py": "9faad51a620a", "src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/root/api.py": "0376161fe14f", "src/wicket/root/lib/init.py": "70a38c5f2373"}} -->
 
 **Why it exists.** Deciding where a message goes is the one question every verb
 asks, and it was originally answered in three different places.
@@ -327,7 +327,7 @@ move files out of a local source folder, which is not a mailbox.
   going to live.
 
 ## What looks wrong but is intentional
-<!-- {version: "0.30.0", sources: {"src/wicket/cron/lib/jobs.py": "1b3b91647739", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/init.py": "70a38c5f2373"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/cron/lib/jobs.py": "1b3b91647739", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/api.py": "0376161fe14f", "src/wicket/root/lib/init.py": "70a38c5f2373"}} -->
 
 - **A verb that will not create its own destination.** Every other tool of this
   shape makes the directory it needs. Here an absent directory is the signal
@@ -405,7 +405,7 @@ consequence attached:
   packaging config that must report one contract kept and none broken.
 
 ## Vocabulary
-<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/filing.py": "a48e76498e81", "src/wicket/manifest.py": "e2231f2e3bde"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/filing.py": "a48e76498e81", "src/wicket/manifest.py": "08d3bfe7a2c7"}} -->
 
 - **Account** — one directory under `<mail-root>/accounts/` holding one destination's
   manifest and messages. Not a database.

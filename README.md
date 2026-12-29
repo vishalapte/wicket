@@ -380,7 +380,8 @@ search matches, newest first: one line each, `date  from  subject`, at most 120 
 the date in local time. No IMAP, no credentials. The search is `--query` and the field
 flags; each flag is the shorthand for its tag in the grammar
 ([`docs/SEARCH.md`](docs/SEARCH.md)), so `--from x` is `from:x`. A flag repeated is OR;
-different flags and `--query` are AND. With none, it exits 2.
+different flags and `--query` are AND. With none, it exits 2; `--after` or `--before` alone
+is a search.
 
 | Flag | Meaning |
 |---|---|
@@ -388,6 +389,7 @@ different flags and `--query` are AND. With none, it exits 2.
 | `--from`, `--to`, `--cc`, `--bcc ADDRESS` | An exact address, a domain (`delta.com` or `@delta.com`) or `*.delta.com`, in that field. |
 | `--subject TEXT` | Text the subject contains, case ignored (`subject:TEXT`). |
 | `--attachment [EXT]` | With no value, a message with any attachment (`has:attachment`); with an extension, `pdf` or `.pdf`, an attachment of that type (`attachment:pdf`). |
+| `--after TIME`, `--before TIME` | Received at or after `TIME` (`after:TIME`), or before it (`before:TIME`): the manifest's `date`, in UTC. `TIME` is an ISO 8601 date-time with its offset (`2026-12-29T09:00+05:30`, or `Z`), or a date (`2026-12-29` or `2026/12/29`), the start of that day in UTC. A date-time with no offset exits 2. |
 | `--mail-account ACCOUNT` | Search only this account (a mailbox or a bucket); repeatable. Absent: every account. A name with no folder under `accounts/` exits 2. |
 | `--json` | A list object of `message` rows: every key of the manifest row as stored, and `object`, `account` (the account) and `file`. |
 

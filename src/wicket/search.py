@@ -4,14 +4,17 @@ Four steps, one query tree. `parse_query` reads the query and folds each domain
 through its alias group (step 1). `shard_lines` compiles that tree into a search of a
 shard's raw text for the lines that could match, so no other line is decoded (step 2),
 and `row_test` compiles the same tree into the exact test on a decoded row (step 3).
-`held` runs them over one account and finds each kept row's file (step 4); the
-callers (`wicket.root.api.filter`, ``wicket filter``, ``report --subjects`` and
-``mailjobs run``) all use it, and `message_row` shapes each answer as the ``message``
-record they return. `build_tree` makes the one tree from a query and the field flags.
+`shard_years` compiles it into the years whose shard could hold a match, so a shard
+wholly outside a date range is not read. `held` runs them over one account and finds
+each kept row's file (step 4); the callers (`wicket.root.api.filter`, ``wicket filter``,
+``report --subjects`` and ``mailjobs run``) all use it, and `message_row` shapes each
+answer as the ``message`` record they return. `build_tree` makes the one tree from a
+query and the field flags.
 
 A line holding a row `row_test` keeps is always one `shard_lines` finds: each term's
 text is written the way the shard writes it (`json.dumps`, non-ASCII as ``\\uXXXX``),
-and every field a term reads is on the line.
+and every field a term reads is on the line. A date term (``after:``, ``before:``) has no
+text to look for, so step 2 keeps every line for it, as it does for ``NOT``.
 
 Pure stdlib over the alias map (`wicket.domains`), the row (`wicket.records`), the account
 (`wicket.manifest`) and the exclusion rule (`wicket.exclusions`).
@@ -23,6 +26,7 @@ import json
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -37,14 +41,18 @@ ADDRESS_FIELDS = ("from", "to", "cc", "bcc")
 TEXT_FIELDS = (*ADDRESS_FIELDS, "subject", "attachments")
 # The tags beside the address tags: each reads one field that is no address.
 OTHER_TAGS = ("subject", "has", "attachment")
-TAGS = (*ADDRESS_FIELDS, *OTHER_TAGS)
+# The tags that read the row's ``date``, the UTC time the server received the message.
+DATE_TAGS = ("after", "before")
+TAGS = (*ADDRESS_FIELDS, *OTHER_TAGS, *DATE_TAGS)
 # The tags a field flag is the shorthand for (`build_tree`), in ``wicket filter``'s order.
-FLAG_TAGS = (*ADDRESS_FIELDS, "subject", "attachment")
+FLAG_TAGS = (*ADDRESS_FIELDS, "subject", "attachment", *DATE_TAGS)
 OPERATORS = ("AND", "OR", "NOT")
 QUOTES = "\"'"
 # The raw bytes a shard line holds when its row's attachments list is not empty: the
 # form `json.dumps` writes (`manifest.py`), matched as is, never JSON-escaped.
 HAS_ATTACHMENT = b'"attachments": ["'
+# A date alone, ``YYYY-MM-DD`` or ``YYYY/MM/DD``: the start of that day in UTC.
+BARE_DATE = re.compile(r"(\d{4})([-/])(\d{2})\2(\d{2})", re.ASCII)
 
 
 class BadQuery(ValueError):
@@ -54,13 +62,15 @@ class BadQuery(ValueError):
 @dataclass(frozen=True)
 class Term:
     """One term. ``field`` is None for a plain word, else the field it reads: one of
-    `ADDRESS_FIELDS`, ``subject`` or ``attachments``.
+    `ADDRESS_FIELDS`, ``subject``, ``attachments`` or ``date``.
 
     ``kind`` is ``text`` (a plain word: ``value`` is text), ``address`` (an exact
     address), ``domain`` (an address whose domain is ``value``), ``below`` (an
     address whose domain is below ``value``, at any depth), ``subject`` (the subject
     contains ``value``), ``has_attachment`` (the attachments list is not empty) or
-    ``extension`` (an attachment's file name ends with ``.`` and ``value``).
+    ``extension`` (an attachment's file name ends with ``.`` and ``value``), ``after``
+    (the date is ``value`` or later) or ``before`` (the date is earlier than ``value``);
+    a date ``value`` is a UTC time in the one form the manifest writes (`manifest.utc_date`).
     """
 
     field: str | None
@@ -249,7 +259,35 @@ def _term(word: str, aliases: dict[str, str]) -> Query:
         return _tagged(tag, value, aliases)
     if colon and tag in OTHER_TAGS:
         return _other(tag, value)
+    if colon and tag in DATE_TAGS:
+        return _date(tag, value.upper())
     return _plain(word.lower(), aliases)
+
+
+def _date(tag: str, value: str) -> Term:
+    """``after:T`` or ``before:T``. T is an ISO 8601 date-time with its offset (``Z`` or
+    ``±HH:MM``), or a date alone (``YYYY-MM-DD`` or ``YYYY/MM/DD``), the start of that day in
+    UTC; a date-time with no offset is refused, so no zone is guessed."""
+    if not value.strip():
+        raise BadQuery(f"{tag}: names nothing")
+    said = (
+        f"{tag}:{value} is not a date: give YYYY-MM-DD, or a date-time with its offset"
+    )
+    bare = BARE_DATE.fullmatch(value)
+    try:
+        if bare:
+            year, _sep, month, day = bare.groups()
+            moment = datetime(int(year), int(month), int(day), tzinfo=timezone.utc)
+        else:
+            moment = datetime.fromisoformat(value)
+        utc = moment.astimezone(timezone.utc) if moment.tzinfo else None
+    except (ValueError, OverflowError):  # no such date, or out of range in UTC
+        raise BadQuery(said) from None
+    if utc is None:
+        raise BadQuery(
+            f"{tag}:{value} has no offset: give Z or ±HH:MM, or a date alone"
+        )
+    return Term("date", tag, utc.isoformat())
 
 
 def _other(tag: str, value: str) -> Term:
@@ -334,7 +372,8 @@ def _any(terms: Sequence[Query]) -> Query:
 def shard_lines(tree: Query) -> Callable[[bytes], set[int] | None]:
     """A test on a whole shard, lower-cased as bytes: the start of each line that could
     hold a row `row_test` keeps, or None for every line. ``AND`` is the lines all its
-    parts find, ``OR`` the lines any finds, and ``NOT`` every line (step 3 decides it).
+    parts find, ``OR`` the lines any finds, and ``NOT`` and a date term every line (step
+    3 decides them: a date is not looked for as text).
     """
     texts = _texts_of(tree)
     if texts is not None:
@@ -344,8 +383,7 @@ def shard_lines(tree: Query) -> Callable[[bytes], set[int] | None]:
             for pattern in patterns
             for found in pattern.finditer(data)
         }
-    assert isinstance(tree, Node)
-    if tree.op == "not":
+    if isinstance(tree, Term) or tree.op == "not":
         return lambda _data: None
     tests = [shard_lines(part) for part in tree.parts]
     if tree.op == "and":
@@ -366,10 +404,10 @@ def _any_of(found: list[set[int] | None]) -> set[int] | None:
 
 def _texts_of(tree: Query) -> list[str | bytes] | None:
     """The texts a line holding a term, or any term of an ``OR`` of terms, contains;
-    None for ``AND`` and ``NOT``. A text is a ``str`` written as the shard writes it,
-    or ``bytes`` matched as they are."""
+    None for ``AND``, ``NOT`` and a date term, or an ``OR`` holding one. A text is a
+    ``str`` written as the shard writes it, or ``bytes`` matched as they are."""
     if isinstance(tree, Term):
-        return [_line_text(tree)]
+        return None if tree.field == "date" else [_line_text(tree)]
     if tree.op != "or":
         return None
     texts: list[str | bytes] = []
@@ -433,6 +471,31 @@ def _escaped(text: str) -> bytes:
     ).encode("ascii")
 
 
+def shard_years(tree: Query) -> Callable[[int], bool]:
+    """Whether a year's shard could hold a row `row_test` keeps. A shard holds the rows
+    whose UTC date is in its year, so one ending at or before ``after:T``, or starting at
+    or after ``before:T``, holds none. ``AND`` is the years all its parts keep, ``OR`` the
+    years any keeps, and ``NOT`` and every other term every year."""
+    if isinstance(tree, Term):
+        moment = tree.value
+        if tree.kind == "after":
+            return lambda year: _year_start(year + 1) > moment
+        if tree.kind == "before":
+            return lambda year: _year_start(year) < moment
+        return lambda _year: True
+    if tree.op == "not":
+        return lambda _year: True
+    tests = [shard_years(part) for part in tree.parts]
+    if tree.op == "and":
+        return lambda year: all(test(year) for test in tests)
+    return lambda year: any(test(year) for test in tests)
+
+
+def _year_start(year: int) -> str:
+    """The first instant of ``year`` in UTC, in the manifest's one form."""
+    return f"{year:04d}-01-01T00:00:00+00:00"
+
+
 # --- step 3: the exact test on a decoded row ---------------------------------
 
 
@@ -471,6 +534,8 @@ def _compile(tree: Query) -> Callable[[_Parsed], bool]:
 
 
 def _matches(term: Term, parsed: _Parsed) -> bool:
+    if term.field == "date":
+        return _date_matches(term, parsed.row)
     if term.field is None and term.kind == "text":
         return any(term.value in text.lower() for text in _texts(parsed.row))
     if term.field in ("subject", "attachments"):
@@ -494,6 +559,16 @@ def _other_matches(term: Term, row: Row) -> bool:
     if term.kind == "has_attachment":
         return bool(names)
     return any(str(name).lower().endswith("." + term.value) for name in names)
+
+
+def _date_matches(term: Term, row: Row) -> bool:
+    """``after:T`` or ``before:T`` on a row's ``date``; a missing date is neither. Every
+    date is in one UTC form (`manifest.utc_date`), so comparing the strings is comparing
+    the times."""
+    date = row.get("date")
+    if not isinstance(date, str):
+        return False
+    return date >= term.value if term.kind == "after" else date < term.value
 
 
 def _texts(row: Row) -> list[str]:
@@ -521,19 +596,20 @@ def held(
 
     A stored message is downloaded, not excluded (`exclusions.is_excluded`, by the maps
     as they are now; a malformed map raises ``ValueError``), and has its file under
-    ``messages/<its shard's year>/`` (`manifest.row_file`). Only the lines `shard_lines`
-    keeps, and with ``stems`` only the lines holding one, are decoded. Read-only: no
-    IMAP, no credentials.
+    ``messages/<its shard's year>/`` (`manifest.row_file`). Only the shards of the years
+    `shard_years` keeps are read, only the lines `shard_lines` keeps, and with ``stems``
+    only the lines holding one, are decoded. Read-only: no IMAP, no credentials.
     """
     find = year_files(resolve_messages_dir(account))
     excluded = account_excluded(account)
     lines: Callable[[bytes], set[int] | None] = lambda _data: None
     keep_row: Callable[[Row], bool] = lambda _row: True
+    years: Callable[[int], bool] = lambda _year: True
     if tree is not None:
-        lines, keep_row = shard_lines(tree), row_test(tree)
+        lines, keep_row, years = shard_lines(tree), row_test(tree), shard_years(tree)
     if stems is not None:
         lines, keep_row = _stem_lines(stems, lines), _stem_test(stems, keep_row)
-    for year, row in scan_account(resolve_manifest_dir(account), lines):
+    for year, row in scan_account(resolve_manifest_dir(account), lines, years):
         if not row.get("downloaded") or is_excluded(row, excluded):
             continue
         if not keep_row(row):

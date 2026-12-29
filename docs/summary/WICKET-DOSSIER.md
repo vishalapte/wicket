@@ -271,7 +271,7 @@ The primitives a user actually handles: an **Account** (a directory of mail — 
 It was lifted out of `factotum` (a personal kitchen-sink repo) because more than one project wanted to fetch and archive mail. Its consumers — factotum, meridian — are meant to depend on it rather than copy it.
 
 ### §1.2 Modules
-<!-- {version: "0.30.0", sources: {"src/wicket": "9900fa7d4f0e", "src/wicket/__main__.py": "21c287dc2dca", "src/wicket/root": "3554bb7d467a"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket": "564e92fc5195", "src/wicket/__main__.py": "c094a96ed8f6", "src/wicket/root": "760f3083fb10"}} -->
 
 | Module | Purpose |
 |---|---|
@@ -321,7 +321,7 @@ One runtime: a **CLI, and the library beneath it**. No daemon; the one server is
 **State lives entirely on disk**, and the mail root never holds a secret. The **mail root** (`$WICKET_DATA_DIR`) holds every Account under `accounts/` and the five maps under `mappings/`. `~/.config/wicket/` holds the account folders (`accounts/<account>/imap.json`, a link to the provider's file, holds credentials) and the cron and mailjobs settings; `~/.local/state/wicket/` holds the HALTs and the logs. Secrets are never inside the data tree, never in the repo, and never on a command line.
 
 ### §2.2 Entities
-<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/manifest.py": "e2231f2e3bde", "src/wicket/reconcile.py": "d59dca77a973"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/manifest.py": "08d3bfe7a2c7", "src/wicket/reconcile.py": "d59dca77a973"}} -->
 
 See frontmatter `entities`. The narrative gloss that YAML cannot carry:
 
@@ -332,7 +332,7 @@ See frontmatter `entities`. The narrative gloss that YAML cannot carry:
 **Identities is a test, not a list.** It answers "is this address me?", and it has to be a predicate: a catch-all (`*@shop.you.com`) has infinitely many members and cannot be enumerated.
 
 ### §2.3 Relationships
-<!-- {version: "0.30.0", sources: {"src/wicket/filing.py": "a48e76498e81", "src/wicket/manifest.py": "e2231f2e3bde"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/filing.py": "a48e76498e81", "src/wicket/manifest.py": "08d3bfe7a2c7"}} -->
 
 See frontmatter `relationships`.
 
@@ -363,7 +363,7 @@ See frontmatter `relationships`.
 ```
 
 ### §2.4 External surface
-<!-- {version: "0.30.0", sources: {"ontology/lexicon": "2fb2de687e32", "src/wicket/__main__.py": "21c287dc2dca", "src/wicket/admin/api.py": "e7daf8377c4f", "src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c", "surface.jsonl": "b530936f0179"}} -->
+<!-- {version: "0.31.0", sources: {"ontology/lexicon": "6b33d9ff83c8", "src/wicket/__main__.py": "c094a96ed8f6", "src/wicket/admin/api.py": "e7daf8377c4f", "src/wicket/root/api.py": "0376161fe14f", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c", "surface.jsonl": "b81c8e2af894"}} -->
 
 The frontmatter carries `library_exports`. The CLI verbs and the scripts are the `cli-verb` and `delivered-script` kinds of `WICKET-INVENTORY.md`, each value beside a member read from its home: `fn`, `status`, `kind` and `params` from the verb's row in `surface.jsonl`, the sentence from its lexicon node's `summary:`, and a script's first docstring line. Exit codes are no column: §3.5 states them once for every verb. No HTTP API, no MCP, no webhooks, no signals; the one web face is `wicket.admin serve`'s page on 127.0.0.1, which calls the other nouns' api functions.
 
@@ -376,7 +376,7 @@ The load-bearing detail:
 **`wicket report --bucket NAME` refuses `--mail-account`:** a bucket is a question about *every* account.
 
 ### §2.5 Internal contracts
-<!-- {version: "0.30.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/filing.py": "a48e76498e81", "src/wicket/lookup.py": "59f8f0728117", "src/wicket/manifest.py": "e2231f2e3bde", "src/wicket/message.py": "1ad703566c63", "src/wicket/pin": "891f8e8675a0", "src/wicket/records.py": "547f8f61118a", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c"}} -->
+<!-- {version: "0.31.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/filing.py": "a48e76498e81", "src/wicket/lookup.py": "59f8f0728117", "src/wicket/manifest.py": "08d3bfe7a2c7", "src/wicket/message.py": "1ad703566c63", "src/wicket/pin": "891f8e8675a0", "src/wicket/records.py": "547f8f61118a", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c"}} -->
 
 - **The manifest row** (`wicket.records.Row`). Producer: `catalog` (observation), `ingest` (settlement, and observation for a message catalog never saw); `fetch` writes only a link (a Gmail msgid onto a row ingest filed). Consumer: `report`, `reconcile` and `resolve` (with `pin`, through `wicket.lookup`). Outside wicket, as at 2026-12-21, as ADR-MAIL's touchpoints say: delphi's brief reads the shards; gantry's resolve, pin and search read the shards until gantry switches to `wicket resolve` and `wicket report --subjects`, and its search reads the `.eml` files after. Neither imports wicket (`docs/adr/ADR-MAIL.md`). This is the one cross-repo wire shape: renaming a row field breaks a sibling repo silently. A row the owner marks `excluded` (`"duplicate of <row id>"`) is a Gmail copy fetch never downloads, ingest skips and counts, and the report views skip; a catalog carries it forward.
 - **`message_key`** (`wicket.message`). The provider-neutral identity: a normalized RFC `Message-ID`, or `<provider>:<native-id>` when a message has none. Producer: all three writing verbs. This is what makes a Gmail-harvested message and an Outlook-exported message the *same* message. A row is keyed per Gmail message (`mailbox_key`): the first message with a Message-ID keeps the bare key, and a later, different message reusing it gets `<key>|gmail:<gmail id>`, so a reader must not assume one row per Message-ID.
@@ -405,7 +405,7 @@ The load-bearing detail:
 All five maps are optional, and **nothing in them is inferred** — an entry exists because the owner wrote it.
 
 ### §2.7 Flows
-<!-- {version: "0.30.0", sources: {"src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/catalog.py": "95b4442b0a5b", "src/wicket/root/lib/fetch.py": "f3a129c259cd", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c", "src/wicket/root/lib/staged.py": "7d805a422712"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/root/api.py": "0376161fe14f", "src/wicket/root/lib/catalog.py": "95b4442b0a5b", "src/wicket/root/lib/fetch.py": "f3a129c259cd", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c", "src/wicket/root/lib/staged.py": "7d805a422712"}} -->
 
 1. **catalog.** Resolve the account and its manifest → load credentials (prompt unless `--non-interactive`) → open the mailbox read-only → per year, in parallel workers each with its own IMAP connection, fetch headers and build rows → merge into the year shard: an observed message is added or updated; with `--delete`, a row the sweep proves gone is marked `deleted` (or dropped, if never downloaded), and without it catalog only adds and updates rows. **Idempotent**: re-running with nothing new changes nothing. **Failure**: a rejected app password exits non-zero and loudly — there is no silent fallback, because cron depends on the noise.
 
@@ -416,7 +416,7 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 4. **report --bucket.** Load the two domain maps → walk every account → fold each sender's domain → keep the rows whose folded domain routes to the named bucket → group by account. Read-only, no IMAP.
 
 ### §2.8 Seams
-<!-- {version: "0.30.0", sources: {"AGENTS.md": "dcdec292dfc9", "src/wicket/CLAUDE.md": "2559b3b51f2c", "src/wicket/__main__.py": "21c287dc2dca", "src/wicket/filing.py": "a48e76498e81", "src/wicket/provider.py": "2f11b65969b1"}} -->
+<!-- {version: "0.31.0", sources: {"AGENTS.md": "dcdec292dfc9", "src/wicket/CLAUDE.md": "deaecf19a607", "src/wicket/__main__.py": "c094a96ed8f6", "src/wicket/filing.py": "a48e76498e81", "src/wicket/provider.py": "2f11b65969b1"}} -->
 
 - **Provider seam.** Each provider's host, all-mail folder (or the folders a pass walks), native id, thread and labels items, search, id order, file name, staged name and required capability live in `wicket.provider` (`GMAIL`, `FASTMAIL`); `auth`, the workers and the api ask the provider and never test its name. An account's provider is where its `imap.json` links (`~/.config/gmail/` or `~/.config/fastmail/`); anything else is refused. Fastmail walks every folder but Trash, Spam and its four non-mail folders, one message per `EMAILID`, names a file by a lowercase digest of it, and takes no `--domains`, `--query` or `catalog --mailbox` until ADR 0001's compiler exists.
 - **Resolver seam (live).** `root/lib/ingest.py` takes `AccountFor` callables rather than reading config itself, so routing policy can change entirely in the api with no worker change. Recent example: the counterparty router was added as a second resolver argument to `route_threads` (`src/wicket/filing.py`) without touching the filing code.
@@ -447,7 +447,7 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 - **Backups are racecar's two cron jobs, and both ship off.** `snapshot` commits each folder its file names and `syncdata` copies from a named host; the owner turns them on. The mail tree is not in delphi's S3 corpus backup, and this machine has no Time Machine destination. Encryption (planned) is not a backup. Anything destructive should be preceded by an explicit copy.
 
 ### §2.11 Weirdness
-<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/api.py": "cfcaa35aaa7a"}} -->
+<!-- {version: "0.31.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/api.py": "0376161fe14f"}} -->
 
 **An empty mail root is an error, not an empty account.** Every other tool treats "directory missing" as "nothing here yet, let me create it". wicket refuses and exits 2. The tree is designed to live in an encrypted vault, and a *locked* vault is indistinguishable from an empty directory — writing there would leave your mail in plaintext underneath the mount point, invisible to the vault forever. Fail closed. A mail root missing its `accounts/` or `mappings/` folder is refused the same way.
 

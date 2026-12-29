@@ -33,6 +33,15 @@ ATTACHED: Rows = [
 ]
 
 
+# One day's rows around 2026-07-06T09:00Z, each with its received ``date``.
+DAY: Rows = [
+    ("eve", {"date": "2026-07-05T23:59:59+00:00"}),
+    ("dawn", {"date": "2026-07-06T00:00:00+00:00"}),
+    ("nine", {"date": "2026-07-06T09:00:00+00:00", "from": "x@example.com"}),
+    ("noon", {"date": "2026-07-06T12:00:00+00:00"}),
+]
+
+
 def _stored(  # pylint: disable=too-many-arguments
     mail: Path,
     account: str,
@@ -157,6 +166,42 @@ def _ids(out: str) -> list[str]:
             ["a"],
             id="19-a-tag-takes-a-single-quoted-phrase",
         ),
+        pytest.param(
+            ["--after", "2026-07-06T09:00:00Z"],
+            DAY,
+            ["nine", "noon"],
+            id="24-after-is-at-or-after",
+        ),
+        pytest.param(
+            ["--before", "2026-07-06T09:00:00Z"],
+            DAY,
+            ["dawn", "eve"],
+            id="25-before-is-strictly-before",
+        ),
+        pytest.param(
+            ["--after", "2026-07-06", "--before", "2026/07/07"],
+            DAY,
+            ["dawn", "nine", "noon"],
+            id="26-a-date-is-the-start-of-its-utc-day",
+        ),
+        pytest.param(
+            ["--after", "2026-07-06T14:30+05:30"],
+            DAY,
+            ["nine", "noon"],
+            id="27-an-offset-names-one-instant",
+        ),
+        pytest.param(
+            ["--from", "example.com", "--after", "2026-07-06T09:00Z"],
+            DAY,
+            ["nine"],
+            id="28-a-date-flag-ands-with-the-others",
+        ),
+        pytest.param(
+            ["--query", "before:2026-07-06 OR from:example.com"],
+            DAY,
+            ["eve", "nine"],
+            id="29-a-date-term-in-the-query",
+        ),
     ],
 )
 def test_filter_finds(  # pylint: disable=too-many-arguments
@@ -192,6 +237,10 @@ def test_filter_finds(  # pylint: disable=too-many-arguments
         ),
         pytest.param(["--query", "subject:"], id="20-bare-subject"),
         pytest.param(["--query", "attachment:."], id="20-bare-dot"),
+        pytest.param(["--after", "2026-07-06T09:00"], id="30-no-offset"),
+        pytest.param(["--query", "before:2026-07-06T09:00"], id="30-no-offset-query"),
+        pytest.param(["--before", "tomorrow"], id="31-no-date"),
+        pytest.param(["--after", ""], id="31-empty-date"),
     ],
 )
 @pytest.mark.usefixtures("mail")
@@ -285,3 +334,36 @@ def test_filter_from_python_reads_every_account_with_no_account(
         ("a", mine),
         ("b", work),
     ]
+
+
+def test_a_date_range_alone_is_a_search_and_reads_only_its_years(
+    mail: Path, run_cli: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--after`` or ``--before`` alone is a search, and a shard wholly outside the range
+    is never read: the 2025 shard for ``--after 2026-01-01``, the 2026 one for
+    ``--before 2026-01-01``."""
+    _stored(mail, ME, "new", 1, {})
+    old = mail / "accounts" / ME / "messages" / "2025" / "06" / f"{2:016x}.eml"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"Subject: s\n\nbody\n")
+    row = {"id": "old", "date": "2025-06-06T09:00:00+00:00", "downloaded": True}
+    shards = mail / "accounts" / ME / "manifest"
+    write_shard(
+        shard_path(shards, 2025), {"old": cast(Row, {**row, "stem": f"{2:016x}"})}
+    )
+    read: list[str] = []
+    real = Path.read_bytes
+
+    def reading(path: Path) -> bytes:
+        read.append(path.name)
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", reading)
+    for flag, ids, shard in (
+        ("--after", ["new"], "2026"),
+        ("--before", ["old"], "2025"),
+    ):
+        read.clear()
+        code, out, _ = run_cli(root.main, ["filter", flag, "2026-01-01", "--json"])
+        assert (code, _ids(out)) == (0, ids)
+        assert [name for name in read if name.endswith(".jsonl")] == [f"{shard}.jsonl"]

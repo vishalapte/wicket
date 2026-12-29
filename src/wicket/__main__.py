@@ -199,6 +199,8 @@ def _cmd_filter(args: argparse.Namespace) -> int:
         bcc=args.bcc,
         subject=args.subject,
         attachment=args.attachment,
+        after=args.after,
+        before=args.before,
     )
     return json_renderer.show(args, result, plaintext.print_filter)
 
@@ -541,7 +543,9 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
             "matches, newest first, one line each: date, from, subject. Read from every "
             "account's manifest (no IMAP). The search is --query (docs/SEARCH.md) and the "
             "field flags, each the shorthand for its tag (--from x is from:x): a flag "
-            "repeated is OR, different flags and --query are AND. Give at least one."
+            "repeated is OR, different flags and --query are AND. Give at least one; "
+            "--after or --before alone is a search. The date is the manifest's: the "
+            "time the message was received, in UTC."
         ),
     )
     p_filter.add_argument(
@@ -583,6 +587,16 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "extension (pdf or .pdf), one with an attachment of that type "
         "(attachment:pdf); repeatable.",
     )
+    for flag, what in (("--after", "at or after"), ("--before", "before")):
+        p_filter.add_argument(
+            flag,
+            default=None,
+            metavar="TIME",
+            help=f"Received {what} TIME ({flag[2:]}:TIME): an ISO 8601 date-time with "
+            "its offset (2026-12-29T09:00+05:30, or Z), or a date (2026-12-29 or "
+            "2026/12/29), the start of that day in UTC. A date-time with no offset "
+            "exits 2.",
+        )
     p_filter.set_defaults(func=_cmd_filter)
 
     p_resolve = sub.add_parser(

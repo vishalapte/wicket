@@ -368,3 +368,134 @@ def test_a_row_is_parsed_once_per_field(monkeypatch: pytest.MonkeyPatch) -> None
     row = _row(**{"from": "a@other.example", "to": "b@other.example"})
     assert row_test(parse_query(query, ALIASES))(row) is False
     assert len(calls) == 4
+
+
+# --- date terms: the row's ``date``, the UTC time the message was received ---------
+
+NINE = "2026-12-29T09:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    ("query", "date", "found"),
+    [
+        pytest.param(f"after:{NINE}", NINE, True, id="after-is-inclusive"),
+        pytest.param(
+            f"after:{NINE}", "2026-12-29T08:59:59+00:00", False, id="after-earlier"
+        ),
+        pytest.param(f"before:{NINE}", NINE, False, id="before-is-strict"),
+        pytest.param(
+            f"before:{NINE}", "2026-12-29T08:59:59+00:00", True, id="before-earlier"
+        ),
+        pytest.param("after:2026-12-29T09:00Z", NINE, True, id="z-is-utc"),
+        pytest.param(
+            "after:2026-12-29T14:30+05:30", NINE, True, id="an-offset-is-one-instant"
+        ),
+        pytest.param(
+            "after:2026-12-29T14:30:01+05:30", NINE, False, id="an-offset-a-second-on"
+        ),
+        pytest.param(
+            "after:2026-12-29",
+            "2026-12-29T00:00:00+00:00",
+            True,
+            id="a-date-is-0000-utc",
+        ),
+        pytest.param(
+            "after:2026/12/29", "2026-12-28T23:59:59+00:00", False, id="a-slash-date"
+        ),
+        pytest.param(
+            "after:2026-12-29 before:2026-12-30", NINE, True, id="one-day-holds-it"
+        ),
+        pytest.param(
+            "after:2026-12-29 before:2026-12-30",
+            "2026-12-30T00:00:00+00:00",
+            False,
+            id="one-day-ends-before-the-next",
+        ),
+        pytest.param("NOT after:2026-12-30", NINE, True, id="not-a-date"),
+        pytest.param("before:2026-12-30", None, False, id="no-date-is-neither"),
+    ],
+)
+def test_a_date_term_reads_the_row_date(
+    query: str, date: str | None, found: bool
+) -> None:
+    row = _row(date=date)
+    tree = parse_query(query, ALIASES)
+    assert row_test(tree)(row) is found
+    assert shard_lines(tree)(_line(row)) is None
+
+
+def test_a_date_term_keeps_every_line_and_other_terms_still_narrow() -> None:
+    """A date is no text: alone, or in an OR, step 2 keeps every line; ANDed with a text
+    term, only that term's lines."""
+    lines = b'{"from": "a@example.com"}\n{"from": "b@example.org"}\n'
+    second = lines.index(b"\n") + 1
+    assert shard_lines(parse_query("after:2026-01-01", ALIASES))(lines) is None
+    either = parse_query("after:2026-01-01 OR from:example.com", ALIASES)
+    assert shard_lines(either)(lines) is None
+    both = parse_query("after:2026-01-01 from:example.org", ALIASES)
+    assert shard_lines(both)(lines) == {second}
+
+
+@pytest.mark.parametrize(
+    ("query", "said"),
+    [
+        pytest.param("after:2026-12-29T09:00", "has no offset", id="no-offset"),
+        pytest.param(
+            "before:2026-12-29T09:00:00", "has no offset", id="no-offset-secs"
+        ),
+        pytest.param("after:", "names nothing", id="bare-after"),
+        pytest.param("after:yesterday", "is not a date", id="no-date"),
+        pytest.param("before:2026-13-01", "is not a date", id="no-such-month"),
+        pytest.param("after:2026-12/29", "is not a date", id="mixed-separators"),
+    ],
+)
+def test_a_date_term_the_grammar_refuses(query: str, said: str) -> None:
+    with pytest.raises(BadQuery, match=re.escape(said)):
+        parse_query(query, ALIASES)
+
+
+def test_the_date_flags_are_their_tags_and_a_range_alone_is_a_search() -> None:
+    """Each date flag is its tag, a date term on the row's ``date`` in the manifest's one
+    UTC form, and the two alone are a search."""
+    fields = {"after": ["2026-12-01"], "before": ["2026-12-02T05:30+05:30"]}
+    expected = search.Node(
+        "and",
+        (
+            search.Term("date", "after", "2026-12-01T00:00:00+00:00"),
+            search.Term("date", "before", "2026-12-02T00:00:00+00:00"),
+        ),
+    )
+    assert build_tree(None, fields, ALIASES) == expected
+    query = "after:2026-12-01 before:2026-12-02T05:30+05:30"
+    assert parse_query(query, ALIASES) == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "kept"),
+    [
+        pytest.param("after:2026-01-01", [2026, 2027], id="after-a-new-year"),
+        pytest.param("after:2025-12-31T23:59:59Z", [2025, 2026, 2027], id="after-late"),
+        pytest.param("before:2026-01-01", [2024, 2025], id="before-a-new-year"),
+        pytest.param(
+            "before:2026-01-01T00:00:01Z", [2024, 2025, 2026], id="before-a-second"
+        ),
+        pytest.param(
+            "after:2025-06-01 before:2025-07-01", [2025], id="a-range-in-one-year"
+        ),
+        pytest.param(
+            "after:2027-01-01 OR before:2025-01-01", [2024, 2027], id="or-is-any"
+        ),
+        pytest.param(
+            "from:example.com OR after:2027-01-01",
+            [2024, 2025, 2026, 2027],
+            id="or-with-another-term",
+        ),
+        pytest.param(
+            "NOT after:2026-01-01", [2024, 2025, 2026, 2027], id="not-reads-every-year"
+        ),
+    ],
+)
+def test_a_date_range_skips_the_years_outside_it(query: str, kept: list[int]) -> None:
+    """A shard holds one UTC year's rows, so a year wholly outside the range is not read."""
+    years = search.shard_years(parse_query(query, ALIASES))
+    assert [year for year in (2024, 2025, 2026, 2027) if years(year)] == kept

@@ -108,7 +108,8 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `filter`, ``wicket filter`` and ``report --subjects`` run: `build_tree` makes one
     tree of a query and the field flags, `parse_query` folds a query's domains through their alias
     group, `shard_lines` finds the lines of a shard's raw text that could match
-    (`manifest.scan_account` decodes only those), and
+    (`manifest.scan_account` decodes only those; a date term keeps every line),
+    `shard_years` the years whose shard could hold a date range's match (no other is read), and
     `row_test` matches a decoded row; `held` is the one home of "an account's stored
     messages that match a tree" (with `stems`, only those stems: mailjobs' filed window), and
     `manifest.row_file` finds each file (the one home of a row's file: its shard year,
