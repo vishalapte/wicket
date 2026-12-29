@@ -260,7 +260,7 @@ between them.
 ## §1. Map
 
 ### §1.1 Purpose
-<!-- {version: "0.31.0", sources: {"README.md": "b0c84f45c178", "pyproject.toml": "1d992906cd25", "src/wicket/admin/api.py": "e7daf8377c4f", "src/wicket/auth.py": "eb7878e0207f"}} -->
+<!-- {version: "0.31.0", sources: {"README.md": "90534e4abd9d", "pyproject.toml": "1d992906cd25", "src/wicket/admin/api.py": "e7daf8377c4f", "src/wicket/auth.py": "eb7878e0207f"}} -->
 
 wicket archives a mailbox to local `.eml` files, one per message filed by month and queryable offline, and exposes the result as a library so other tools can read your mail without re-implementing IMAP. It is **read-only on the mailbox by design**: `SELECT` is always read-only, and the tools can never send, flag, modify, or delete a message. The worst thing wicket can do to a mailbox is download from it.
 
@@ -438,7 +438,7 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 - **Rejected: symlinking bucket views into the account archives.** Attractive (one physical copy, browsable in Finder), and already the pattern delphi uses. Deferred because Cryptomator serves the vault over FUSE-T or WebDAV, which do not implement BSD file flags and where symlink support is backend-dependent — the view would be unreliable exactly where the data is going to live (`ADR-MAIL.md`).
 
 ### §2.10 Operational
-<!-- {version: "0.31.0", sources: {"Makefile": "17dada9faa71", "README.md": "b0c84f45c178", "pyproject.toml": "1d992906cd25", "racecar.mk": "f12e84b436cb", "src/wicket/cron/lib/jobs.py": "1b3b91647739", "src/wicket/log.py": "3997534cda2e"}} -->
+<!-- {version: "0.31.0", sources: {"Makefile": "17dada9faa71", "README.md": "90534e4abd9d", "pyproject.toml": "1d992906cd25", "racecar.mk": "f12e84b436cb", "src/wicket/cron/lib/jobs.py": "1b3b91647739", "src/wicket/log.py": "3997534cda2e"}} -->
 
 - **Install:** `curl -fsSL https://wicket.xcv.org/install.sh | sh` or `brew install vishalapte/tap/wicket`, both the release's `wicket-<os>-<arch>.tar.gz` (a relocatable CPython with wicket in it, built by `make dist`); from a checkout, `python3 -m venv .venv && pip install -e .` (Python 3.12+). `make install-dev` adds the dev tools, the pre-commit hooks and, on macOS, Lima (for `make test-install-linux`). No runtime system dependencies, no services.
 - **Gate:** `make check` (isort, black, pylint, pytest) plus `lint-imports`, which must report `Contracts: 1 kept, 0 broken.` The import-linter contract in `pyproject.toml` is the one statement of the layers, downward only; read them there.
@@ -514,7 +514,7 @@ Every refusal carries a `reason` code from `src/wicket/error-codes.jsonl`, the o
 | `[ALERT] Too many simultaneous connections` | Above Gmail's ~15-connection cap | Lower `--threads`. |
 
 ### §3.6 SDKs
-<!-- {version: "0.31.0", sources: {"README.md": "b0c84f45c178", "pyproject.toml": "1d992906cd25"}} -->
+<!-- {version: "0.31.0", sources: {"README.md": "90534e4abd9d", "pyproject.toml": "1d992906cd25"}} -->
 
 None — neither this library nor the upstream publishes one for this use. wicket *is* the client, and it depends on nothing but `imaplib` from the standard library, the admin page's optional extra aside. Consumers depend on wicket by git tag:
 

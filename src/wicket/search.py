@@ -14,7 +14,8 @@ query and the field flags.
 A line holding a row `row_test` keeps is always one `shard_lines` finds: each term's
 text is written the way the shard writes it (`json.dumps`, non-ASCII as ``\\uXXXX``),
 and every field a term reads is on the line. A date term (``after:``, ``before:``) has no
-text to look for, so step 2 keeps every line for it, as it does for ``NOT``.
+text to look for, nor has a local part pattern at any domain (``to:/RE/@*``,
+``to:dmarc*@*``), so step 2 keeps every line for each, as it does for ``NOT``.
 
 Pure stdlib over the alias map (`wicket.domains`), the row (`wicket.records`), the account
 (`wicket.manifest`) and the exclusion rule (`wicket.exclusions`).
@@ -65,17 +66,23 @@ class Term:
     `ADDRESS_FIELDS`, ``subject``, ``attachments`` or ``date``.
 
     ``kind`` is ``text`` (a plain word: ``value`` is text), ``address`` (an exact
-    address), ``domain`` (an address whose domain is ``value``), ``below`` (an
-    address whose domain is below ``value``, at any depth), ``subject`` (the subject
+    address), ``local`` (an address whose local part is ``value``, at any domain),
+    ``domain`` (an address whose domain is ``value``), ``below`` (an address whose
+    domain is below ``value``, at any depth), ``every`` (an address at any domain;
+    only with a ``pattern``), ``subject`` (the subject
     contains ``value``), ``has_attachment`` (the attachments list is not empty) or
     ``extension`` (an attachment's file name ends with ``.`` and ``value``), ``after``
     (the date is ``value`` or later) or ``before`` (the date is earlier than ``value``);
     a date ``value`` is a UTC time in the one form the manifest writes (`manifest.utc_date`).
+    ``pattern``, on a ``domain``, ``below`` or ``every`` term, is a regex the address's
+    local part must match whole, case ignored: ``/RE/@D``, or a local part holding ``*``
+    (``dmarc*@D``, each ``*`` as ``.*``); None for every other term.
     """
 
     field: str | None
     kind: str
     value: str
+    pattern: str | None = None
 
 
 @dataclass(frozen=True)
@@ -134,7 +141,8 @@ def build_tree(
     ``fields`` maps a tag (`TAGS` but ``has``) to its values: each is the shorthand for
     its tag, ``from: [x]`` for ``from:x``, and an ``attachment`` value of None for
     ``has:attachment``. A tag's values are joined by OR; the tags and the query by AND.
-    Each value is lower-cased here, as a query's words are. Raises `BadQuery` for an
+    Each value is lower-cased by `_term`, as a query's words are, but for a regex local
+    part, which is matched with case ignored. Raises `BadQuery` for an
     empty or blank value, a refused query, or no search at all.
     """
     parts: list[Query] = []
@@ -272,10 +280,10 @@ def _unit(tokens: list[Token], aliases: dict[str, str]) -> tuple[Query, list[Tok
 
 
 def _term(word: str, aliases: dict[str, str]) -> Query:
-    field, colon, value = word.partition(":")
-    tag, value = field.lower(), value.lower()
+    field, colon, given = word.partition(":")
+    tag, value = field.lower(), given.lower()
     if colon and tag in ADDRESS_FIELDS:
-        return _tagged(tag, value, aliases)
+        return _tagged(tag, given, aliases)
     if colon and tag in OTHER_TAGS:
         return _other(tag, value)
     if colon and tag in DATE_TAGS:
@@ -324,28 +332,69 @@ def _other(tag: str, value: str) -> Term:
     return Term("attachments", "extension", value)
 
 
-def _tagged(field: str, value: str, aliases: dict[str, str]) -> Query:
-    """``field:value``: an exact address, ``@domain`` (a bare domain means the same) or
-    ``@*.domain``; the domain is folded into its alias group."""
-    local, at, domain = value.rpartition("@")
+def _tagged(field: str, given: str, aliases: dict[str, str]) -> Query:
+    """``field:given``: an exact address, ``local@*`` (that local part at any domain),
+    ``@domain`` (a bare domain means the same), ``@*.domain``, or a local part with a
+    pattern, ``/RE/`` or one holding ``*`` (any run of characters, none included), ``@``
+    and one of ``domain``, ``*.domain`` and ``*``. ``given`` is as written: all of it but
+    a regex local part is lower-cased here. A domain is folded into its alias group;
+    ``*`` folds nothing."""
+    local, at, domain = given.rpartition("@")
     if not at:
-        domain = value
-    if local:
+        domain = given
+    pattern = _local_pattern(field, given, local)
+    if pattern is None:
+        local = local.lower()
+        if "*" in local:  # a wildcard: any run of characters, none included
+            pattern = "".join(".*" if c == "*" else re.escape(c) for c in local)
+    domain = domain.lower()
+    value = given.lower() if pattern is None else given
+    if local and not domain:
+        raise BadQuery(
+            f"{field}:{value} names no domain: {field}:{value}* is that local part at "
+            "every domain"
+        )
+    if local and domain == "*":
+        if pattern is None:
+            return Term(field, "local", local)
+        return Term(field, "every", "", pattern)
+    if local and pattern is None:
         if not DOMAIN_RE.match(domain):
             raise BadQuery(f"{field}:{value} is not an address")
-        return Term(field, "address", value)
+        return Term(field, "address", f"{local}@{domain}")
     below = domain.startswith("*.")
     name = domain[2:] if below else domain
     if not DOMAIN_RE.match(name):
-        raise BadQuery(f"{field}:{value} names no domain")
-    terms = [Term(field, "below" if below else "domain", name)]
+        if at or domain.startswith("*"):
+            raise BadQuery(f"{field}:{value} names no domain")
+        raise BadQuery(
+            f"{field}:{value} names no domain: {field}:{value}@* is the address "
+            f"{value} at every domain, and {value} with no tag is the text anywhere"
+        )
+    terms = [Term(field, "below" if below else "domain", name, pattern)]
     for member in _group(domain, aliases):
         terms.append(
-            Term(field, "below", member[2:])
+            Term(field, "below", member[2:], pattern)
             if member.startswith("*.")
-            else Term(field, "domain", member)
+            else Term(field, "domain", member, pattern)
         )
     return _any(terms)
+
+
+def _local_pattern(field: str, given: str, local: str) -> str | None:
+    """The regex of a local part written ``/RE/`` (at least one character between the
+    slashes), or None for a local part that is no regex. Raises `BadQuery` for ``//``
+    and for a regex Python's ``re`` refuses."""
+    if len(local) < 2 or not (local.startswith("/") and local.endswith("/")):
+        return None
+    pattern = local[1:-1]
+    if not pattern:
+        raise BadQuery(f"{field}:{given}: an empty // is no regex")
+    try:
+        re.compile(pattern, re.IGNORECASE)
+    except re.error as exc:
+        raise BadQuery(f"{field}:{given}: /{pattern}/ is not a regex: {exc}") from None
+    return pattern
 
 
 def _plain(word: str, aliases: dict[str, str]) -> Query:
@@ -423,10 +472,12 @@ def _any_of(found: list[set[int] | None]) -> set[int] | None:
 
 def _texts_of(tree: Query) -> list[str | bytes] | None:
     """The texts a line holding a term, or any term of an ``OR`` of terms, contains;
-    None for ``AND``, ``NOT`` and a date term, or an ``OR`` holding one. A text is a
-    ``str`` written as the shard writes it, or ``bytes`` matched as they are."""
+    None for ``AND``, ``NOT``, a date term and a pattern at any domain (``/RE/@*``),
+    or an ``OR`` holding one. A text is a ``str`` written as the shard writes it, or
+    ``bytes`` matched as they are."""
     if isinstance(tree, Term):
-        return None if tree.field == "date" else [_line_text(tree)]
+        text = _line_text(tree)
+        return None if text is None else [text]
     if tree.op != "or":
         return None
     texts: list[str | bytes] = []
@@ -459,11 +510,17 @@ def _patterns(texts: list[str | bytes]) -> list[re.Pattern[bytes]]:
     return patterns
 
 
-def _line_text(term: Term) -> str | bytes:
+def _line_text(term: Term) -> str | bytes | None:
     """The text a line holding this term must contain, before JSON escaping; for
-    ``has:attachment``, the raw bytes of a non-empty list (`HAS_ATTACHMENT`)."""
+    ``has:attachment``, the raw bytes of a non-empty list (`HAS_ATTACHMENT`). None for
+    a term no text finds: a date, and a local part pattern at any domain (a pattern term
+    with a domain is found by its domain's text, as a domain term is)."""
+    if term.field == "date" or term.kind == "every":
+        return None
     if term.kind == "has_attachment":
         return HAS_ATTACHMENT
+    if term.kind == "local":
+        return term.value + "@"
     if term.kind == "domain":
         return "@" + term.value
     if term.kind in ("below", "extension"):
@@ -543,6 +600,9 @@ class _Parsed:
 
 def _compile(tree: Query) -> Callable[[_Parsed], bool]:
     if isinstance(tree, Term):
+        if tree.pattern is not None:
+            local = re.compile(tree.pattern, re.IGNORECASE)
+            return lambda parsed: _pattern_matches(tree, local, parsed)
         return lambda parsed: _matches(tree, parsed)
     tests = [_compile(part) for part in tree.parts]
     if tree.op == "not":
@@ -563,10 +623,29 @@ def _matches(term: Term, parsed: _Parsed) -> bool:
     found = [a for f in fields for a in parsed.addresses(f)]
     if term.kind == "address":
         return term.value in found
-    domains = [a.rpartition("@")[2] for a in found]
+    if term.kind == "local":
+        return any(a.rpartition("@")[0] == term.value for a in found)
+    return any(_domain_matches(term, a.rpartition("@")[2]) for a in found)
+
+
+def _pattern_matches(term: Term, local: re.Pattern[str], parsed: _Parsed) -> bool:
+    """``/RE/@D`` or ``a*b@D`` on a row: one address of the term's field whose local part ``local``
+    matches whole and whose domain is the term's."""
+    fields = ADDRESS_FIELDS if term.field is None else (term.field,)
+    for address in (a for f in fields for a in parsed.addresses(f)):
+        name, _at, domain = address.rpartition("@")
+        if local.fullmatch(name) and _domain_matches(term, domain):
+            return True
+    return False
+
+
+def _domain_matches(term: Term, domain: str) -> bool:
+    """Whether ``domain`` is the term's: ``value`` itself, below it, or any (``every``)."""
+    if term.kind == "every":
+        return True
     if term.kind == "domain":
-        return term.value in domains
-    return any(d.endswith("." + term.value) for d in domains)
+        return domain == term.value
+    return domain.endswith("." + term.value)
 
 
 def _other_matches(term: Term, row: Row) -> bool:

@@ -389,7 +389,7 @@ is a search.
 | Flag | Meaning |
 |---|---|
 | `--query QUERY` | A search in the archive grammar: `"from:delta.com subject:invoice"`, `"has:attachment"`, `"a OR b"`, `"NOT x"`. |
-| `--from`, `--to`, `--cc`, `--bcc ADDRESS` | An exact address, a domain (`delta.com` or `@delta.com`) or `*.delta.com`, in that field. |
+| `--from`, `--to`, `--cc`, `--bcc ADDRESS` | An exact address, a domain (`delta.com` or `@delta.com`) or `*.delta.com`, in that field; `john@*`, that local part at any domain (in a local part, `*` is any run of characters: `dmarc*@*`); or `/REGEX/@delta.com`, `/REGEX/@*.delta.com` or `/REGEX/@*`, a local part the regex matches whole, case ignored (`--to '/dmarc(\+.*)?/@*'`). |
 | `--subject TEXT` | Text the subject contains, case ignored (`subject:TEXT`). |
 | `--attachment [EXT]` | With no value, a message with any attachment (`has:attachment`); with an extension, `pdf` or `.pdf`, an attachment of that type (`attachment:pdf`). |
 | `--after TIME`, `--before TIME` | Received at or after `TIME` (`after:TIME`), or before it (`before:TIME`): the manifest's `date`, in UTC. `TIME` is an ISO 8601 date-time with its offset (`2026-12-29T09:00+05:30`, or `Z`), or a date (`2026-12-29` or `2026/12/29`), the start of that day in UTC. A date-time with no offset exits 2. |

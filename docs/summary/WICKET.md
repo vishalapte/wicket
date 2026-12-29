@@ -28,7 +28,7 @@ packages, ADRs, delivered scripts — is in `WICKET-INVENTORY.md`, which
 `check_brief.py --apply` generates from the tree. No fact is stated in two of them.
 
 ## What it is, and who it is for
-<!-- {version: "0.31.0", sources: {"README.md": "b0c84f45c178", "pyproject.toml": "1d992906cd25", "src/wicket/admin": "0b48a71343a5", "src/wicket/auth.py": "eb7878e0207f"}} -->
+<!-- {version: "0.31.0", sources: {"README.md": "90534e4abd9d", "pyproject.toml": "1d992906cd25", "src/wicket/admin": "0b48a71343a5", "src/wicket/auth.py": "eb7878e0207f"}} -->
 
 wicket archives a personal mailbox to local `.eml` files, one file per message
 under its account by month, and keeps a queryable record of what it has seen and what it holds. The
@@ -183,7 +183,7 @@ account and the folder's recipients are not consulted, so naming the wrong one
 files the whole folder there; omit it to route.
 
 ### report — the views
-<!-- {version: "0.31.0", sources: {"docs/SEARCH.md": "4dfd2e684ee8", "src/wicket/root/api.py": "9af95adf5048", "src/wicket/root/lib/report.py": "74e3b7d62aed", "src/wicket/summary": "7b6fadf9726e"}} -->
+<!-- {version: "0.31.0", sources: {"docs/SEARCH.md": "eb7f9cf9af0a", "src/wicket/root/api.py": "9af95adf5048", "src/wicket/root/lib/report.py": "74e3b7d62aed", "src/wicket/summary": "7b6fadf9726e"}} -->
 
 **Why it exists.** Every question that does not need the network should not pay
 for it.

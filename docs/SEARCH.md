@@ -1,5 +1,5 @@
 ---
-summary: The grammar of a search over the archive's manifest (wicket filter, filter): terms, date terms, operators, alias folding, and the four steps.
+summary: The grammar of a search over the archive's manifest (wicket filter, filter): terms, local part wildcards and regexes, date terms, operators, alias folding, and the four steps.
 pnode: [../README.md]
 bearing: contract
 ---
@@ -30,10 +30,39 @@ A query is one or more terms.
   | value | matches an address in that field |
   |---|---|
   | `john@delta.com` | that exact address |
+  | `john@*` | whose local part is exactly `john`, at any domain |
+  | `jo*n@delta.com`, `jo*n@*.delta.com`, `jo*n@*` | whose local part `jo*n` matches, `*` being any run of characters, none included: at `delta.com`, below it, or at any domain |
+  | `*@delta.com`, `*@*` | any address at `delta.com` (the same as `@delta.com`); any address at all |
   | `@delta.com`, or `delta.com` | whose domain is exactly `delta.com` |
   | `@*.delta.com`, or `*.delta.com` | whose domain is below `delta.com`, at any depth |
+  | `/RE/@delta.com` | whose local part the regex `RE` matches whole, and whose domain is exactly `delta.com` |
+  | `/RE/@*.delta.com` | whose local part `RE` matches whole, and whose domain is below `delta.com` |
+  | `/RE/@*` | whose local part `RE` matches whole, at any domain |
 
-  A value whose domain is not a domain (`to:delta.com.`, `from:john`) is refused.
+  A value whose domain is not a domain (`to:delta.com.`, `from:john`) is refused;
+  `to:john@` and `to:john` are refused with `to:john@*`, the address at every domain,
+  named in the message (and, for `to:john`, `john` with no tag, the text anywhere). A bare
+  `*` after the `@` means any domain only with a local part: `john@*`, `jo*n@*`, `*@*`
+  and `/RE/@*`; `@*` and `*` alone are refused. An exact local part takes a domain or
+  `*`: `john@*.delta.com` is refused, and `john*@*.delta.com` is not. The part after the
+  `@` is never a regex: `x@/a/` is refused.
+- **A `*` in a local part** is a wildcard: any run of characters, none included, case
+  ignored, matched against the whole local part. So `dmarc*@*` finds `dmarc@`,
+  `dmarc+x@` and `dmarcreports@` at every domain, and `*dmarc@example.com` and
+  `a*b@example.com` work the same way. No other character is special (`?` and `[` are
+  text). A local part with no `*` is matched exactly. A `*` cannot name a literal `*`;
+  `/dmarc\*/@*` does.
+- **A regex local part** is a local part that starts and ends with `/` and has at least
+  one character between: the regex is what is between the first and the last `/`
+  (Python's `re`), matched against the whole local part (`re.fullmatch`) with case
+  ignored. So `--to '/dmarc(\+.*)?/@*'` finds `dmarc@` and `dmarc+anything@` at every
+  domain, and not `xdmarc@`. A `/` inside the regex is written `\/`, which `re` reads as
+  `/`. Any other local part is plain, as above. An empty `//`, and a regex `re`
+  refuses (`/[/@*`), are refused. The regex keeps its case (`\D` is not `\d`); the rest
+  of the value is lower-cased, as every term is.
+- In `--query`, a regex holding a space, `(`, `)` or `"` is quoted as a tag's phrase:
+  `to:"/dmarc(\+.*)?/@*"`, or `to:'/a"b/@*'` for one holding `"`. A regex holding both
+  quote kinds is given by its field flag (`--to`), which reads its value whole.
 - **`subject:V`** matches a row whose subject contains `V`, ignoring case, and nothing
   else: `subject:hyatt` does not find mail from `hyatt.com` with another subject.
 - **`has:attachment`** matches a row whose `attachments` list is not empty. Any other
@@ -93,7 +122,11 @@ other name of its group (folded by `domains.canonical_domain`):
 - A plain `delta.com` is `delta.com OR delta.org` (the text `delta.com` already finds
   every name below it); a plain `@delta.com` is `@delta.com OR @delta.org`, or an
   address below `delta.com` in any address field.
-- An exact address (`from:john@delta.com`, or a plain `john@delta.com`) is not folded.
+- An exact address (`from:john@delta.com`, or a plain `john@delta.com`) is not folded,
+  nor is `john@*`.
+- A local part pattern (`/RE/`, or one holding `*`) does not stop the fold:
+  `to:/dmarc/@delta.com` is `to:/dmarc/@delta.com OR to:/dmarc/@*.delta.com OR
+  to:/dmarc/@delta.org`, and `to:dmarc*@delta.com` the same. A `*` domain folds nothing.
 
 ## What is returned
 
@@ -112,10 +145,13 @@ newest first; under `--json` each is a `message` row
 2. Search each manifest shard as one block of text for the lines that could hold a
    match (`search.shard_lines`). Each term is looked for as the shard writes it
    (`json.dumps`: `"` and `\` escaped, non-ASCII as `\uXXXX`, either case):
-   `subject:V` as `V`, `attachment:EXT` as `.EXT`, and `has:attachment` as the raw
-   bytes `"attachments": ["`. `NOT` keeps every line. A date term cannot be found by its
-   text (a range is no string), so it keeps every line too, as `NOT` does, and step 3
-   tests it on the decoded row. No line is decoded here. A shard holds the rows of one
+   `subject:V` as `V`, `attachment:EXT` as `.EXT`, `john@*` as `john@`, and
+   `has:attachment` as the raw bytes `"attachments": ["`. A local part pattern (`/RE/`,
+   or one holding `*`) is no text: `/RE/@delta.com` and `dmarc*@delta.com` are looked
+   for as `@delta.com`, and `/RE/@*.delta.com` as `.delta.com`, as the domain tags are,
+   and `/RE/@*` and `dmarc*@*` keep every line. `NOT` keeps every line. A date
+   term cannot be found by its text (a range is no string), so it keeps every line too,
+   as `NOT` does, and step 3 tests it on the decoded row. No line is decoded here. A shard holds the rows of one
    UTC year (its file name), so a shard wholly outside a date range is not read at all
    (`search.shard_years`): `--after` a day ago reads only this year's shards.
 3. Decode the kept lines, match each row field by field (`search.row_test`), and drop

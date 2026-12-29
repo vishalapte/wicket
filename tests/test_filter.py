@@ -41,6 +41,14 @@ DAY: Rows = [
     ("noon", {"date": "2026-07-06T12:00:00+00:00"}),
 ]
 
+# Report mail to a local part, each at another domain (32-33).
+DMARC: Rows = [
+    ("plain", {"to": ["dmarc@example.com"]}),
+    ("tagged", {"to": ["dmarc+r@example.org"]}),
+    ("reports", {"to": ["dmarcreports@example.net"]}),
+    ("other", {"to": ["xdmarc@example.com"]}),
+]
+
 
 def _stored(  # pylint: disable=too-many-arguments
     mail: Path,
@@ -202,6 +210,30 @@ def _ids(out: str) -> list[str]:
             ["eve", "nine"],
             id="29-a-date-term-in-the-query",
         ),
+        pytest.param(
+            ["--to", r"/dmarc(\+.*)?/@*"],
+            DMARC,
+            ["plain", "tagged"],
+            id="32-a-regex-local-part-at-every-domain",
+        ),
+        pytest.param(
+            ["--query", r'to:"/dmarc(\+.*)?/@*"'],
+            DMARC,
+            ["plain", "tagged"],
+            id="32-a-regex-local-part-in-the-query",
+        ),
+        pytest.param(
+            ["--to", "dmarc*@*"],
+            DMARC,
+            ["plain", "reports", "tagged"],
+            id="33-a-wildcard-local-part",
+        ),
+        pytest.param(
+            ["--to", "dmarc@*"],
+            DMARC,
+            ["plain"],
+            id="33-an-exact-local-part-at-every-domain",
+        ),
     ],
 )
 def test_filter_finds(  # pylint: disable=too-many-arguments
@@ -241,6 +273,8 @@ def test_filter_finds(  # pylint: disable=too-many-arguments
         pytest.param(["--query", "before:2026-07-06T09:00"], id="30-no-offset-query"),
         pytest.param(["--before", "tomorrow"], id="31-no-date"),
         pytest.param(["--after", ""], id="31-empty-date"),
+        pytest.param(["--to", "/[/@*"], id="34-not-a-regex"),
+        pytest.param(["--to", "//@example.com"], id="34-an-empty-regex"),
     ],
 )
 @pytest.mark.usefixtures("mail")

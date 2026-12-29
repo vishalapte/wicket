@@ -278,6 +278,25 @@ def test_a_query_matches(query: str, row: Row, found: bool) -> None:
         pytest.param('subject:" "', "blank", id="blank-subject-phrase"),
         pytest.param("attachment:", "names nothing", id="bare-attachment"),
         pytest.param("attachment:.", "names nothing", id="bare-dot"),
+        pytest.param('to:"/[/@*"', "/[/ is not a regex", id="regex-refused-by-re"),
+        pytest.param("to://@example.com", "an empty // is no regex", id="empty-regex"),
+        pytest.param("to:x@/a/", "is not an address", id="no-regex-after-the-at"),
+        pytest.param("to:@*", "names no domain", id="bare-star-with-no-local"),
+        pytest.param("to:*", "names no domain", id="bare-star-alone"),
+        pytest.param(
+            "to:john@*.example.com", "is not an address", id="exact-local-below"
+        ),
+        pytest.param(
+            "to:dmarc@",
+            "to:dmarc@ names no domain: to:dmarc@* is that local part at every domain",
+            id="empty-domain-names-the-fix",
+        ),
+        pytest.param(
+            "to:dmarc",
+            "to:dmarc names no domain: to:dmarc@* is the address dmarc at every "
+            "domain, and dmarc with no tag is the text anywhere",
+            id="no-at-names-the-fix",
+        ),
     ],
 )
 def test_a_query_the_grammar_refuses(query: str, said: str) -> None:
@@ -499,3 +518,145 @@ def test_a_date_range_skips_the_years_outside_it(query: str, kept: list[int]) ->
     """A shard holds one UTC year's rows, so a year wholly outside the range is not read."""
     years = search.shard_years(parse_query(query, ALIASES))
     assert [year for year in (2024, 2025, 2026, 2027) if years(year)] == kept
+
+
+# --- a local part pattern: a `*` wildcard, or a regex between slashes ----------------
+
+OTHER_FIELD = {"to": "cc", "cc": "to", "from": "bcc", "bcc": "from"}
+
+
+@pytest.mark.parametrize(
+    ("query", "hits", "misses"),
+    [
+        pytest.param(
+            'to:"/dmarc(\\+.*)?/@*"',
+            [
+                "dmarc@example.com",
+                "dmarc+r@example.org",
+                "Reports <DMARC+X@Example.NET>",
+            ],
+            ["xdmarc@example.com", "dmarcx@example.com"],
+            id="regex-at-every-domain",
+        ),
+        pytest.param(
+            "to:/dmarc.*/@example.com",
+            ["dmarc+1@example.com"],
+            ["dmarc@notexample.com", "dmarc@mail.example.com"],
+            id="regex-at-a-domain",
+        ),
+        pytest.param(
+            "cc:/dmarc.*/@*.example.com",
+            ["dmarc@mail.example.com"],
+            ["dmarc@example.com"],
+            id="regex-below-a-domain",
+        ),
+        pytest.param(
+            r"from:/\D+/@example.com",
+            ["abc@example.com"],
+            ["a1@example.com"],
+            id="regex-keeps-its-case",
+        ),
+        pytest.param(
+            "bcc:/NO-?REPLY/@*",
+            ["noreply@example.com", "No-Reply@example.org"],
+            ["noreplyx@example.com"],
+            id="regex-case-ignored",
+        ),
+        pytest.param(
+            r"to:/a\/b/@example.com",
+            ["a/b@example.com"],
+            ["ab@example.com"],
+            id="regex-escaped-slash",
+        ),
+        pytest.param(
+            "to:/dmarc/@delta.com",
+            ["dmarc@delta.com", "dmarc@delta.org", "dmarc@mail.delta.com"],
+            ["dmarc@notdelta.com", "x@delta.com"],
+            id="regex-domain-folded",
+        ),
+        pytest.param(
+            "to:dmarc@*",
+            ["dmarc@example.com", "DMARC@example.org"],
+            ["dmarc+x@example.com", "xdmarc@example.com"],
+            id="exact-local-at-every-domain",
+        ),
+        pytest.param(
+            "to:dmarc*@*",
+            ["dmarc@example.com", "dmarc+x@example.org", "DMARCreports@example.net"],
+            ["xdmarc@example.com"],
+            id="wildcard-at-every-domain",
+        ),
+        pytest.param(
+            "to:*dmarc@example.com",
+            ["xdmarc@example.com", "dmarc@example.com"],
+            ["dmarcx@example.com", "xdmarc@example.org"],
+            id="wildcard-leading",
+        ),
+        pytest.param(
+            "to:a*b@example.com",
+            ["ab@example.com", "axxb@example.com"],
+            ["abc@example.com"],
+            id="wildcard-inside",
+        ),
+        pytest.param(
+            "to:a?b*@example.com",
+            ["a?bc@example.com"],
+            ["axbc@example.com"],
+            id="wildcard-only-star-is-special",
+        ),
+        pytest.param(
+            "to:dmarc*@delta.com",
+            ["dmarc1@delta.org"],
+            ["dmarc@notdelta.com"],
+            id="wildcard-domain-folded",
+        ),
+        pytest.param(
+            "to:*@example.com",
+            ["x@example.com"],
+            ["x@sub.example.com"],
+            id="star-local-at-a-domain",
+        ),
+        pytest.param("to:*@*", ["x@example.com"], [], id="star-at-star"),
+    ],
+)
+def test_a_local_part_pattern_matches(
+    query: str, hits: list[str], misses: list[str]
+) -> None:
+    """Each hit matches in the tag's field and not in another field; each miss matches
+    nowhere; step 2 keeps every hit's line."""
+    tag = query.partition(":")[0]
+    tree = parse_query(query, ALIASES)
+    test, lines = row_test(tree), shard_lines(tree)
+    for address in hits:
+        row = _row(**{tag: [address]})
+        assert test(row), address
+        assert lines(_line(row)) in (None, {0}), address
+        assert not test(_row(**{OTHER_FIELD[tag]: [address]})), address
+    for address in misses:
+        assert not test(_row(**{tag: [address]})), address
+
+
+def test_a_local_part_pattern_at_every_domain_keeps_every_line() -> None:
+    """A pattern at ``*`` is no text, so step 2 keeps every line; with a domain it is
+    looked for as that domain, and an exact local part at ``*`` as ``local@``."""
+    lines = b'{"to": ["dmarc@example.com"]}\n{"to": ["x@example.org"]}\n'
+    second = lines.index(b"\n") + 1
+    for query in ("to:/x/@*", "to:dmarc*@*"):
+        assert shard_lines(parse_query(query, ALIASES))(lines) is None, query
+    for query in ("to:/x/@example.org", "to:x*@example.org"):
+        assert shard_lines(parse_query(query, ALIASES))(lines) == {second}, query
+    assert shard_lines(parse_query("to:dmarc@*", ALIASES))(lines) == {0}
+
+
+def test_a_regex_is_one_term_from_a_flag_or_a_quoted_tag() -> None:
+    """A flag reads its value whole; in a query, a regex with ``(`` or a quote is a tag's
+    phrase."""
+    every = search.Term("to", "every", "", r"dmarc(\+.*)?")
+    regex = r"/dmarc(\+.*)?/@*"
+    assert build_tree(None, {"to": [regex]}, ALIASES) == every
+    assert parse_query(f'to:"{regex}"', ALIASES) == every
+    assert parse_query("to:'/a\"b/@*'", ALIASES) == search.Term(
+        "to", "every", "", 'a"b'
+    )
+    both = build_tree(None, {"to": ["/a\"'b/@*"]}, ALIASES)
+    assert both == search.Term("to", "every", "", "a\"'b")

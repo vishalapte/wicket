@@ -28,20 +28,30 @@ def add_search_flags(verb: argparse.ArgumentParser) -> None:
         'subject:invoice", "has:attachment", "attachment:pdf", "a OR b", "NOT x".',
     )
     for flag, dest, what in (
-        ("--from", "from_", "A sender address, domain or *.domain (from:)"),
-        ("--to", "to", "A to address, domain or *.domain (to:)"),
-        ("--cc", "cc", "A cc address, domain or *.domain (cc:)"),
-        ("--bcc", "bcc", "A bcc address, domain or *.domain (bcc:)"),
-        ("--subject", "subject", "Text the subject contains, case ignored (subject:)"),
+        ("--from", "from_", "A sender"),
+        ("--to", "to", "A to"),
+        ("--cc", "cc", "A cc"),
+        ("--bcc", "bcc", "A bcc"),
     ):
         verb.add_argument(
             flag,
             dest=dest,
             action="append",
             default=None,
-            metavar="TEXT" if dest == "subject" else "ADDRESS",
-            help=f"{what}; repeatable.",
+            metavar="ADDRESS",
+            help=f"{what} address, domain or *.domain ({flag[2:]}:). After the @, * "
+            "is any domain (dmarc@*); in the local part, * is any run of characters "
+            "(dmarc*@*, *@* any address). /REGEX/@DOMAIN is an address whose local "
+            "part REGEX matches whole, case ignored, at DOMAIN, *.DOMAIN or * "
+            "(/dmarc(\\+.*)?/@*); repeatable.",
         )
+    verb.add_argument(
+        "--subject",
+        action="append",
+        default=None,
+        metavar="TEXT",
+        help="Text the subject contains, case ignored (subject:); repeatable.",
+    )
     verb.add_argument(
         "--attachment",
         action="append",
