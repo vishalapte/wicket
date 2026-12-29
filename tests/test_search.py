@@ -636,12 +636,15 @@ def test_a_local_part_pattern_matches(
         assert not test(_row(**{tag: [address]})), address
 
 
-def test_a_local_part_pattern_at_every_domain_keeps_every_line() -> None:
-    """A pattern at ``*`` is no text, so step 2 keeps every line; with a domain it is
-    looked for as that domain, and an exact local part at ``*`` as ``local@``."""
+def test_a_star_local_part_at_every_domain_is_looked_for_by_its_longest_run() -> None:
+    """``x*y@*`` is looked for as its longest run between ``*``s; a regex at ``*`` and a
+    local part of ``*`` alone are no text, so step 2 keeps every line; with a domain a
+    pattern is its domain's text, and an exact local part at ``*`` is ``local@``."""
     lines = b'{"to": ["dmarc@example.com"]}\n{"to": ["x@example.org"]}\n'
     second = lines.index(b"\n") + 1
-    for query in ("to:/x/@*", "to:dmarc*@*"):
+    for query in ("to:dmarc*@*", "to:DMARC*@*", "to:*mar*@*", "to:d*marc*x@*"):
+        assert shard_lines(parse_query(query, ALIASES))(lines) == {0}, query
+    for query in ("to:/x/@*", "to:/dmarc/@*", "to:*@*", "to:**@*"):
         assert shard_lines(parse_query(query, ALIASES))(lines) is None, query
     for query in ("to:/x/@example.org", "to:x*@example.org"):
         assert shard_lines(parse_query(query, ALIASES))(lines) == {second}, query

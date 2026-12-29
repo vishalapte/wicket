@@ -148,8 +148,9 @@ newest first; under `--json` each is a `message` row
    `subject:V` as `V`, `attachment:EXT` as `.EXT`, `john@*` as `john@`, and
    `has:attachment` as the raw bytes `"attachments": ["`. A local part pattern (`/RE/`,
    or one holding `*`) is no text: `/RE/@delta.com` and `dmarc*@delta.com` are looked
-   for as `@delta.com`, and `/RE/@*.delta.com` as `.delta.com`, as the domain tags are,
-   and `/RE/@*` and `dmarc*@*` keep every line. `NOT` keeps every line. A date
+   for as `@delta.com`, and `/RE/@*.delta.com` as `.delta.com`, as the domain tags are;
+   `dmarc*@*` is looked for as its longest run between `*`s, `dmarc`, and `/RE/@*` and
+   `*@*` keep every line. `NOT` keeps every line. A date
    term cannot be found by its text (a range is no string), so it keeps every line too,
    as `NOT` does, and step 3 tests it on the decoded row. No line is decoded here. A shard holds the rows of one
    UTC year (its file name), so a shard wholly outside a date range is not read at all

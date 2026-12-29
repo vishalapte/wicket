@@ -14,8 +14,9 @@ query and the field flags.
 A line holding a row `row_test` keeps is always one `shard_lines` finds: each term's
 text is written the way the shard writes it (`json.dumps`, non-ASCII as ``\\uXXXX``),
 and every field a term reads is on the line. A date term (``after:``, ``before:``) has no
-text to look for, nor has a local part pattern at any domain (``to:/RE/@*``,
-``to:dmarc*@*``), so step 2 keeps every line for each, as it does for ``NOT``.
+text to look for, nor has a regex local part at any domain (``to:/RE/@*``) or a local
+part of ``*`` alone (``to:*@*``), so step 2 keeps every line for each, as it does for
+``NOT``; ``to:dmarc*@*`` is looked for by its longest run between ``*``s, ``dmarc``.
 
 Pure stdlib over the alias map (`wicket.domains`), the row (`wicket.records`), the account
 (`wicket.manifest`) and the exclusion rule (`wicket.exclusions`).
@@ -69,7 +70,9 @@ class Term:
     address), ``local`` (an address whose local part is ``value``, at any domain),
     ``domain`` (an address whose domain is ``value``), ``below`` (an address whose
     domain is below ``value``, at any depth), ``every`` (an address at any domain;
-    only with a ``pattern``), ``subject`` (the subject
+    only with a ``pattern``; ``value`` is the longest run of the local part between
+    ``*``s, the text step 2 looks for, or ``""`` for ``/RE/`` and a local part of ``*``
+    alone), ``subject`` (the subject
     contains ``value``), ``has_attachment`` (the attachments list is not empty) or
     ``extension`` (an attachment's file name ends with ``.`` and ``value``), ``after``
     (the date is ``value`` or later) or ``before`` (the date is earlier than ``value``);
@@ -343,10 +346,12 @@ def _tagged(field: str, given: str, aliases: dict[str, str]) -> Query:
     if not at:
         domain = given
     pattern = _local_pattern(field, given, local)
+    literal = ""  # the longest run between ``*``s: an every term's text (`_line_text`)
     if pattern is None:
         local = local.lower()
         if "*" in local:  # a wildcard: any run of characters, none included
             pattern = "".join(".*" if c == "*" else re.escape(c) for c in local)
+            literal = max(local.split("*"), key=len)
     domain = domain.lower()
     value = given.lower() if pattern is None else given
     if local and not domain:
@@ -357,7 +362,7 @@ def _tagged(field: str, given: str, aliases: dict[str, str]) -> Query:
     if local and domain == "*":
         if pattern is None:
             return Term(field, "local", local)
-        return Term(field, "every", "", pattern)
+        return Term(field, "every", literal, pattern)
     if local and pattern is None:
         if not DOMAIN_RE.match(domain):
             raise BadQuery(f"{field}:{value} is not an address")
@@ -472,9 +477,9 @@ def _any_of(found: list[set[int] | None]) -> set[int] | None:
 
 def _texts_of(tree: Query) -> list[str | bytes] | None:
     """The texts a line holding a term, or any term of an ``OR`` of terms, contains;
-    None for ``AND``, ``NOT``, a date term and a pattern at any domain (``/RE/@*``),
-    or an ``OR`` holding one. A text is a ``str`` written as the shard writes it, or
-    ``bytes`` matched as they are."""
+    None for ``AND``, ``NOT``, a date term and a pattern at any domain with no literal
+    run (``/RE/@*``, ``*@*``), or an ``OR`` holding one. A text is a ``str`` written as
+    the shard writes it, or ``bytes`` matched as they are."""
     if isinstance(tree, Term):
         text = _line_text(tree)
         return None if text is None else [text]
@@ -513,9 +518,10 @@ def _patterns(texts: list[str | bytes]) -> list[re.Pattern[bytes]]:
 def _line_text(term: Term) -> str | bytes | None:
     """The text a line holding this term must contain, before JSON escaping; for
     ``has:attachment``, the raw bytes of a non-empty list (`HAS_ATTACHMENT`). None for
-    a term no text finds: a date, and a local part pattern at any domain (a pattern term
-    with a domain is found by its domain's text, as a domain term is)."""
-    if term.field == "date" or term.kind == "every":
+    a term no text finds: a date, and a local part pattern at any domain with no literal
+    run (``/RE/@*``, ``*@*``); ``dmarc*@*`` is found by its run, ``dmarc``, and a pattern
+    term with a domain by its domain's text, as a domain term is."""
+    if term.field == "date" or (term.kind == "every" and not term.value):
         return None
     if term.kind == "has_attachment":
         return HAS_ATTACHMENT
