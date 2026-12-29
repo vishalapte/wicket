@@ -10,6 +10,21 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.31.0 - 2026-12-29
+
+### Added
+
+- feat(ontology): declare the mail maps and define their types by RFCs (`1bdc3f4`)
+
+### Changed
+
+- chore(racecar): sync to racecar v0.213.0-4-gc7fdfec6 (`de8df3e`)
+- refactor(account)!: read the accounts and mappings folders, drop store (`81e1136`)
+
+### Documentation
+
+- docs(summary): say what the ontology declares and how the maps match (`21f3425`)
+
 ## 0.30.0 - 2026-12-28
 
 ### Added
