@@ -1,5 +1,5 @@
 """``wicket pin``: set, clear and check the user-immutable flag on a stored file, keeping
-its other flags, by the resolve rule. Every file is on a scratch store under tmp_path,
+its other flags, by the resolve rule. Every file is on a scratch account under tmp_path,
 and the `unlock` teardown clears every flag a test leaves, so tmp_path can be removed.
 """
 
@@ -27,7 +27,7 @@ pytestmark = [
 
 @pytest.fixture(name="mail")
 def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A scratch mail root with one store."""
+    """A scratch mail root with one account."""
     return mail_root(tmp_path, monkeypatch, ME)
 
 

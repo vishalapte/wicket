@@ -1,4 +1,4 @@
-"""``--apply``: alias, store, exclude, account and mailjobs write the owner's maps and
+"""``--apply``: alias, account routes, exclude, account and mailjobs write the owner's maps and
 config, mailjobs run starts its handlers, and cron install and init write the crontab and
 an account's folders, only when asked.
 
@@ -27,12 +27,12 @@ from tests.conftest import stored
 from wicket import __main__ as root_cli
 from wicket import env
 from wicket.account import __main__ as account_cli
+from wicket.account.routes import __main__ as routes_cli
 from wicket.alias import __main__ as alias_cli
 from wicket.cron import __main__ as cron_cli
 from wicket.cron.lib import crontab
 from wicket.exclude import __main__ as exclude_cli
 from wicket.mailjobs import __main__ as mailjobs_cli
-from wicket.store import __main__ as store_cli
 
 Run = Callable[..., tuple[int, str, str]]
 ME = "you@gmail.com"
@@ -61,13 +61,13 @@ CASES = {
         ["update", "--primary", "delta.com", "--add", "delta.net"],
     ),
     "alias delete": (alias_cli.main, ["delete", "--primary", "delta.com"]),
-    "store create": (
-        store_cli.main,
-        ["create", "--store", "travel", "--from", "ba.com"],
+    "account routes create": (
+        routes_cli.main,
+        ["create", "--mail-account", "travel", "--from", "ba.com"],
     ),
-    "store delete": (
-        store_cli.main,
-        ["delete", "--store", "travel", "--from", "aa.com"],
+    "account routes delete": (
+        routes_cli.main,
+        ["delete", "--mail-account", "travel", "--from", "aa.com"],
     ),
     "exclude create": (exclude_cli.main, ["create", "--list", "new.example.org"]),
     "exclude delete": (exclude_cli.main, ["delete", "--list", "old.example.org"]),
@@ -75,7 +75,10 @@ CASES = {
         account_cli.main,
         ["create", "new@gmail.com", "--config", "GMAIL"],
     ),
-    "account delete": (account_cli.main, ["delete", ME]),
+    "account delete": (
+        account_cli.main,
+        ["delete", "travel"],
+    ),  # its data folder is empty
     "mailjobs run": (mailjobs_cli.main, ["run", "--last", "2d"]),
     "cron install": (cron_cli.main, ["install"]),
     "cron set": (cron_cli.main, ["set", "summary", "--schedule", "45 * * * *"]),
@@ -87,13 +90,14 @@ CASES = {
 @pytest.fixture(name="home")
 def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A scratch mail root with all four maps, one account whose imap.json links Gmail and
-    whose store holds a receipt filed now, and the mailjobs settings.json listing
+    whose data folder holds a receipt filed now, and the mailjobs settings.json listing
     ``oldapp``, whose one row matches the receipt and whose handler writes ``started``
     beside itself. The crontab is ``crontab.txt`` in ``home``, one cron job is switched
     on, and ``init@gmail.com`` has its password saved and no link yet."""
     mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
-    (mail / "travel").mkdir()
+    (mail / "accounts" / ME).mkdir(parents=True)
+    (mail / "mappings").mkdir(exist_ok=True)
+    (mail / "accounts" / "travel").mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     gmail = tmp_path / "gmail" / ME
@@ -108,7 +112,7 @@ def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "excluded-lists.json": {"*": ["old.example.org"]},
     }
     for name, mapping in maps.items():
-        (mail / name).write_text(json.dumps(mapping), encoding="utf-8")
+        (mail / "mappings" / name).write_text(json.dumps(mapping), encoding="utf-8")
     stored(mail, ME, "m1", stem="1" * 16, subject="receipt")
     app = tmp_path / "oldapp"
     app.mkdir()
@@ -214,11 +218,11 @@ def test_apply_and_dry_run_together_exit_2_and_write_nothing(
 def test_a_dry_run_delete_of_a_real_imap_json_keeps_it_and_renames_nothing(
     home: Path, run_cli: Run
 ) -> None:
-    link = home / "wicket" / "accounts" / ME / "imap.json"
-    link.unlink()
-    link.write_text("{}", encoding="utf-8")
+    real = home / "wicket" / "accounts" / "other@x.com" / "imap.json"
+    real.parent.mkdir()
+    real.write_text("{}", encoding="utf-8")
     before = _snapshot(home)
-    code, out, err = run_cli(account_cli.main, ["delete", ME])
+    code, out, err = run_cli(account_cli.main, ["delete", "other@x.com"])
     assert (code, out, err) == (0, DRY_RUN_LINE, "")
     assert _snapshot(home) == before
 
@@ -228,7 +232,7 @@ def test_a_dry_run_still_refuses_what_the_write_would_refuse(
 ) -> None:
     before = _snapshot(home)
     code, out, err = run_cli(
-        store_cli.main, ["create", "--store", ME, "--from", "aa.com"]
+        routes_cli.main, ["create", "--mail-account", ME, "--from", "aa.com"]
     )
     assert (code, out) == (2, "")
     assert err

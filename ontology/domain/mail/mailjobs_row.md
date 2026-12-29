@@ -14,7 +14,7 @@ started with a [`handler_input`](handler_input.md) on stdin for the messages fil
 of the `mailjobs.json` that holds the row; its real path must be inside its package's `path`.
 `included-mail-accounts` and `excluded-mail-accounts` hold account patterns (a `*` matches any
 run of characters, case ignored) that narrow the package's and `settings.json`'s lists
-(docs/MAILJOBS.md, "Which stores a row reads"): a row reads only what every level includes and
+(docs/MAILJOBS.md, "Which accounts a row reads"): a row reads only what every level includes and
 no level excludes.
 
 Any other field is the app's own: wicket passes it through in `handler_input.row` and does

@@ -12,8 +12,8 @@ from collections.abc import Callable
 from wicket.env import (
     account_folders,
     require_mail_root,
+    resolve_manifest_dir,
     resolve_messages_dir,
-    resolve_store_dir,
     resolve_summary_path,
 )
 from wicket.errors import refusals, refusing
@@ -26,8 +26,8 @@ from .lib.results import RefreshRow, RefreshSummary
 @refusals
 def refresh_summary() -> RefreshSummary:
     """Rewrite each account's summary.txt whole, from its manifest and messages/: the
-    counts, and the newest message file. An account with no store gets none, since no
-    verb creates a store; refuses when the mail root is absent (a locked vault)."""
+    counts, and the newest message file. An account with no data folder gets none (none is
+    created); refuses when the mail root is absent (a locked vault)."""
     rows: list[RefreshRow] = []
     with refusing():
         require_mail_root()
@@ -39,7 +39,7 @@ def refresh_summary() -> RefreshSummary:
                 )
                 continue
             counts = report_lib.account_counts(
-                resolve_store_dir(folder.name), account_excluded(folder.name)
+                resolve_manifest_dir(folder.name), account_excluded(folder.name)
             )
             last = report_lib.last_download(resolve_messages_dir(folder.name))
             report_lib.write_summary(path, counts, last)

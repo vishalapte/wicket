@@ -87,8 +87,8 @@ other name of its group (folded by `domains.canonical_domain`):
 Only stored messages: downloaded, not excluded (`exclusions.is_excluded`: the row
 is marked `excluded`, its list is in `excluded-lists.json`, or its sender is in
 `excluded-senders.json`), and with a file on disk under `messages/<the year of its
-manifest shard>/MM/`. `filter` yields `(row, path)` pairs (`search.QuerySet`), store by
-store, from the store `account` names, else from every store. `wicket filter` orders them
+manifest shard>/MM/`. `filter` yields `(row, path)` pairs (`search.QuerySet`), account by
+account, from the account `account` names, else from every account. `wicket filter` orders them
 newest first; under `--json` each is a `message` row
 ([`../ontology/domain/mail/message.md`](../ontology/domain/mail/message.md)).
 

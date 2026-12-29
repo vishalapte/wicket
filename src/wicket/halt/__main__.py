@@ -84,7 +84,7 @@ def _which(verb: argparse.ArgumentParser) -> None:
     which.add_argument(
         "--mail-account",
         help=(
-            "The account (a mailbox) whose store the verb reads or writes; "
+            "The account whose mail the verb reads or writes; "
             "`+tag` aliases (you+x@...) are normalized."
         ),
     )

@@ -30,7 +30,7 @@ class CatalogOptions:
     not part of the request. ``mailbox`` None is the provider's all-mail folder.
     """
 
-    store_dir: Path | None = None
+    manifest_dir: Path | None = None
     state_dir: Path | None = None
     mailbox: str | None = None
     years: list[int] | None = None
@@ -90,7 +90,7 @@ class IngestOptions:
     the worker treats them alike), such as an Outlook / Apple Mail drag-export. With
     ``dry_run`` the worker parses and reports what it would do but writes nothing
     and trashes nothing. ``to_trash`` moves the source files of messages that are durably
-    archived to the Trash; an unrouted message keeps its file unless a store
+    archived to the Trash; an unrouted message keeps its file unless an account
     already holds it.
 
     ``tags`` (the ``--tag`` flag) are recorded as each new row's ``labels``, only on

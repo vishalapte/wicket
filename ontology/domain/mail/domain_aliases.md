@@ -7,7 +7,7 @@ bearing: contract
 
 # domain_aliases
 
-`<mail-root>/domain-aliases.json` (`domains.domain_aliases_path`; `$WICKET_DOMAIN_ALIASES`
+`<mail-root>/mappings/domain-aliases.json` (`domains.domain_aliases_path`; `$WICKET_DOMAIN_ALIASES`
 names another file), written by the owner or `python -m wicket.alias`. It answers *what is
 this domain called?*: each key is a primary [`domain`](domain.md), and its value the domains
 folded onto it, each a [`domain_or_wildcard`](domain_or_wildcard.md)

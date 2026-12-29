@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from wicket.manifest import load_store, message_files
+from wicket.manifest import load_account, message_files
 from wicket.provider import GMAIL
 from wicket.root.lib import ingest
 from wicket.root.lib.ingest import Target, ingest_folder
@@ -48,8 +48,8 @@ def _stage(staging: Path) -> None:
 
 def _target(root: Path) -> Target:
     return Target(
-        store_dir=root / ME / "manifest",
-        messages_dir=root / ME / "messages",
+        manifest_dir=root / "accounts" / ME / "manifest",
+        messages_dir=root / "accounts" / ME / "messages",
         account=ME,
     )
 
@@ -60,11 +60,11 @@ def _kill_second_batch(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     real = ingest._write_rows
     calls: list[int] = []
 
-    def write_rows(store_dir: Path, *layers: dict[int, dict[str, object]]) -> None:
+    def write_rows(manifest_dir: Path, *layers: dict[int, dict[str, object]]) -> None:
         calls.append(sum(len(rows) for layer in layers for rows in layer.values()))
         if len(calls) == 2:
             raise KeyboardInterrupt  # the run is killed
-        real(store_dir, *layers)  # type: ignore[arg-type]
+        real(manifest_dir, *layers)  # type: ignore[arg-type]
 
     monkeypatch.setattr(ingest, "_write_rows", write_rows)
     return calls
@@ -72,7 +72,7 @@ def _kill_second_batch(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 def _filed(target: Target) -> tuple[int, int]:
     """How many files are in ``messages/``, and how many rows are downloaded."""
-    rows = load_store(target.store_dir)
+    rows = load_account(target.manifest_dir)
     return len(message_files(target.messages_dir)), sum(
         bool(r.get("downloaded")) for r in rows.values()
     )
@@ -122,7 +122,7 @@ def test_src_killed_between_batches_keeps_the_finished_batch_and_a_rerun_files_t
 def test_staged_killed_between_batches_keeps_the_finished_batch_and_a_rerun_files_the_rest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    staging, target = tmp_path / ME / "staging", _target(tmp_path)
+    staging, target = tmp_path / "accounts" / ME / "staging", _target(tmp_path)
     _stage(staging)
     run = {"target": target, "staging_dir": staging, "duplicates_dir": tmp_path / "dup"}
     _kill_second_batch(monkeypatch)

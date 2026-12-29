@@ -11,7 +11,7 @@ from typing import Literal, TypedDict
 
 class RefreshRow(TypedDict):
     """One account ``summary refresh`` reached: the summary.txt it wrote, or None when
-    the account has no store under the mail root (none is created)."""
+    the account has no data folder under the mail root (none is created)."""
 
     object: Literal["summary"]
     account: str

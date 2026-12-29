@@ -1,6 +1,8 @@
 """account: a namespace only; import ``api`` or ``lib``, no re-exports.
 
-An account is a folder, ``~/.config/wicket/accounts/<name>/``, holding an ``imap.json``
-link to its credential file: made by hand with ``mkdir`` and ``ln -s`` or by this noun.
-``fetch`` and ``catalog`` resolve it; ``halt --all`` reads the same folders.
+An account has two folders of one name: its config folder,
+``~/.config/wicket/accounts/<name>/``, holding an ``imap.json`` link to its credential
+file (a mailbox has one, a bucket none), and its data folder,
+``<mail-root>/accounts/<name>/``. This noun makes, lists and deletes both; ``routes``
+under it edits which account mail goes to.
 """

@@ -10,36 +10,37 @@ Personal mail tooling, no runtime dependencies (stdlib only). The root verbs: tw
 read a mailbox over **IMAP with an app password** (no OAuth, no provider cloud
 project); the others never touch a mailbox at all. The nouns, each its own module:
 three edit the four maps the nouns write, one operates the HALT, one an account's
-folder, one rewrites each store's summary.txt, and one pins a stored file:
+two folders, one rewrites each account's summary.txt, and one pins a stored file:
 
 - **`wicket catalog`**: observe the mailbox (headers only, never bodies) into
   a year-sharded manifest, recording what exists.
-- **`wicket fetch`**: get full `.eml` for matching messages into the store's
+- **`wicket fetch`**: get full `.eml` for matching messages into the account's
   `staging/`. It files nothing.
 - **`wicket report`**: read-only summaries over the manifest (top senders, all
-  addresses ever seen, a bucket across every store, each kept file's subject); no
+  addresses ever seen, a bucket across every account, each kept file's subject); no
   IMAP, no credentials.
 - **`wicket ingest`**: the only verb that files. `--staged` files what fetch got;
   `--src` files local `.eml` (a folder, such as a desktop-client drag-export, or a
-  single message), routing each thread to the store it belongs to, for a mailbox
+  single message), routing each thread to the account it belongs to, for a mailbox
   IMAP cannot reach. Each message is written once to
-  `<store>/messages/YYYY/MM/<stem>.eml`. Additive: an archived message is never
+  `<account>/messages/YYYY/MM/<stem>.eml`. Additive: an archived message is never
   deleted.
 - **`wicket filter`**: the stored messages a search matches (`--query`, `--from`,
   `--to`, `--cc`, `--bcc`, `--subject`, `--attachment`; `docs/SEARCH.md`), newest
-  first, one line each; every store unless `--mail-account` names some; no IMAP.
+  first, one line each; every account unless `--mail-account` names some; no IMAP.
 - **`wicket resolve ID...`**: each Message-ID's normalized form and its stored file,
-  from every store's manifest (`wicket.lookup`); no IMAP.
+  from every account's manifest (`wicket.lookup`); no IMAP.
 - **`python -m wicket.alias <list|create|update|delete>`**: edit
   `domain-aliases.json`, which domains are really another; no IMAP.
-- **`python -m wicket.store <list|create|delete>`**: edit which store mail goes
-  to, a sender domain (`--from`, `domain-routes.json`) or one of your addresses
-  (`--to`, `account-aliases.json`); no IMAP.
 - **`python -m wicket.exclude <list|create|delete>`**: edit
   `excluded-lists.json`, the mailing lists never fetched or filed; no IMAP.
 - **`python -m wicket.account <list|create|delete>`**: list, create or delete an
-  account's folder in `~/.config/wicket/accounts` (it holds an `imap.json` link);
-  no IMAP.
+  account: its config folder in `~/.config/wicket/accounts` (it holds an `imap.json`
+  link; a bucket has none) and its data folder in `<mail-root>/accounts/`; `delete`
+  refuses an account whose data folder holds anything; no IMAP.
+- **`python -m wicket.account.routes <list|create|delete>`**: edit which account mail
+  goes to, a sender domain (`--from`, `domain-routes.json`) or one of your addresses
+  (`--to`, `account-aliases.json`); no IMAP.
 - **`python -m wicket.halt <list|set|clear>`**: list, set or clear an account's
   HALT (`$XDG_STATE_HOME/wicket/halt/<account>`), each set and clear logged in
   `log/<account>.log`; no IMAP.
@@ -67,17 +68,17 @@ key-by-key divergence table.
 src/wicket/
   __main__.py        python -m wicket <verb>  (the root noun's command line: its
                       verbs, --json on each; lists the nouns)
-  alias/ store/ exclude/ halt/ account/ summary/ pin/
+  alias/ exclude/ halt/ account/ account/routes/ summary/ pin/
                      the nouns, each __main__.py face -> api.py -> lib/
   auth.py            IMAP login + SELECT (app password), the HALT
-  env.py             account / credential / store path resolution, IMAP host
+  env.py             data folder / credential / account path resolution, IMAP host
   provider.py        what differs between Gmail and Fastmail
   domains.py         sender-domain alias canonicalization
   message.py         provider-neutral key + field ownership
-  manifest.py        the year-sharded store (read / write / merge shards, write_eml, row_file)
+  manifest.py        the year-sharded manifest (read / write / merge shards, write_eml, row_file)
   records.py         the manifest row's one declaration (Row)
-  filing.py          which store a thread belongs in (the router)
-  search.py          the archive search: the grammar, and a store's stored messages that match
+  filing.py          which account a thread belongs in (the router)
+  search.py          the archive search: the grammar, and an account's stored messages that match
   lookup.py          a Message-ID to its stored file (the resolve rule; resolve and pin)
   reconcile.py       offline reconcile of `downloaded` against messages/
   exclusions.py      the excluded lists and senders, and the one row rule
@@ -95,8 +96,8 @@ src/wicket/
 ```
 
 Data lives under the **mail root** (`$WICKET_DATA_DIR`), one
-directory per **store** — an *account* (a real mailbox) or a *bucket* (a topical
-destination that is no mailbox). wicket never creates a store, and **fails closed**
+folder per **account** under `accounts/`: a *mailbox* (a real one) or a *bucket* (a
+topical destination that is no mailbox), with the maps in `mappings/`. wicket never creates an account, and **fails closed**
 when the mail root is absent: that means a locked (Cryptomator) vault, and writing
 to its mount point would leave mail in plaintext underneath it.
 
@@ -133,4 +134,4 @@ The cached app password is standing read access to the mailbox over IMAP.
   https://myaccount.google.com/apppasswords, that is the kill switch.
 - The mail tree is designed to sit inside an encrypted vault. Every verb refuses,
   and creates nothing, when the mail root does not exist — a locked vault must
-  never be mistaken for an empty store (`env.require_mail_root`).
+  never be mistaken for an empty account (`env.require_mail_root`).

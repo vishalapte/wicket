@@ -1,3 +1,3 @@
 depends_on: [wildcard_address]
-records: ["account-aliases.json"]
+records: ["mappings/account-aliases.json"]
 entries: {key: string, value: "list[wildcard_address]"}

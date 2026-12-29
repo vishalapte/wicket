@@ -15,25 +15,25 @@ external_paths:
   - imap.json                            # the credential file, outside the tree under the state dir
   - log/wicket.log                       # the run log, outside the tree under the state dir
   - myaccount.google.com/apppasswords    # where a Gmail app password is minted
-  - summary.txt                          # each store's summary, written under the mail root outside the tree
+  - summary.txt                          # each account's summary, written under the mail root outside the tree
 
 entities:
-  - name: Store
+  - name: Account
     case: on_disk_managed
-    purpose: One directory under the mail root holding everything wicket knows about one destination — its manifest and its .eml files under messages/.
+    purpose: One directory under <mail-root>/accounts/ holding everything wicket knows about one destination — its manifest and its .eml files under messages/.
     plane: control
     notes: >-
-      A Store is either an Account or a Bucket. This distinction is the spine of
-      the system. wicket NEVER creates one: a store exists because the owner ran
-      mkdir. See §2.11.
-  - name: Account
+      An Account is either a Mailbox or a Bucket. This distinction is the spine of
+      the system. Only `wicket account create` makes one (and `wicket init`, on the
+      owner's yes at its prompt); no other verb does. See §2.11.
+  - name: Mailbox
     case: none
-    purpose: A Store that is a real mailbox, named by its address (you@gmail.com). The only kind catalog and fetch can sweep.
-    parent: Store
+    purpose: An Account that is a real mailbox, named by its address (you@gmail.com). The only kind catalog and fetch can sweep.
+    parent: Account
   - name: Bucket
     case: none
-    purpose: A Store that is NOT a mailbox — a topical destination (travel, shopping) with no IMAP behind it, no credentials, and nothing to sweep.
-    parent: Store
+    purpose: An Account that is NOT a mailbox — a topical destination (travel, shopping) with no IMAP behind it, no credentials, and nothing to sweep.
+    parent: Account
     notes: >-
       A Bucket is the PHYSICAL home only for mail no mailbox owns. Grouping
       mailbox-owned mail by topic is a view (report --bucket), never a
@@ -49,12 +49,12 @@ entities:
       the whole design turns on (ADR 0002).
   - name: ManifestShard
     case: content_tree
-    purpose: One year of Messages for one Store, as JSON Lines. The write unit.
+    purpose: One year of Messages for one Account, as JSON Lines. The write unit.
     plane: data
     validator: wicket.manifest.read_shard / write_shard (deterministic serialization)
   - name: EmlFile
     case: content_tree
-    purpose: The downloaded RFC822 body of a Message, one read-only (0444) file at <store>/messages/YYYY/MM/<stem>.eml. The durable artifact; the manifest is a rebuildable cache over it.
+    purpose: The downloaded RFC822 body of a Message, one read-only (0444) file at <account>/messages/YYYY/MM/<stem>.eml. The durable artifact; the manifest is a rebuildable cache over it.
     plane: data
   - name: Thread
     case: none
@@ -62,7 +62,7 @@ entities:
     notes: >-
       Connected components over Message-ID <-> References/In-Reply-To, augmented
       by the Outlook Thread-Index conversation id. A Thread has exactly one
-      thread_id and one store, which is why routing must not split it.
+      thread_id and one account, which is why routing must not split it.
   - name: Identities
     case: none
     purpose: Every address that is *you*. A membership test, not a set — a catch-all (*@shop.you.com) cannot be enumerated.
@@ -72,12 +72,12 @@ entities:
       all. Owner-authored: an address is yours because you listed it.
   - name: AccountAliases
     case: on_disk_managed
-    purpose: Owner-authored map of addresses that ARE you to the Store that owns them. Exceptions only.
+    purpose: Owner-authored map of addresses that ARE you to the Account that owns them. Exceptions only.
     plane: control
     validator: wicket.env.load_account_aliases
   - name: DomainRoutes
     case: on_disk_managed
-    purpose: Owner-authored map of counterparties that are NOT you to the Store their mail belongs in. Consulted only when no mailbox claims the thread.
+    purpose: Owner-authored map of counterparties that are NOT you to the Account their mail belongs in. Consulted only when no mailbox claims the thread.
     plane: control
     validator: wicket.domains.load_domain_routes
   - name: DomainAliases
@@ -87,7 +87,7 @@ entities:
     validator: wicket.domains.load_domain_aliases
   - name: Credentials
     case: on_disk_managed
-    purpose: The IMAP app password for one Account. Lives outside the mail tree, never in the repo, never on a command line.
+    purpose: The IMAP app password for one Mailbox. Lives outside the mail tree, never in the repo, never on a command line.
     plane: control
     notes: mode `0600`, dir `0700`. An app password is account-scoped and revocable — that is the kill switch.
   - name: MailjobsSettings
@@ -129,15 +129,15 @@ entities:
       mailjobs.lib.results.HandlerInput.
 
 relationships:
-  - from: Store
+  - from: Account
     to: Message
     cardinality: "1:N"
-    owner_side: Store
-    notes: A Message belongs to exactly one Store. Two Stores holding the same message is the failure mode §2.9 exists to prevent.
-  - from: Store
+    owner_side: Account
+    notes: A Message belongs to exactly one Account. Two Accounts holding the same message is the failure mode §2.9 exists to prevent.
+  - from: Account
     to: ManifestShard
     cardinality: "1:N"
-    owner_side: Store
+    owner_side: Account
     notes: One shard per year. A write touches only the affected year(s).
   - from: ManifestShard
     to: Message
@@ -147,30 +147,30 @@ relationships:
     to: EmlFile
     cardinality: "1:1"
     owner_side: Message
-    notes: Only when downloaded=true. The row's `stem` names it, at <store>/messages/YYYY/MM/<stem>.eml (ADR-MAIL, 2026-11-14).
+    notes: Only when downloaded=true. The row's `stem` names it, at <account>/messages/YYYY/MM/<stem>.eml (ADR-MAIL, 2026-11-14).
   - from: Thread
     to: Message
     cardinality: "1:N"
     owner_side: Thread
-  - from: Store
+  - from: Account
     to: Thread
     cardinality: "1:N"
     owner_side: Thread
-    notes: Routing assigns a whole Thread to exactly one Store; a Store holds many Threads. Per-message routing would tear a conversation across two stores.
-  - from: Store
+    notes: Routing assigns a whole Thread to exactly one Account; an Account holds many Threads. Per-message routing would tear a conversation across two accounts.
+  - from: Account
     to: AccountAliases
     cardinality: "1:N"
-    owner_side: Store
-    notes: Many alias entries resolve to one Store, which must ALREADY exist. An alias never creates a store.
-  - from: Store
+    owner_side: Account
+    notes: Many alias entries resolve to one Account, which must ALREADY exist. An alias never creates an account.
+  - from: Account
     to: DomainRoutes
     cardinality: "1:N"
-    owner_side: Store
+    owner_side: Account
     notes: Same rule — a route to a Bucket you never created resolves to nothing, and the mail stays unrouted.
-  - from: Account
+  - from: Mailbox
     to: Credentials
     cardinality: "1:1"
-    owner_side: Account
+    owner_side: Mailbox
     notes: A Bucket has none, by construction. That is why per-account was the wrong home for the fold map.
 
 external_surface:
@@ -178,15 +178,15 @@ external_surface:
     - name: catalog
       module: wicket.root.api
       signature: "catalog(account: str | None = None, *, options: CatalogOptions | None = None, interactive: bool = False) -> dict[str, object]"
-      behavior: Observe a mailbox into its manifest; the stats name the store dir it swept into.
+      behavior: Observe a mailbox into its manifest; the stats name the manifest dir it swept into.
     - name: fetch
       module: wicket.root.api
       signature: "fetch(account: str | None = None, *, options: FetchOptions, interactive: bool = False) -> dict[str, object]"
-      behavior: Get matching .eml into the store's staging dir. FetchOptions enforces at-most-one-of domains/query, and refuses dest, at construction.
+      behavior: Get matching .eml into the account's staging dir. FetchOptions enforces at-most-one-of domains/query, and refuses dest, at construction.
     - name: filter
       module: wicket.root.api
       signature: "filter(account: str | None = None, query: str | None = None) -> QuerySet"
-      behavior: The consumer-facing read — every stored message a search matches (docs/SEARCH.md) and the path to its .eml, from the store account names, else every store. No IMAP, no credentials. This is what factotum and meridian actually want.
+      behavior: The consumer-facing read — every stored message a search matches (docs/SEARCH.md) and the path to its .eml, from the account `account` names, else every account. No IMAP, no credentials. This is what factotum and meridian actually want.
     - name: ingest
       module: wicket.root.api
       signature: "ingest(account: str | None = None, *, options: IngestOptions) -> dict[str, object]"
@@ -194,7 +194,7 @@ external_surface:
     - name: bucket_rows
       module: wicket.root.api
       signature: "bucket_rows(name: str) -> dict[str, list[tuple[str, Row]]]"
-      behavior: Every message ANY store holds that a bucket claims, keyed by store. The view that replaces relocation.
+      behavior: Every message ANY account holds that a bucket claims, keyed by account. The view that replaces relocation.
 
 # The losslessness invariant: for every kind below, the members this brief
 # declares and the members the tree yields must be the SAME SET. Where a kind
@@ -216,10 +216,13 @@ inventory:
       - params
       - lexicon: summary
   - kind: verb-package
-    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api) and the admin, alias, store, halt, account, exclude, summary, pin, mailjobs and cron nouns.
+    describes: One package under src/wicket/ with its own api -- the root noun (the root verbs' api), the admin, alias, halt, account, exclude, summary, pin, mailjobs and cron nouns, and the account noun's routes sub-noun.
     sources:
       - match: path
         glob: src/wicket/*/api.py
+        id_format: "{parent}"
+      - match: path
+        glob: src/wicket/*/*/api.py
         id_format: "{parent}"
     columns: [docstring]
   - kind: adr
@@ -239,7 +242,7 @@ inventory:
     columns: [docstring]
   - kind: entity
     describes: One class-level domain shape the system reasons about, stored or conceptual.
-    derivation: none — ontology/domain/mail/ declares 17 types, each a .md and a .yml (7 records, the 5 owner maps as entries types, 5 named scalars), but this list names concepts, not those types, and store, account and bucket are concepts, not ontology types, by the owner's decision (a store is named by the records' globs, `$store`), so the set is read out of that folder, the code and the ADRs by hand.
+    derivation: none — ontology/domain/mail/ declares 17 types, each a .md and a .yml (7 records, the 5 owner maps as entries types, 5 named scalars), but this list names concepts, not those types, and account, mailbox and bucket are concepts, not ontology types, by the owner's decision (an account is named by the records' globs, `$account`), so the set is read out of that folder, the code and the ADRs by hand.
   - kind: library-export
     describes: One callable a consumer (factotum, meridian) imports from a verb's api module.
     derivation: none — only src/wicket/root/api.py and src/wicket/admin/api.py declare __all__, and the other 9 api modules declare none; check_brief matches a pattern one line at a time, so no source can list the names of a multi-line __all__ (reported to racecar as [brief-python-all]).
@@ -257,32 +260,32 @@ between them.
 ## §1. Map
 
 ### §1.1 Purpose
-<!-- {version: "0.30.0", sources: {"README.md": "604ed42ce791", "pyproject.toml": "e3ceb7928ec6", "src/wicket/admin/api.py": "3054d857c530", "src/wicket/auth.py": "eb7878e0207f"}} -->
+<!-- {version: "0.30.0", sources: {"README.md": "d41346b3fe89", "pyproject.toml": "d3cd3a765dbc", "src/wicket/admin/api.py": "e7daf8377c4f", "src/wicket/auth.py": "eb7878e0207f"}} -->
 
 wicket archives a mailbox to local `.eml` files, one per message filed by month and queryable offline, and exposes the result as a library so other tools can read your mail without re-implementing IMAP. It is **read-only on the mailbox by design**: `SELECT` is always read-only, and the tools can never send, flag, modify, or delete a message. The worst thing wicket can do to a mailbox is download from it.
 
 The user is a single technical owner archiving their own mail. There is no multi-tenancy and no hosted service: the one server is `wicket admin serve`, a local page on 127.0.0.1 behind a per-launch token, that runs only while the owner runs it, and the only mailbox auth is an IMAP app password. Pure Python standard library, zero runtime dependencies (only the optional `wicket[admin]` extra adds Jinja), no OAuth, no cloud project.
 
-The primitives a user actually handles: a **Store** (a directory of mail — an *account* or a *bucket*), a **Message** (a manifest row), an **EmlFile** (the durable body), a **Thread** (the unit of filing and routing), three small **owner-authored maps** that say who you are, who your counterparties are, and what domains are called, and two more that exclude mail (mailing lists and senders).
+The primitives a user actually handles: an **Account** (a directory of mail — a *mailbox* or a *bucket*), a **Message** (a manifest row), an **EmlFile** (the durable body), a **Thread** (the unit of filing and routing), three small **owner-authored maps** that say who you are, who your counterparties are, and what domains are called, and two more that exclude mail (mailing lists and senders).
 
 It was lifted out of `factotum` (a personal kitchen-sink repo) because more than one project wanted to fetch and archive mail. Its consumers — factotum, meridian — are meant to depend on it rather than copy it.
 
 ### §1.2 Modules
-<!-- {version: "0.30.0", sources: {"src/wicket": "115118294e70", "src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/root": "7b5373d32b3b"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket": "9900fa7d4f0e", "src/wicket/__main__.py": "21c287dc2dca", "src/wicket/root": "3554bb7d467a"}} -->
 
 | Module | Purpose |
 |---|---|
-| `wicket/root/` | The root noun: each root verb's api and request function (`root/api.py`), its worker (`root/lib/<verb>.py`), its result type (`root/lib/results.py`) and its text (`root/lib/renderer/plaintext.py`). `catalog` is here: observe the mailbox (headers only) into the manifest, recording **what exists** (IMAP). So is `fetch`: get full `.eml` for matching messages into the store's `staging/`, filing nothing (IMAP). So is `report`: read-only summaries over the manifest (top senders, every address, a bucket across every store; no IMAP). So is `ingest`, the only filer: staged mail (`--staged`), or a local `.eml` drag-export routed per thread (no IMAP). So are `filter` (the stored messages a search matches), `resolve` (a Message-ID's stored file) and `init` (set one account up). |
-| `wicket/<noun>/` | The nouns `account`, `admin`, `alias`, `cron`, `exclude`, `halt`, `mailjobs`, `pin`, `store` and `summary`: each its own `api.py` and `__main__.py`, reached as `python -m wicket.<noun>` or `wicket <noun>`. |
-| `wicket/env.py` | The environment layer: the mail root, the destination rules (who is *me*, which stores exist), the alias-file rule, each mail value type's pattern, and the wildcard lookup (`closest_key`, RFC 4592). Imports nothing above itself. |
-| `wicket/filing.py` | The router (which store a thread belongs in), the thread opener, and the search a domain filter becomes. No filing rank (2026-11-14). |
+| `wicket/root/` | The root noun: each root verb's api and request function (`root/api.py`), its worker (`root/lib/<verb>.py`), its result type (`root/lib/results.py`) and its text (`root/lib/renderer/plaintext.py`). `catalog` is here: observe the mailbox (headers only) into the manifest, recording **what exists** (IMAP). So is `fetch`: get full `.eml` for matching messages into the account's `staging/`, filing nothing (IMAP). So is `report`: read-only summaries over the manifest (top senders, every address, a bucket across every account; no IMAP). So is `ingest`, the only filer: staged mail (`--staged`), or a local `.eml` drag-export routed per thread (no IMAP). So are `filter` (the stored messages a search matches), `resolve` (a Message-ID's stored file) and `init` (set one account up). |
+| `wicket/<noun>/` | The nouns `account`, `admin`, `alias`, `cron`, `exclude`, `halt`, `mailjobs`, `pin` and `summary`: each its own `api.py` and `__main__.py`, reached as `python -m wicket.<noun>` or `wicket <noun>`; `account/routes/` is the account noun's sub-noun, `wicket account routes`. |
+| `wicket/env.py` | The environment layer: the mail root, the destination rules (who is *me*, which accounts exist), the alias-file rule, each mail value type's pattern, and the wildcard lookup (`closest_key`, RFC 4592). Imports nothing above itself. |
+| `wicket/filing.py` | The router (which account a thread belongs in), the thread opener, and the search a domain filter becomes. No filing rank (2026-11-14). |
 | `wicket/reconcile.py` | The offline `downloaded` reconcile. |
 | `wicket/domains.py` | Subdomain folding and counterparty routing — the two domain maps. |
-| `wicket/manifest.py` | The year-sharded store: read, write, and merge shards, deterministically. |
+| `wicket/manifest.py` | The year-sharded manifest: read, write, and merge shards, deterministically. |
 | `wicket/message.py` | The provider-neutral `message_key`, the per-mailbox `mailbox_key`, the send date, a message's file name and month, and a local export's header threads. |
-| `wicket/records.py` | The manifest row: the one declaration of a store's record shape (ADR 0002). |
+| `wicket/records.py` | The manifest row: the one declaration of an account's record shape (ADR 0002). |
 | `wicket/lookup.py` | Message-ID to stored file: the one home of the resolve rule. |
-| `wicket/search.py` | Search a store's manifest by a query string (`docs/SEARCH.md` is the grammar's home). |
+| `wicket/search.py` | Search an account's manifest by a query string (`docs/SEARCH.md` is the grammar's home). |
 | `wicket/maps.py` | The owner-authored maps on disk: read, edited, written. |
 | `wicket/exclusions.py` | The two exclusion maps: the mailing lists and the senders whose mail is never fetched or filed. |
 | `wicket/errors.py` | The one exception a surface of wicket catches: a request the api cannot run. |
@@ -295,7 +298,7 @@ It was lifted out of `factotum` (a personal kitchen-sink repo) because more than
 Each root verb runs `root/lib/<verb>.py` (the worker) → `root/api.py` (orchestration and its request function) → the root `__main__.py` (the CLI face, one `_cmd_<verb>`).
 
 ### §1.3 Vendors
-<!-- {version: "0.30.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "pyproject.toml": "e3ceb7928ec6", "src/wicket/provider.py": "2f11b65969b1"}} -->
+<!-- {version: "0.30.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "pyproject.toml": "d3cd3a765dbc", "src/wicket/provider.py": "2f11b65969b1"}} -->
 
 None, in the paid sense. wicket has **zero runtime dependencies** (`dependencies = []` in `pyproject.toml`) and speaks to Gmail's (`imap.gmail.com:993`) or Fastmail's (`imap.fastmail.com:993`) IMAP endpoint with an app password over stdlib `imaplib`, the provider chosen by where an account's `imap.json` links. No SaaS, no cloud platform, no billing relationship, no provider cloud project.
 
@@ -304,9 +307,9 @@ Sibling local packages: factotum and meridian are *consumers* of wicket, not dep
 ## §2. Implementation
 
 ### §2.1 Runtime
-<!-- {version: "0.30.0", sources: {"pyproject.toml": "e3ceb7928ec6", "src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/admin/api.py": "3054d857c530", "src/wicket/cron/lib/jobs.py": "c4fc947c63d5", "src/wicket/cron/lib/run.py": "52faee8f0235", "src/wicket/env.py": "b9c7b4ac8e4d"}} -->
+<!-- {version: "0.30.0", sources: {"pyproject.toml": "d3cd3a765dbc", "src/wicket/__main__.py": "21c287dc2dca", "src/wicket/admin/api.py": "e7daf8377c4f", "src/wicket/cron/lib/jobs.py": "1b3b91647739", "src/wicket/cron/lib/run.py": "52faee8f0235", "src/wicket/env.py": "1edc5bf8a9f1"}} -->
 
-One runtime: a **CLI, and the library beneath it**. No daemon; the one server is `wicket admin serve`, on 127.0.0.1 only, while it runs. The scheduled jobs live in the package (`python -m wicket.cron`), which writes wicket's one block of the owner's crontab, each line `python -m wicket.cron run <job>`: two fetch and ingest every account (it is why `--non-interactive` exists), one rewrites each store's `summary.txt`, one hands the mail filed in the last two days to the apps' mail jobs (`wicket.mailjobs run --last 2d --apply`), and racecar's two, `snapshot` and `syncdata`, commit or copy the folders their own files name; both ship off.
+One runtime: a **CLI, and the library beneath it**. No daemon; the one server is `wicket admin serve`, on 127.0.0.1 only, while it runs. The scheduled jobs live in the package (`python -m wicket.cron`), which writes wicket's one block of the owner's crontab, each line `python -m wicket.cron run <job>`: two fetch and ingest every account (it is why `--non-interactive` exists), one rewrites each account's `summary.txt`, one hands the mail filed in the last two days to the apps' mail jobs (`wicket.mailjobs run --last 2d --apply`), and racecar's two, `snapshot` and `syncdata`, commit or copy the folders their own files name; both ship off.
 
 | Entry point | Form |
 |---|---|
@@ -315,21 +318,21 @@ One runtime: a **CLI, and the library beneath it**. No daemon; the one server is
 | `python -m wicket` | no args: lists the nouns and the verbs and exits 0 |
 | `from wicket.root.api import ...` | the library surface; the package root is a namespace, not an API |
 
-**State lives entirely on disk**, and the mail root never holds a secret. The **mail root** (`$WICKET_DATA_DIR`) holds every Store and the five maps. `~/.config/wicket/` holds the account folders (`accounts/<account>/imap.json`, a link to the provider's file, holds credentials) and the cron and mailjobs settings; `~/.local/state/wicket/` holds the HALTs and the logs. Secrets are never inside the data tree, never in the repo, and never on a command line.
+**State lives entirely on disk**, and the mail root never holds a secret. The **mail root** (`$WICKET_DATA_DIR`) holds every Account under `accounts/` and the five maps under `mappings/`. `~/.config/wicket/` holds the account folders (`accounts/<account>/imap.json`, a link to the provider's file, holds credentials) and the cron and mailjobs settings; `~/.local/state/wicket/` holds the HALTs and the logs. Secrets are never inside the data tree, never in the repo, and never on a command line.
 
 ### §2.2 Entities
-<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/manifest.py": "ab14e20ab827", "src/wicket/reconcile.py": "39f809fe8b32"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/manifest.py": "e2231f2e3bde", "src/wicket/reconcile.py": "d59dca77a973"}} -->
 
 See frontmatter `entities`. The narrative gloss that YAML cannot carry:
 
-**A Store is an Account or a Bucket, and that split is the spine of the design.** An Account is a real mailbox: `catalog` sweeps it, `fetch` downloads from it, it has credentials. A Bucket (`travel`, `shopping`) is a topical destination with no mailbox behind it — nothing to sweep, nothing to authenticate. Both are just directories with a `manifest/` and a `messages/`, so every verb that reads a store works on either without knowing which it has.
+**An Account is a Mailbox or a Bucket, and that split is the spine of the design.** A Mailbox is a real mailbox: `catalog` sweeps it, `fetch` downloads from it, it has credentials. A Bucket (`travel`, `shopping`) is a topical destination with no mailbox behind it — nothing to sweep, nothing to authenticate. Both are just directories with a `manifest/` and a `messages/`, so every verb that reads an account works on either without knowing which it has.
 
-**The manifest is a cache; the `.eml` is the truth.** `downloaded` is ground-truthed against what is actually on disk, and a downloaded row's file is found by its `stem` under `messages/`, never by a recomputed path. That is what makes the store rebuildable from mailbox plus disk.
+**The manifest is a cache; the `.eml` is the truth.** `downloaded` is ground-truthed against what is actually on disk, and a downloaded row's file is found by its `stem` under `messages/`, never by a recomputed path. That is what makes the account rebuildable from mailbox plus disk.
 
 **Identities is a test, not a list.** It answers "is this address me?", and it has to be a predicate: a catch-all (`*@shop.you.com`) has infinitely many members and cannot be enumerated.
 
 ### §2.3 Relationships
-<!-- {version: "0.30.0", sources: {"src/wicket/filing.py": "85b2b818101f", "src/wicket/manifest.py": "ab14e20ab827"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/filing.py": "a48e76498e81", "src/wicket/manifest.py": "e2231f2e3bde"}} -->
 
 See frontmatter `relationships`.
 
@@ -340,8 +343,8 @@ See frontmatter `relationships`.
                     \                        /
                      v                      v
                   +--------------------------------+
-                  |             Store              |
-                  |     Account    |    Bucket     |
+                  |             Account              |
+                  |     Mailbox    |    Bucket     |
                   +----+----------------------+----+
                        | 1:N                  | 1:N
                        v                      v
@@ -354,45 +357,45 @@ See frontmatter `relationships`.
                        v
                     Thread
                        |
-                       +--- routes to ONE Store
+                       +--- routes to ONE Account
 
-  Account --1:1--> Credentials      (a Bucket has none, by construction)
+  Mailbox --1:1--> Credentials      (a Bucket has none, by construction)
 ```
 
 ### §2.4 External surface
-<!-- {version: "0.29.0", sources: {"ontology/lexicon": "7289830eb812", "src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/admin/api.py": "3054d857c530", "src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/ingest.py": "b46825e84d9a", "surface.jsonl": "28aacdd5e8e4"}} -->
+<!-- {version: "0.30.0", sources: {"ontology/lexicon": "2fb2de687e32", "src/wicket/__main__.py": "21c287dc2dca", "src/wicket/admin/api.py": "e7daf8377c4f", "src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c", "surface.jsonl": "b530936f0179"}} -->
 
 The frontmatter carries `library_exports`. The CLI verbs and the scripts are the `cli-verb` and `delivered-script` kinds of `WICKET-INVENTORY.md`, each value beside a member read from its home: `fn`, `status`, `kind` and `params` from the verb's row in `surface.jsonl`, the sentence from its lexicon node's `summary:`, and a script's first docstring line. Exit codes are no column: §3.5 states them once for every verb. No HTTP API, no MCP, no webhooks, no signals; the one web face is `wicket.admin serve`'s page on 127.0.0.1, which calls the other nouns' api functions.
 
 The load-bearing detail:
 
-**`wicket ingest --mail-account` is a destination, not a filter.** It names the store to write *into*; it does **not** select which messages are ingested. Naming the wrong one silently files an entire folder into the wrong store. This cost real data (§2.9). Single-target mode does not consult the folder's recipients; omitting `--mail-account` routes each thread and is the safe mode.
+**`wicket ingest --mail-account` is a destination, not a filter.** It names the account to write *into*; it does **not** select which messages are ingested. Naming the wrong one silently files an entire folder into the wrong account. This cost real data (§2.9). Single-target mode does not consult the folder's recipients; omitting `--mail-account` routes each thread and is the safe mode.
 
-**`wicket ingest` moves your source files.** Once a message is durably archived (filed by this run, or already in the store), its `.eml` is **moved to `~/.Trash`**. `--no-delete` opts out. A message whose thread could not be routed keeps its file unless a store already holds it. Nothing is ever unlinked, and `--dry-run` moves nothing.
+**`wicket ingest` moves your source files.** Once a message is durably archived (filed by this run, or already in the account), its `.eml` is **moved to `~/.Trash`**. `--no-delete` opts out. A message whose thread could not be routed keeps its file unless an account already holds it. Nothing is ever unlinked, and `--dry-run` moves nothing.
 
-**`wicket report --bucket NAME` refuses `--mail-account`:** a bucket is a question about *every* store.
+**`wicket report --bucket NAME` refuses `--mail-account`:** a bucket is a question about *every* account.
 
 ### §2.5 Internal contracts
-<!-- {version: "0.30.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/filing.py": "85b2b818101f", "src/wicket/lookup.py": "e8c342e56ecf", "src/wicket/manifest.py": "ab14e20ab827", "src/wicket/message.py": "c03c59d50bd1", "src/wicket/pin": "3fd0747b8d33", "src/wicket/records.py": "d17086d03fe8", "src/wicket/root/lib/ingest.py": "b46825e84d9a"}} -->
+<!-- {version: "0.30.0", sources: {"docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/filing.py": "a48e76498e81", "src/wicket/lookup.py": "59f8f0728117", "src/wicket/manifest.py": "e2231f2e3bde", "src/wicket/message.py": "1ad703566c63", "src/wicket/pin": "891f8e8675a0", "src/wicket/records.py": "547f8f61118a", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c"}} -->
 
 - **The manifest row** (`wicket.records.Row`). Producer: `catalog` (observation), `ingest` (settlement, and observation for a message catalog never saw); `fetch` writes only a link (a Gmail msgid onto a row ingest filed). Consumer: `report`, `reconcile` and `resolve` (with `pin`, through `wicket.lookup`). Outside wicket, as at 2026-12-21, as ADR-MAIL's touchpoints say: delphi's brief reads the shards; gantry's resolve, pin and search read the shards until gantry switches to `wicket resolve` and `wicket report --subjects`, and its search reads the `.eml` files after. Neither imports wicket (`docs/adr/ADR-MAIL.md`). This is the one cross-repo wire shape: renaming a row field breaks a sibling repo silently. A row the owner marks `excluded` (`"duplicate of <row id>"`) is a Gmail copy fetch never downloads, ingest skips and counts, and the report views skip; a catalog carries it forward.
 - **`message_key`** (`wicket.message`). The provider-neutral identity: a normalized RFC `Message-ID`, or `<provider>:<native-id>` when a message has none. Producer: all three writing verbs. This is what makes a Gmail-harvested message and an Outlook-exported message the *same* message. A row is keyed per Gmail message (`mailbox_key`): the first message with a Message-ID keeps the bare key, and a later, different message reusing it gets `<key>|gmail:<gmail id>`, so a reader must not assume one row per Message-ID.
-- **`AccountFor`** (`wicket.filing`). A `Callable[[str], str | None]` resolving an address to the store that owns it. The api binds it from `env.account_of` plus the stores that exist, so the worker reads no config file and lists no directory of its own. The counterparty router has the same shape.
-- **`Target`** (`wicket.root.lib.ingest`). Where an ingest writes and who the owner is there: store dir, messages dir, account, the run's `--tag` labels and the exclusions that apply there.
+- **`AccountFor`** (`wicket.filing`). A `Callable[[str], str | None]` resolving an address to the account that owns it. The api binds it from `env.account_of` plus the accounts that exist, so the worker reads no config file and lists no directory of its own. The counterparty router has the same shape.
+- **`Target`** (`wicket.root.lib.ingest`). Where an ingest writes and who the owner is there: manifest dir, messages dir, account, the run's `--tag` labels and the exclusions that apply there.
 - **The `uchg` immutable flag** (`ADR-MAIL.md`), built as `wicket pin set|clear|check`: it adds or removes `UF_IMMUTABLE` on the stored `.eml` a referenced Message-ID resolves to, keeping the file's other flags, so no deleter can remove it. wicket has no prune. A filesystem flag rather than a manifest bit, so no repo writes the manifest but wicket.
 
 ### §2.6 Configuration
-<!-- {version: "0.30.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/domains.py": "c77df6e698d7", "src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/exclusions.py": "4f5185f78918", "src/wicket/log.py": "74b6cd2971c5"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/domains.py": "9faad51a620a", "src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/exclusions.py": "36b4949301a2", "src/wicket/log.py": "3997534cda2e"}} -->
 
 | Name | Effect |
 |---|---|
 | `$WICKET_DATA_DIR` | Where the mail tree lives. Exists so the tree can follow an encrypted vault to whatever path it mounts at. |
 | `$WICKET_ACCOUNT` | Default account when `--mail-account` is omitted. Falls back to the only folder in `~/.config/wicket/accounts` holding an `imap.json`; none, or several, refuses (exit 2). |
-| `<mail-root>/account-aliases.json` | Addresses that **are you** → the store that owns them. Exceptions only: an address that already names a store resolves to itself. A primary may be an account address or a bucket name; an alias may be a literal address or a `*@domain` catch-all. |
-| `<mail-root>/domain-routes.json` | Counterparties that are **not you** → where their mail goes. Used only when no mailbox claims the thread. |
-| `<mail-root>/domain-aliases.json` | Subdomain **folding** (`*.delta.com` → `delta.com`). Shared by `fetch` and `ingest`. `$WICKET_DOMAIN_ALIASES` overrides its path, as `$WICKET_ACCOUNT_ALIASES`, `$WICKET_DOMAIN_ROUTES`, `$WICKET_EXCLUDED_LISTS` and `$WICKET_EXCLUDED_SENDERS` do for the other four maps. |
-| `<mail-root>/excluded-lists.json` | Mailing lists never fetched or filed: `"*"` for every account, an account key for that one. `fetch` leaves them out of every search, `ingest` skips their mail; `catalog` records everything, each row's `list_id` too, and `report` leaves out a row whose `list_id` is on the map. Edited by `wicket.exclude`. |
-| `<mail-root>/excluded-senders.json` | Senders never fetched or filed, keyed like excluded-lists.json: each rule a `domain` (itself only) or `*.parent` (a domain below it, unless a rule names one in between: RFC 4592's closest encloser) and an optional `subject` substring, any case. `fetch` drops a match by its `From:`/`Subject:` before downloading, `ingest` skips it, `catalog` records it, `report` counts it excluded. Written by hand. |
+| `<mail-root>/mappings/account-aliases.json` | Addresses that **are you** → the account that owns them. Exceptions only: an address that already names an account resolves to itself. A primary may be an account address or a bucket name; an alias may be a literal address or a `*@domain` catch-all. |
+| `<mail-root>/mappings/domain-routes.json` | Counterparties that are **not you** → where their mail goes. Used only when no mailbox claims the thread. |
+| `<mail-root>/mappings/domain-aliases.json` | Subdomain **folding** (`*.delta.com` → `delta.com`). Shared by `fetch` and `ingest`. `$WICKET_DOMAIN_ALIASES` overrides its path, as `$WICKET_ACCOUNT_ALIASES`, `$WICKET_DOMAIN_ROUTES`, `$WICKET_EXCLUDED_LISTS` and `$WICKET_EXCLUDED_SENDERS` do for the other four maps. |
+| `<mail-root>/mappings/excluded-lists.json` | Mailing lists never fetched or filed: `"*"` for every account, an account key for that one. `fetch` leaves them out of every search, `ingest` skips their mail; `catalog` records everything, each row's `list_id` too, and `report` leaves out a row whose `list_id` is on the map. Edited by `wicket.exclude`. |
+| `<mail-root>/mappings/excluded-senders.json` | Senders never fetched or filed, keyed like excluded-lists.json: each rule a `domain` (itself only) or `*.parent` (a domain below it, unless a rule names one in between: RFC 4592's closest encloser) and an optional `subject` substring, any case. `fetch` drops a match by its `From:`/`Subject:` before downloading, `ingest` skips it, `catalog` records it, `report` counts it excluded. Written by hand. |
 | `~/.config/wicket/accounts/<account>/imap.json` | Address and app password, through the account's link. File `0600`. Seeded on first run; `--state-dir` overrides the base; no account folder, and no `--mail-account` or `$WICKET_ACCOUNT`, is refused (`no_account`). |
 | `~/.local/state/wicket/halt/<account>` | The account's HALT (`$XDG_STATE_HOME`); present means halted. Only `wicket.auth` writes or removes it. |
 | `~/.local/state/wicket/log/<account>.log` | The account's durable record: fetch's counts and years, ingest's counts, and every HALT set and cleared, one line each in `log/wicket.log`'s shape (`event=fetch.start`, `fetch.year`, `fetch.end`, `ingest.end`, `halt.set`, `halt.clear`). Written by `log.append_log` alone, which raises on failure. Never a subject, another address, a path or a secret. |
@@ -402,40 +405,40 @@ The load-bearing detail:
 All five maps are optional, and **nothing in them is inferred** — an entry exists because the owner wrote it.
 
 ### §2.7 Flows
-<!-- {version: "0.29.0", sources: {"src/wicket/root/api.py": "23d60a380680", "src/wicket/root/lib/catalog.py": "8501d673a2a9", "src/wicket/root/lib/fetch.py": "d0e7329eba2f", "src/wicket/root/lib/ingest.py": "b46825e84d9a", "src/wicket/root/lib/staged.py": "179bcd508acf"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/root/api.py": "cfcaa35aaa7a", "src/wicket/root/lib/catalog.py": "95b4442b0a5b", "src/wicket/root/lib/fetch.py": "f3a129c259cd", "src/wicket/root/lib/ingest.py": "21f1db4a3d8c", "src/wicket/root/lib/staged.py": "7d805a422712"}} -->
 
-1. **catalog.** Resolve the account and its store → load credentials (prompt unless `--non-interactive`) → open the mailbox read-only → per year, in parallel workers each with its own IMAP connection, fetch headers and build rows → merge into the year shard: an observed message is added or updated; with `--delete`, a row the sweep proves gone is marked `deleted` (or dropped, if never downloaded), and without it catalog only adds and updates rows. **Idempotent**: re-running with nothing new changes nothing. **Failure**: a rejected app password exits non-zero and loudly — there is no silent fallback, because cron depends on the noise.
+1. **catalog.** Resolve the account and its manifest → load credentials (prompt unless `--non-interactive`) → open the mailbox read-only → per year, in parallel workers each with its own IMAP connection, fetch headers and build rows → merge into the year shard: an observed message is added or updated; with `--delete`, a row the sweep proves gone is marked `deleted` (or dropped, if never downloaded), and without it catalog only adds and updates rows. **Idempotent**: re-running with nothing new changes nothing. **Failure**: a rejected app password exits non-zero and loudly — there is no silent fallback, because cron depends on the noise.
 
-2. **fetch.** Resolve account, store, staging dir, duplicates dir and the fold map → build the search (from `--domains`, expanded through the fold map, or a raw `--query`) → reconcile offline first, ground-truthing `downloaded` against disk → drop every message already **got** (filed, staged, excluded, or set aside as a duplicate) → download the rest into `<store>/staging/<thread>/<msgid>@<INTERNALDATE>.eml`, filing nothing and settling no row. **Idempotent**: a got message is skipped by the dedup, not re-downloaded. **With no filter** it runs that pass year by year (this year, last year, then the rest oldest first), one pass per year, month by month, with no done marker kept, until Gmail throttles. **Failure**: the first throttle (a rejected or timed-out command, a failed month, a short body) writes the account's HALT, `~/.local/state/wicket/halt/<account>`, logs it in `log/<account>.log`, stops every worker, and exits 2; no IMAP connection opens past a HALT, and a store another process holds exits 2. `ingest --staged` files what fetch got: lock, reconcile, key each body as catalog did, write the row, then write the body once to `<store>/messages/YYYY/MM/<stem>.eml` (`manifest.write_eml`); a body archived under another name goes to `<mail root>/.duplicates/<store>/`.
+2. **fetch.** Resolve account, manifest, staging dir, duplicates dir and the fold map → build the search (from `--domains`, expanded through the fold map, or a raw `--query`) → reconcile offline first, ground-truthing `downloaded` against disk → drop every message already **got** (filed, staged, excluded, or set aside as a duplicate) → download the rest into `<account>/staging/<thread>/<msgid>@<INTERNALDATE>.eml`, filing nothing and settling no row. **Idempotent**: a got message is skipped by the dedup, not re-downloaded. **With no filter** it runs that pass year by year (this year, last year, then the rest oldest first), one pass per year, month by month, with no done marker kept, until Gmail throttles. **Failure**: the first throttle (a rejected or timed-out command, a failed month, a short body) writes the account's HALT, `~/.local/state/wicket/halt/<account>`, logs it in `log/<account>.log`, stops every worker, and exits 2; no IMAP connection opens past a HALT, and an account another process holds exits 2. `ingest --staged` files what fetch got: lock, reconcile, key each body as catalog did, write the row, then write the body once to `<account>/messages/YYYY/MM/<stem>.eml` (`manifest.write_eml`); a body archived under another name goes to `<mail root>/.duplicates/<account>/`.
 
-3. **ingest.** Parse every `.eml` in `--src` — a folder (non-recursive) or a single file — and dedup by `message_key` → reconstruct threads from headers → **route each thread**: the mailbox that took part wins; failing that, a counterparty route; failing that, the thread is *unrouted* and left entirely alone → per destination, skip messages already archived or `excluded`, write each new body once to `<store>/messages/YYYY/MM/<stem>.eml` by its own date, and union the new rows into the year shards → move the source `.eml` of every durably-archived message to `~/.Trash`. **Idempotent**: a second run adds 0. The run summary counts the already-archived share separately (`; N already archived`), because a run that trashes every source file while adding fewer rows than it read is otherwise indistinguishable from one that lost mail. **Failures**: an absent mail root fails closed (§2.11); a source with no `.eml` errors.
+3. **ingest.** Parse every `.eml` in `--src` — a folder (non-recursive) or a single file — and dedup by `message_key` → reconstruct threads from headers → **route each thread**: the mailbox that took part wins; failing that, a counterparty route; failing that, the thread is *unrouted* and left entirely alone → per destination, skip messages already archived or `excluded`, write each new body once to `<account>/messages/YYYY/MM/<stem>.eml` by its own date, and union the new rows into the year shards → move the source `.eml` of every durably-archived message to `~/.Trash`. **Idempotent**: a second run adds 0. The run summary counts the already-archived share separately (`; N already archived`), because a run that trashes every source file while adding fewer rows than it read is otherwise indistinguishable from one that lost mail. **Failures**: an absent mail root fails closed (§2.11); a source with no `.eml` errors.
 
-4. **report --bucket.** Load the two domain maps → walk every store → fold each sender's domain → keep the rows whose folded domain routes to the named bucket → group by store. Read-only, no IMAP.
+4. **report --bucket.** Load the two domain maps → walk every account → fold each sender's domain → keep the rows whose folded domain routes to the named bucket → group by account. Read-only, no IMAP.
 
 ### §2.8 Seams
-<!-- {version: "0.30.0", sources: {"AGENTS.md": "49c4ff1bcc78", "src/wicket/CLAUDE.md": "67777783314d", "src/wicket/__main__.py": "d1c84694c3a2", "src/wicket/filing.py": "85b2b818101f", "src/wicket/provider.py": "2f11b65969b1"}} -->
+<!-- {version: "0.30.0", sources: {"AGENTS.md": "dcdec292dfc9", "src/wicket/CLAUDE.md": "2559b3b51f2c", "src/wicket/__main__.py": "21c287dc2dca", "src/wicket/filing.py": "a48e76498e81", "src/wicket/provider.py": "2f11b65969b1"}} -->
 
 - **Provider seam.** Each provider's host, all-mail folder (or the folders a pass walks), native id, thread and labels items, search, id order, file name, staged name and required capability live in `wicket.provider` (`GMAIL`, `FASTMAIL`); `auth`, the workers and the api ask the provider and never test its name. An account's provider is where its `imap.json` links (`~/.config/gmail/` or `~/.config/fastmail/`); anything else is refused. Fastmail walks every folder but Trash, Spam and its four non-mail folders, one message per `EMAILID`, names a file by a lowercase digest of it, and takes no `--domains`, `--query` or `catalog --mailbox` until ADR 0001's compiler exists.
 - **Resolver seam (live).** `root/lib/ingest.py` takes `AccountFor` callables rather than reading config itself, so routing policy can change entirely in the api with no worker change. Recent example: the counterparty router was added as a second resolver argument to `route_threads` (`src/wicket/filing.py`) without touching the filing code.
 - **Verb registration.** A new root verb is declared in the lexicon, then gets a `p_<verb>` block and a `subcommands()` entry in the root `__main__.py`, a request function in `root/api.py`'s `VERBS`, a result type, a `print_<verb>`, and a worker `root/lib/<verb>.py` listed in `[tool.importlinter]`. Explicit registration, no dynamic discovery.
 
 ### §2.9 Design decisions
-<!-- {version: "0.30.0", sources: {"docs/adr/0002-unified-message-manifest.md": "d65954783e5a", "docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/filing.py": "85b2b818101f", "src/wicket/reconcile.py": "39f809fe8b32"}} -->
+<!-- {version: "0.30.0", sources: {"docs/adr/0002-unified-message-manifest.md": "d65954783e5a", "docs/adr/ADR-MAIL.md": "108c22fcc362", "src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/filing.py": "a48e76498e81", "src/wicket/reconcile.py": "d59dca77a973"}} -->
 
-- **A unified manifest, not two stores** (ADR 0002). One row per message carrying both observation (`deleted`) and settlement (`downloaded`), year-sharded so a write touches only the affected years. Rejected: separate "seen" and "held" indexes, which drift apart.
-- **The `.eml` is the truth, the manifest is a cache** (ADR 0002). `downloaded` is verified against disk by each row's `stem`, so the store rebuilds from mailbox plus disk; `reconcile` never moves an archived file.
-- **The mailbox wins a message's physical home; buckets are views** (2026-07-13). A manifest is the observation record *of a mailbox*. If a topical rule could pull a Gmail-owned message into `shopping`, the next `catalog` would re-observe it in Gmail and write it back — the same message in two stores forever, recreated by every run. So a bucket is the physical home only for mail no mailbox owns, and `report --bucket` answers the topical question as a view. The counterparty map originally outranked the mailbox; it was inverted for exactly this reason.
-- **Routing is per thread, never per message** (2026-07-13). A conversation you were addressed on in some replies and cc'd on in others would otherwise split across two stores, and a thread has one `thread_id` and one store by construction.
+- **A unified manifest, not two indexes** (ADR 0002). One row per message carrying both observation (`deleted`) and settlement (`downloaded`), year-sharded so a write touches only the affected years. Rejected: separate "seen" and "held" indexes, which drift apart.
+- **The `.eml` is the truth, the manifest is a cache** (ADR 0002). `downloaded` is verified against disk by each row's `stem`, so the account rebuilds from mailbox plus disk; `reconcile` never moves an archived file.
+- **The mailbox wins a message's physical home; buckets are views** (2026-07-13). A manifest is the observation record *of a mailbox*. If a topical rule could pull a Gmail-owned message into `shopping`, the next `catalog` would re-observe it in Gmail and write it back — the same message in two accounts forever, recreated by every run. So a bucket is the physical home only for mail no mailbox owns, and `report --bucket` answers the topical question as a view. The counterparty map originally outranked the mailbox; it was inverted for exactly this reason.
+- **Routing is per thread, never per message** (2026-07-13). A conversation you were addressed on in some replies and cc'd on in others would otherwise split across two accounts, and a thread has one `thread_id` and one account by construction.
 - **The sender counts as a participant** (2026-07-13). Routing on recipients alone stranded every outbound thread, because mail *you sent* is addressed entirely to counterparties.
 - **Three maps, not one** (2026-07-13). "This address is me" and "this counterparty's mail goes here" have the same file shape and opposite meanings. Listing IKEA in the identity map makes every message *from* IKEA look outbound, so it files under the recipient's domain instead of `ikea.com`. Separate files, separate loaders.
-- **`--mail-account` is a destination, not a filter, and the guard exists because that cost data** (2026-07-13). Ingesting one folder twice under two accounts filed the same messages into two stores. Nothing was lost (ingest is additive), but the recovery was a hand-written script. Omitting the account routes each thread; naming one files everything into that store unchecked.
-- **Never create a store; fail closed on an absent mail root** (2026-07-13). The tree is designed to live in an encrypted (Cryptomator) vault, and a *locked* vault leaves its mount point as an ordinary empty directory. wicket read that as "a fresh, empty store" and would `mkdir` an account and write mail **in plaintext underneath the vault**. Every verb now refuses and creates nothing; creating a destination is always an explicit owner `mkdir`.
+- **`--mail-account` is a destination, not a filter, and the guard exists because that cost data** (2026-07-13). Ingesting one folder twice under two accounts filed the same messages into two accounts. Nothing was lost (ingest is additive), but the recovery was a hand-written script. Omitting the account routes each thread; naming one files everything into that account unchecked.
+- **Never infer an account; fail closed on an absent mail root** (2026-07-13). The tree is designed to live in an encrypted (Cryptomator) vault, and a *locked* vault leaves its mount point as an ordinary empty directory. wicket read that as "a fresh, empty account" and would `mkdir` an account and write mail **in plaintext underneath the vault**. Every verb now refuses and creates nothing; creating a destination is the owner's explicit act, `wicket account create` (2026-12-29; before it, an owner `mkdir`).
 - **Trash, never unlink** (2026-07-13). The archive is the record and the source folder is a volatile inbox, so an ingested `.eml` is *moved* to `~/.Trash` once durably archived. The destructive default still has an undo.
 - **App password, not OAuth** (initial). No consent screen, no cloud project, no refresh dance. The cost is a standing credential; the mitigations are that it is account-scoped and revocable in one click, and that `SELECT` is read-only, so it can only ever read.
 - **Rejected: symlinking bucket views into the account archives.** Attractive (one physical copy, browsable in Finder), and already the pattern delphi uses. Deferred because Cryptomator serves the vault over FUSE-T or WebDAV, which do not implement BSD file flags and where symlink support is backend-dependent — the view would be unreliable exactly where the data is going to live (`ADR-MAIL.md`).
 
 ### §2.10 Operational
-<!-- {version: "0.30.0", sources: {"Makefile": "17dada9faa71", "README.md": "604ed42ce791", "pyproject.toml": "e3ceb7928ec6", "racecar.mk": "f12e84b436cb", "src/wicket/cron/lib/jobs.py": "c4fc947c63d5", "src/wicket/log.py": "74b6cd2971c5"}} -->
+<!-- {version: "0.30.0", sources: {"Makefile": "17dada9faa71", "README.md": "d41346b3fe89", "pyproject.toml": "d3cd3a765dbc", "racecar.mk": "f12e84b436cb", "src/wicket/cron/lib/jobs.py": "1b3b91647739", "src/wicket/log.py": "3997534cda2e"}} -->
 
 - **Install:** `curl -fsSL https://wicket.xcv.org/install.sh | sh` or `brew install vishalapte/tap/wicket`, both the release's `wicket-<os>-<arch>.tar.gz` (a relocatable CPython with wicket in it, built by `make dist`); from a checkout, `python3 -m venv .venv && pip install -e .` (Python 3.12+). `make install-dev` adds the dev tools, the pre-commit hooks and, on macOS, Lima (for `make test-install-linux`). No runtime system dependencies, no services.
 - **Gate:** `make check` (isort, black, pylint, pytest) plus `lint-imports`, which must report `Contracts: 1 kept, 0 broken.` The import-linter contract in `pyproject.toml` is the one statement of the layers, downward only; read them there.
@@ -444,13 +447,13 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 - **Backups are racecar's two cron jobs, and both ship off.** `snapshot` commits each folder its file names and `syncdata` copies from a named host; the owner turns them on. The mail tree is not in delphi's S3 corpus backup, and this machine has no Time Machine destination. Encryption (planned) is not a backup. Anything destructive should be preceded by an explicit copy.
 
 ### §2.11 Weirdness
-<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/reconcile.py": "39f809fe8b32", "src/wicket/root/api.py": "23d60a380680"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/reconcile.py": "d59dca77a973", "src/wicket/root/api.py": "cfcaa35aaa7a"}} -->
 
-**An empty mail root is an error, not an empty store.** Every other tool treats "directory missing" as "nothing here yet, let me create it". wicket refuses and exits 2. The tree is designed to live in an encrypted vault, and a *locked* vault is indistinguishable from an empty directory — writing there would leave your mail in plaintext underneath the mount point, invisible to the vault forever. Fail closed.
+**An empty mail root is an error, not an empty account.** Every other tool treats "directory missing" as "nothing here yet, let me create it". wicket refuses and exits 2. The tree is designed to live in an encrypted vault, and a *locked* vault is indistinguishable from an empty directory — writing there would leave your mail in plaintext underneath the mount point, invisible to the vault forever. Fail closed. A mail root missing its `accounts/` or `mappings/` folder is refused the same way.
 
 **`--mail-account` means the opposite of what you expect on `ingest`.** Everywhere else in wicket it selects *which mailbox's data* you are working with. On `ingest` it selects *where the output goes* and says nothing about the input. Omitting it is the safe, routing behavior; passing it is the sharp edge. Nothing checks a named account against the folder's recipients.
 
-**`report --bucket` refuses `--mail-account`.** Not a bug: a bucket is a question about every store at once, so scoping it to one account would answer a question nobody asked.
+**`report --bucket` refuses `--mail-account`.** Not a bug: a bucket is a question about every account at once, so scoping it to one account would answer a question nobody asked.
 
 **A dotted directory is not an account.** `known_accounts` skips anything beginning with `.`, because the mail tree is often a git repo and `.git` was briefly a candidate destination for your mail.
 
@@ -464,7 +467,7 @@ All five maps are optional, and **nothing in them is inferred** — an entry exi
 **Case: library with a network dependency.** wicket publishes no service. It *consumes* one — Gmail's or Fastmail's IMAP endpoint, by the account's provider — and the contract below is that upstream's, not wicket's.
 
 ### §3.1 Environments
-<!-- {version: "0.30.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/env.py": "b9c7b4ac8e4d", "src/wicket/provider.py": "2f11b65969b1"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/env.py": "1edc5bf8a9f1", "src/wicket/provider.py": "2f11b65969b1"}} -->
 
 | Env | Base URL | Region | Access | Credentials source |
 |---|---|---|---|---|
@@ -484,7 +487,7 @@ An **app password**, not OAuth: no browser flow, no consent screen, no cloud pro
 Lifetime: until revoked. Scope: that account's mail over IMAP. **Kill switch:** revoke it in one click at the same URL. The blast radius is bounded further by the hard invariant that `SELECT` is always read-only — the credential can only ever *read*.
 
 ### §3.3 Operations
-<!-- {version: "0.29.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/provider.py": "2f11b65969b1", "src/wicket/root/lib/catalog.py": "8501d673a2a9", "src/wicket/root/lib/fetch_imap.py": "279f88be127d"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/provider.py": "2f11b65969b1", "src/wicket/root/lib/catalog.py": "95b4442b0a5b", "src/wicket/root/lib/fetch_imap.py": "ff7c805abda7"}} -->
 
 The upstream operations wicket actually calls, all read-only:
 
@@ -497,12 +500,12 @@ The upstream operations wicket actually calls, all read-only:
 There is **no send, no STORE, no flag, no expunge, and no move** anywhere in the codebase, and there must never be.
 
 ### §3.4 Rate limits
-<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "b9c7b4ac8e4d"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/env.py": "1edc5bf8a9f1"}} -->
 
 Google does not publish a documented IMAP request limit, but **caps simultaneous IMAP connections around 15**. wicket's pool is `DEFAULT_THREADS = 4` (one connection per worker, because `imaplib` is not thread-safe across commands), deliberately well under. Raising `--threads` toward the cap risks `[ALERT] Too many simultaneous connections`. There is no retry-with-backoff layer today: a failed run is simply re-run, and re-runs are idempotent, which is the whole mitigation.
 
 ### §3.5 Errors
-<!-- {version: "0.29.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/error-codes.jsonl": "feba47c4a848", "src/wicket/errors.py": "7a0a0895a74c"}} -->
+<!-- {version: "0.30.0", sources: {"src/wicket/auth.py": "eb7878e0207f", "src/wicket/error-codes.jsonl": "6b1a5402464c", "src/wicket/errors.py": "7a0a0895a74c"}} -->
 
 Every refusal carries a `reason` code from `src/wicket/error-codes.jsonl`, the one home for each code's exit status, when it happens and its fix (`no_mail_root`, `unknown_account`, `halted`, `busy`, `no_credentials`, `no_provider`, `unreachable`, `imap` and the rest). On a terminal the message is followed by `fix: ...` from that file; in `log/wicket.log` the refusal is `reason=<code>`. Exit 2 is a refusal to fix by hand, exit 1 a failure a retry may clear (`unreachable`, `imap`, `crontab_refused`). A rejected app password is not a refusal code: it writes the account's HALT, and every later run is refused `halted` until `wicket.halt clear`. Under `--non-interactive` every refusal exits non-zero and loudly — intentional, for cron.
 
@@ -511,7 +514,7 @@ Every refusal carries a `reason` code from `src/wicket/error-codes.jsonl`, the o
 | `[ALERT] Too many simultaneous connections` | Above Gmail's ~15-connection cap | Lower `--threads`. |
 
 ### §3.6 SDKs
-<!-- {version: "0.30.0", sources: {"README.md": "604ed42ce791", "pyproject.toml": "e3ceb7928ec6"}} -->
+<!-- {version: "0.30.0", sources: {"README.md": "d41346b3fe89", "pyproject.toml": "d3cd3a765dbc"}} -->
 
 None — neither this library nor the upstream publishes one for this use. wicket *is* the client, and it depends on nothing but `imaplib` from the standard library, the admin page's optional extra aside. Consumers depend on wicket by git tag:
 
@@ -524,7 +527,7 @@ dependencies = ["wicket @ git+https://github.com/vishalapte/wicket.git@<tag>"]
 **Least confident**
 
 - §2.2 and §2.4: two inventory kinds, `entity` (inventory[4]) and `library-export` (inventory[5]), are **declared-only** (`derivation: none`) and covered by no extractor, so `WICKET-INVENTORY.md` lists neither. Frontmatter `entities` and `library_exports` are the author's claim rather than a checked set; the losslessness invariant does not cover them.
-- §2.2 (Entities): every store-shaped entity now declares its `plane` and carries neither `path_pattern` nor `count`. An earlier revision of this brief published row and file counts read off the owner's own mail root; those are facts about the records, not about the program, and they are gone rather than updated (PRINCIPLES.md R-08).
+- §2.2 (Entities): every account-shaped entity now declares its `plane` and carries neither `path_pattern` nor `count`. An earlier revision of this brief published row and file counts read off the owner's own mail root; those are facts about the records, not about the program, and they are gone rather than updated (PRINCIPLES.md R-08).
 - §3.4 (Rate limits): the "~15 simultaneous IMAP connections" cap is asserted in wicket's own code comments (`src/wicket/env.py`, near `DEFAULT_THREADS`), not from a Google document I read. The "no backoff layer" claim comes from reading the workers; verify with `grep -rn "retry\|backoff\|sleep" src/wicket/`.
 - §2.9 (Design decisions): every decision dated 2026-07-13 was made in a single working session. The rationale is faithful, but no ADR records it — the bucket/routing model in particular deserves one before it hardens. Verify against the `## 0.3.0` block in `CHANGELOG.md`.
 - §2.5 (Internal contracts): the `uchg` immutable-flag pin specified in `docs/adr/ADR-MAIL.md` is built as `wicket pin`; delphi's hook and gantry's mail tool still call gantry's own pin until they switch. wicket has no prune verb.

@@ -7,7 +7,7 @@ bearing: contract
 
 # excluded_senders
 
-`<mail-root>/excluded-senders.json` (`exclusions.excluded_senders_path`;
+`<mail-root>/mappings/excluded-senders.json` (`exclusions.excluded_senders_path`;
 `$WICKET_EXCLUDED_SENDERS` names another file), edited by hand: no noun writes it. It answers
 *which senders do I never keep?*: keyed as [`excluded_lists`](excluded_lists.md) is (`"*"` or
 an account, held by the reader to the accounts dir, so a string here), each value a list of

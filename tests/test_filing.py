@@ -1,7 +1,7 @@
 """What ingest files, and what it skips (plan rule 14).
 
 These tests drive ingest's production path (`ingest_folder`, and `ingest_routed` for a
-message another store holds: it is not filed again). A row the owner marked
+message another account holds: it is not filed again). A row the owner marked
 ``excluded`` is skipped, counted, and its source kept. A row records no folder and no
 label: a message's one file is ``messages/YYYY/MM/<stem>.eml``.
 """
@@ -16,7 +16,7 @@ import pytest
 import wicket.root.lib.ingest as ingest_lib
 from tests.conftest import eml
 from wicket.env import account_of
-from wicket.manifest import load_store, shard_path, write_shard
+from wicket.manifest import load_account, shard_path, write_shard
 from wicket.records import Row
 from wicket.root.lib.ingest import Target, ingest_routed
 from wicket.root.lib.renderer.plaintext import print_ingest
@@ -26,8 +26,8 @@ ME = "you@gmail.com"
 
 def _target(root: Path, account: str = ME) -> Target:
     return Target(
-        store_dir=root / account / "manifest",
-        messages_dir=root / account / "messages",
+        manifest_dir=root / "accounts" / account / "manifest",
+        messages_dir=root / "accounts" / account / "messages",
         account=account,
     )
 
@@ -42,7 +42,7 @@ def test_an_excluded_row_is_skipped_counted_and_kept_at_the_source(
         "msgid": "1a",
         "excluded": "owner deleted 2026-10-01",
     }
-    write_shard(shard_path(target.store_dir, 2026), {"dup@test": row})
+    write_shard(shard_path(target.manifest_dir, 2026), {"dup@test": row})
     eml(tmp_path / "src", "dup", frm="news@spam.com", to=ME)
     trashed: list[list[Path]] = []
 
@@ -55,33 +55,34 @@ def test_an_excluded_row_is_skipped_counted_and_kept_at_the_source(
     assert (stats["added"], stats["excluded"]) == (0, 1)
     assert not target.messages_dir.exists()  # not archived
     assert trashed == [[]]  # its source is not trashed
-    assert load_store(target.store_dir)["dup@test"] == row
+    assert load_account(target.manifest_dir)["dup@test"] == row
 
 
-def _threads(root: Path, store: str) -> dict[str, object]:
+def _threads(root: Path, account: str) -> dict[str, object]:
     return {
-        i: r.get("thread_id") for i, r in load_store(root / store / "manifest").items()
+        i: r.get("thread_id")
+        for i, r in load_account(root / "accounts" / account / "manifest").items()
     }
 
 
-def test_a_message_another_store_holds_is_not_filed_again(
+def test_a_message_another_account_holds_is_not_filed_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A routed run never files a second copy of what another store holds.
+    """A routed run never files a second copy of what another account holds.
 
     The bucket holds x. A later export holds x again with two replies from you, so the
     mailbox wins the thread: the replies file there under x's thread id, x stays in the
     bucket alone, and its source file counts as archived.
     """
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    stores = {ME, "shopping"}
+    accounts = {ME, "shopping"}
     aliases = {"*@shop.you.com": "shopping", "shopping": "shopping"}
 
     def routed(src: Path) -> dict[str, object]:
         return ingest_routed(
             src=src,
-            targets={a: _target(tmp_path / "mail", a) for a in stores},
-            account_for=lambda address: account_of(address, aliases, stores),
+            targets={a: _target(tmp_path / "mail", a) for a in accounts},
+            account_for=lambda address: account_of(address, aliases, accounts),
             to_trash=True,
         )
 
@@ -107,6 +108,6 @@ def test_a_message_another_store_holds_is_not_filed_again(
         cast(Any, {"mode": "routed", "dry_run": False, "to_trash": True, **stats})
     )
     assert (
-        "held by another store: 1 message(s), not filed again"
+        "held by another account: 1 message(s), not filed again"
         in capsys.readouterr().out
     )

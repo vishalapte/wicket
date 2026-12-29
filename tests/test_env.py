@@ -25,7 +25,11 @@ from wicket.env import (
 
 
 def _aliases(root: Path, mapping: dict[str, list[str]]) -> Path:
-    (root / ACCOUNT_ALIASES_FILENAME).write_text(json.dumps(mapping), encoding="utf-8")
+    (root / "accounts").mkdir(exist_ok=True)
+    (root / "mappings").mkdir(exist_ok=True)
+    (root / "mappings" / ACCOUNT_ALIASES_FILENAME).write_text(
+        json.dumps(mapping), encoding="utf-8"
+    )
     return root
 
 
@@ -82,8 +86,8 @@ def test_a_bad_alias_map_is_refused(
 def test_an_alias_of_an_existing_account_is_refused(
     alias: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "you@example.com").mkdir()
-    (tmp_path / "travel").mkdir()
+    (tmp_path / "accounts" / "you@example.com").mkdir(parents=True)
+    (tmp_path / "accounts" / "travel").mkdir()
     _aliases(tmp_path, {"travel": [alias]})
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
     # The address already is the account; as an alias it would take the whole account
@@ -96,44 +100,45 @@ def test_an_alias_of_an_existing_account_is_refused(
 def test_resolve_account_maps_an_alias_to_its_primary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "you@gmail.com").mkdir()
+    (tmp_path / "accounts" / "you@gmail.com").mkdir(parents=True)
     _aliases(tmp_path, {"you@gmail.com": ["burner@duck.com"]})
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
     # An address you merely receive at resolves to the account that owns it,
-    # instead of minting a store of its own.
+    # instead of minting an account of its own.
     assert resolve_account("burner@duck.com") == "you@gmail.com"
 
 
 @pytest.mark.parametrize(
-    "stores",
+    "accounts",
     [
-        pytest.param(["you@gmail.com"], id="one store"),
+        pytest.param(["you@gmail.com"], id="one account"),
         # what a locked vault leaves: an empty mount point
         pytest.param([], id="empty mail root"),
     ],
 )
 def test_an_unknown_account_is_refused_and_nothing_is_made(
-    stores: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    accounts: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv(env.ACCOUNT_ALIASES_ENV_VAR, raising=False)
     root = tmp_path / "mail"
-    root.mkdir()
-    for store in stores:
-        (root / store).mkdir()
+    (root / "accounts").mkdir(parents=True)
+    (root / "mappings").mkdir()
+    for account in accounts:
+        (root / "accounts" / account).mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", root)
     with pytest.raises(env.UnknownAccount, match="unknown account"):
         account = env.resolve_account(
             "typo@gmial.com"
-        )  # a typo must not become a store
-        with env.store_lock(env.resolve_store_dir(account)):
+        )  # a typo must not become an account
+        with env.account_lock(env.resolve_manifest_dir(account)):
             pass
-    assert sorted(p.name for p in root.iterdir()) == stores
+    assert sorted(p.name for p in (root / "accounts").iterdir()) == accounts
 
 
 # --- fail closed on an unmounted vault ------------------------------------
 
 
-def test_no_store_is_created_when_the_root_is_absent(
+def test_no_account_is_created_when_the_root_is_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "gone"
@@ -228,8 +233,8 @@ def test_each_map_default_is_named_alike_in_code_and_defaults_json(
     path_of: Callable[[Path], Path], name: str, file: str, tmp_path: Path
 ) -> None:
     # The default name has two homes, the code and defaults.json; this holds them equal.
-    assert path_of(tmp_path) == tmp_path / file
-    assert DEFAULTS[name] == f"<WICKET_DATA_DIR>/{file}"
+    assert path_of(tmp_path) == tmp_path / "mappings" / file
+    assert DEFAULTS[name] == f"<WICKET_DATA_DIR>/mappings/{file}"
 
 
 # --- the app-password file -------------------------------------

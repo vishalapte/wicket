@@ -1,7 +1,7 @@
 """The wicket views as terminal text.
 
 Every line this noun's cli prints is written here. Each ``print_<verb>`` takes that verb's
-result and writes it; it reads no store and decides nothing, and it reads the same types
+result and writes it; it reads no file and decides nothing, and it reads the same types
 the api returns, so what it prints cannot drift from them. A diagnostic (a warning, a
 refusal) is a message-only log record, not a print: the stderr handler shows its text.
 It logs no event: the api logs each one, so ``wicket.log`` is the same whether the text
@@ -19,13 +19,13 @@ from wicket.lib.apply import print_dry_run
 from ..results import (
     AccountsView,
     BucketView,
-    BusyStore,
+    BusyAccount,
     ByYearView,
     CatalogRoot,
     FetchRoot,
     FilterRoot,
+    IngestAccount,
     IngestRoot,
-    IngestStore,
     InitRoot,
     ReportRoot,
     ResolveRoot,
@@ -70,7 +70,7 @@ def print_catalog(result: CatalogRoot) -> None:
     verb = "would write" if result["dry_run"] else "wrote"
     print(
         f"done: observed {result['messages']} message(s); {verb} "
-        f"{result['shards']} year shard(s) under {result['store_dir']}"
+        f"{result['shards']} year shard(s) under {result['manifest_dir']}"
         + (f"; removed {result['removed']} stale shard(s)" if result["removed"] else "")
         + (
             f"; {result['boundary_drops']} boundary overlap(s) deduped"
@@ -148,10 +148,10 @@ def _filed_lines(filed: dict[str, list[str]]) -> list[str]:
     return lines
 
 
-def _single(result: IngestRoot) -> IngestStore:
-    """A single-target run's one store, shaped like one entry of a routed run's list."""
+def _single(result: IngestRoot) -> IngestAccount:
+    """A single-target run's one account, shaped like one entry of a routed run's list."""
     found = cast(dict[str, object], result)
-    return cast(IngestStore, {k: found[k] for k in IngestStore.__annotations__})
+    return cast(IngestAccount, {k: found[k] for k in IngestAccount.__annotations__})
 
 
 def mismatch_lines(mismatches: list[SubjectMismatch]) -> list[str]:
@@ -197,7 +197,7 @@ def unreadable_lines(unreadable: list[UnreadableFile]) -> list[str]:
 def ingest_lines(result: IngestRoot) -> list[str]:
     """A ``--src`` run's summary: what was parsed, where it went, what was left.
 
-    The api says these lines too, when a run skips a busy store or an unreadable file.
+    The api says these lines too, when a run skips a busy account or an unreadable file.
     """
     verb = "would add" if result["dry_run"] else "added"
     lines = [
@@ -206,8 +206,8 @@ def ingest_lines(result: IngestRoot) -> list[str]:
     ]
     lines += unreadable_lines(result.get("unreadable", []))
     lines += reused_lines(result.get("reused_message_ids", []))
-    stores = result["accounts"] if result["mode"] == "routed" else [_single(result)]
-    for got in stores:
+    accounts = result["accounts"] if result["mode"] == "routed" else [_single(result)]
+    for got in accounts:
         by_year = ", ".join(f"{y}:{n}" for y, n in got["added_by_year"].items())
         line = f"  {verb} {got['added']} to {got['account']}"
         if by_year:
@@ -227,13 +227,13 @@ def ingest_lines(result: IngestRoot) -> list[str]:
         lines += _filed_lines(got["filed"])
     if result.get("held_elsewhere"):
         lines.append(
-            f"  held by another store: {result['held_elsewhere']} message(s), "
+            f"  held by another account: {result['held_elsewhere']} message(s), "
             "not filed again"
         )
     if result["unrouted"]:
         lines.append(
             f"  left alone: {result['unrouted']} message(s) addressed to no known "
-            "account (add an alias, or create the store, to claim them)"
+            "account (add an alias, or create the account, to claim them)"
         )
     if result.get("unrouted_held"):
         lines.append(f"  already archived: {result['unrouted_held']} of them")
@@ -244,12 +244,12 @@ def ingest_lines(result: IngestRoot) -> list[str]:
     return lines
 
 
-def busy_lines(busy: list[BusyStore]) -> list[str]:
-    """Each store a routed run skipped, its holder, and the messages left for next time."""
+def busy_lines(busy: list[BusyAccount]) -> list[str]:
+    """Each account a routed run skipped, its holder, and the messages left for next time."""
     return [
-        f"busy: {store['account']} is locked by pid {store['pid'] or '?'}; its "
-        f"{store['messages']} message(s) were left for the next run"
-        for store in busy
+        f"busy: {account['account']} is locked by pid {account['pid'] or '?'}; its "
+        f"{account['messages']} message(s) were left for the next run"
+        for account in busy
     ]
 
 
@@ -323,20 +323,20 @@ def print_ingest(result: IngestRoot) -> None:
 
 
 def _print_bucket(view: BucketView) -> None:
-    """Per store: how many messages the bucket claims, and from which domains."""
-    if not view["stores"]:
-        print(f"{view['name']}: no mail in any store")
+    """Per account: how many messages the bucket claims, and from which domains."""
+    if not view["accounts"]:
+        print(f"{view['name']}: no mail in any account")
         return
-    for store in view["stores"]:
+    for account in view["accounts"]:
         print(
-            f"{store['account']}: {store['messages']} message(s), "
-            f"{store['held']} held locally"
+            f"{account['account']}: {account['messages']} message(s), "
+            f"{account['held']} held locally"
         )
-        for row in store["domains"]:
+        for row in account["domains"]:
             print(f"  {row['count']:>6}  {row['domain']}")
     print(
-        f"{view['name']}: {view['total']} message(s) across {len(view['stores'])} "
-        "store(s)"
+        f"{view['name']}: {view['total']} message(s) across {len(view['accounts'])} "
+        "account(s)"
     )
 
 
@@ -466,7 +466,7 @@ def print_report(result: ReportRoot) -> None:
             print(f"{message['file']}\t{message.get('subject') or ''}")
     else:
         counts = result["counts"]
-        print(f"manifest: {result['store_dir']}")
+        print(f"manifest: {result['manifest_dir']}")
         print(f"  messages           {counts['messages']:>8}")
         print(f"  downloaded         {counts['downloaded']:>8}  (held locally)")
         print(f"    gone from mailbox{counts['downloaded_gone']:>8}  (only copy)")

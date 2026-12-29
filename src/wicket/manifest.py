@@ -1,23 +1,23 @@
 """The unified year-sharded message manifest (ADR 0002).
 
-One JSON Lines shard per UTC year at ``<store-dir>/<YYYY>.jsonl``, one row per
+One JSON Lines shard per UTC year at ``<manifest-dir>/<YYYY>.jsonl``, one row per
 message keyed by the provider-neutral ``id``, oldest ``date`` first. ``catalog``
 writes the observation fields and ``deleted``; ``ingest`` writes the settlement
 fields (``downloaded``, ``stem``) as it files a body. A catalog rewrite
 of a shard refreshes observation and preserves settlement, so the two never
 clobber each other.
 
-Also the one home for where a message's file lives: ``<store>/messages/YYYY/MM/
+Also the one home for where a message's file lives: ``<account>/messages/YYYY/MM/
 <stem>.eml`` (`message_file`), found by its row's ``stem`` (`message_files`,
 `eml_on_disk`). ADR-MAIL, 2026-11-14: one file per message, never moved, no folders.
 
-Also the reader of ``<store>/staging/`` (`staged_files`); the name ``fetch`` gives a
+Also the reader of ``<account>/staging/`` (`staged_files`); the name ``fetch`` gives a
 staged body is its provider's (`wicket.provider`), so writer and reader share one rule.
 
-Pure stdlib, operates on paths and dicts: it is the shared store below the
+Pure stdlib, operates on paths and dicts: it is the shared manifest below the
 verbs, fully testable without a mailbox.
 
-The store is a *cache* (ADR 0002): ``downloaded`` is ground-truthed by the
+The manifest is a *cache* (ADR 0002): ``downloaded`` is ground-truthed by the
 ``.eml`` on disk, so the whole thing
 is rebuildable from mailbox + disk by re-running the verbs.
 """
@@ -46,9 +46,9 @@ CARRIED_FIELDS: tuple[Literal["downloaded", "stem", "excluded"], ...] = (
 Shard = dict[str, Row]  # keyed by `id`
 
 
-def shard_path(store_dir: Path, year: int) -> Path:
+def shard_path(manifest_dir: Path, year: int) -> Path:
     """Path of the shard holding messages whose UTC `date` year is `year`."""
-    return store_dir / f"{year}.jsonl"
+    return manifest_dir / f"{year}.jsonl"
 
 
 def read_shard(path: Path) -> Shard:
@@ -166,7 +166,7 @@ def write_shard(path: Path, rows: Shard) -> None:
 
     The oldest message is the first line and the newest the last; two rows of one
     ``date`` go in ``id`` order. Every row's ``date`` must be UTC (`utc_date`), or
-    nothing is written. Deterministic so an unchanged store rewrites
+    nothing is written. Deterministic so an unchanged manifest rewrites
     byte-identically (idempotent). Private mailbox metadata, so the dir is `0700`
     and the file `0600`. Written as `write_eml` writes (`write_atomic`), so a
     crash leaves the old shard or the new one, whole.
@@ -178,15 +178,15 @@ def write_shard(path: Path, rows: Shard) -> None:
     write_atomic(path, data.encode("utf-8"), 0o600)
 
 
-def store_shards(store_dir: Path) -> list[Path]:
-    """The year shards (``YYYY.jsonl``) in a store dir, sorted; empty if the dir is absent."""
-    if not store_dir.exists():
+def manifest_shards(manifest_dir: Path) -> list[Path]:
+    """The year shards (``YYYY.jsonl``) in a manifest dir, sorted; empty if the dir is absent."""
+    if not manifest_dir.exists():
         return []
-    return sorted(store_dir.glob("[0-9][0-9][0-9][0-9].jsonl"))
+    return sorted(manifest_dir.glob("[0-9][0-9][0-9][0-9].jsonl"))
 
 
-def scan_store(
-    store_dir: Path, lines: Callable[[bytes], set[int] | None]
+def scan_account(
+    manifest_dir: Path, lines: Callable[[bytes], set[int] | None]
 ) -> Iterator[tuple[int, Row]]:
     """Each row on a line ``lines`` picks, with its shard's UTC year, oldest shard first.
 
@@ -194,7 +194,7 @@ def scan_store(
     where each line it picks starts, or None for every line; no other line is decoded
     (`wicket.search.shard_lines`).
     """
-    for path in store_shards(store_dir):
+    for path in manifest_shards(manifest_dir):
         year = int(path.stem)
         data = path.read_bytes()
         picked = lines(data.lower())
@@ -256,18 +256,18 @@ def row_file(
     return find(year, str(row.get("stem") or ""), month)
 
 
-def read_shards(store_dir: Path) -> dict[int, Shard]:
-    """Every year shard of a store by its UTC year, oldest first; empty if none."""
-    return {int(path.stem): read_shard(path) for path in store_shards(store_dir)}
+def read_shards(manifest_dir: Path) -> dict[int, Shard]:
+    """Every year shard of an account by its UTC year, oldest first; empty if none."""
+    return {int(path.stem): read_shard(path) for path in manifest_shards(manifest_dir)}
 
 
 @dataclass(frozen=True)
-class StoreIndex:
-    """A store read once: every year shard (``shards``, by UTC year) and every message
+class AccountIndex:
+    """An account read once: every year shard (``shards``, by UTC year) and every message
     file by stem (``files``, `message_files`).
 
     A verb that reconciles reads it once (`read_index`); the reconcile fixes its rows in
-    place, and every later step reads the store from it instead of from disk again. A
+    place, and every later step reads the account from it instead of from disk again. A
     step that writes a shard puts the shard it wrote back into ``shards``.
     """
 
@@ -275,16 +275,16 @@ class StoreIndex:
     files: dict[str, Path]
 
 
-def read_index(store_dir: Path, messages_dir: Path) -> StoreIndex:
-    """The store's `StoreIndex`: one read of its shards, one walk of ``messages_dir``."""
-    return StoreIndex(read_shards(store_dir), message_files(messages_dir))
+def read_index(manifest_dir: Path, messages_dir: Path) -> AccountIndex:
+    """The account's `AccountIndex`: one read of its shards, one walk of ``messages_dir``."""
+    return AccountIndex(read_shards(manifest_dir), message_files(messages_dir))
 
 
-def load_store(store_dir: Path) -> Shard:
+def load_account(manifest_dir: Path) -> Shard:
     """Load every shard into one ``{id: row}`` map; a later shard wins an id seen twice."""
     return {
         id_: row
-        for rows in read_shards(store_dir).values()
+        for rows in read_shards(manifest_dir).values()
         for id_, row in rows.items()
     }
 
@@ -317,7 +317,7 @@ def message_files(messages_dir: Path) -> dict[str, Path]:
 def eml_on_disk(row: Row, files: Collection[str]) -> bool:
     """Whether a row's ``.eml`` is on disk: the ground truth for ``downloaded``.
 
-    ``files`` is the store's `message_files` (its stems). One home for the test,
+    ``files`` is the account's `message_files` (its stems). One home for the test,
     because three callers decide on it: ``reconcile`` resets ``downloaded`` from
     it, ``fetch`` links only a copy that passes it, and ``ingest`` skips a message
     as archived only when its row passes it.

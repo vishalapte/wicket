@@ -124,15 +124,15 @@ def test_all_addresses_union_of_from_and_to(tmp_path: Path) -> None:
     ]
 
 
-# --- bucket view (a query across stores, not a relocation) ----------------
+# --- bucket view (a query across accounts, not a relocation) ----------------
 
 
 def test_bucket_rows_folds_the_domain_and_claims_only_its_own(tmp_path: Path) -> None:
     routes = {"delta.com": "travel", "travel": "travel", "ikea.com": "shopping"}
     folds = {"*.delta.com": "delta.com", "delta.com": "delta.com"}
-    store = tmp_path / "manifest"
+    manifest_dir = tmp_path / "manifest"
     write_shard(
-        store / "2026.jsonl",
+        manifest_dir / "2026.jsonl",
         {
             "a": {
                 "id": "a",
@@ -155,7 +155,7 @@ def test_bucket_rows_folds_the_domain_and_claims_only_its_own(tmp_path: Path) ->
         },
     )
 
-    got = bucket_rows(store, "travel", routes, folds)
+    got = bucket_rows(manifest_dir, "travel", routes, folds)
     assert [(domain, row["id"]) for domain, row in got] == [("delta.com", "a")]
 
 
@@ -282,7 +282,7 @@ COUNTS = {"cataloged": 9, "downloaded": 5, "excluded": 2, "deleted_on_server": 1
 
 
 def test_a_summary_reads_back_what_was_written(tmp_path: Path) -> None:
-    """last_message is written relative to the store folder and read back joined to it."""
+    """last_message is written relative to the account folder and read back joined to it."""
     path = tmp_path / "summary.txt"
     newest = tmp_path / "messages" / "2026" / "10" / "a.eml"
     write_summary(path, COUNTS, ("2026-10-30T09:05:00+00:00", str(newest)))

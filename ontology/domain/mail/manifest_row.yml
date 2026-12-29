@@ -1,5 +1,5 @@
-records: ["<store>/manifest/*.jsonl"]
-key: [$store, id]
+records: ["accounts/<account>/manifest/*.jsonl"]
+key: [$account, id]
 fields:
   id: string
   msgid: string

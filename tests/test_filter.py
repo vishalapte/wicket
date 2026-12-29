@@ -1,6 +1,6 @@
 """``wicket filter``: the stored messages a search matches, through the command line, on a
-scratch store (the plan's acceptance table). The grammar's own rows are in
-tests/test_search.py; this file holds what only the verb shows: the flags, the stores
+scratch account (the plan's acceptance table). The grammar's own rows are in
+tests/test_search.py; this file holds what only the verb shows: the flags, the accounts
 searched, the order, the refusals and the two outputs.
 """
 
@@ -23,7 +23,7 @@ from wicket.root import api
 Run = Callable[..., tuple[int, str, str]]
 WORK = "work@corp.com"
 
-# One store's rows, each (id, fields): the fields go on the row as `stored` writes it.
+# One account's rows, each (id, fields): the fields go on the row as `stored` writes it.
 Rows = list[tuple[str, dict[str, object]]]
 
 ATTACHED: Rows = [
@@ -35,7 +35,7 @@ ATTACHED: Rows = [
 
 def _stored(  # pylint: disable=too-many-arguments
     mail: Path,
-    store: str,
+    account: str,
     row_id: str,
     n: int,
     fields: dict[str, object],
@@ -43,15 +43,15 @@ def _stored(  # pylint: disable=too-many-arguments
     month: str = "07",
 ) -> Path:
     """`stored`, then ``fields`` set on the row: any key, ``from`` among them."""
-    path = stored(mail, store, row_id, stem=f"{n:016x}", month=month)
-    shard = shard_path(mail / store / "manifest", 2026)
+    path = stored(mail, account, row_id, stem=f"{n:016x}", month=month)
+    shard = shard_path(mail / "accounts" / account / "manifest", 2026)
     rows = read_shard(shard)
     rows[row_id] = cast(Row, {**rows[row_id], **fields})
     write_shard(shard, rows)
     return path
 
 
-def _store(mail: Path, rows: Rows) -> None:
+def _account(mail: Path, rows: Rows) -> None:
     for n, (row_id, fields) in enumerate(rows):
         _stored(mail, ME, row_id, n, fields)
 
@@ -170,7 +170,7 @@ def test_filter_finds(  # pylint: disable=too-many-arguments
 ) -> None:
     """What each search finds; and the same with the first pass keeping every line, so
     the first pass never drops a match (acceptance 18)."""
-    _store(mail, rows)
+    _account(mail, rows)
     code, out, _ = run_cli(root.main, ["filter", *argv, "--json"])
     assert code == 0
     assert sorted(_ids(out)) == expected
@@ -188,7 +188,7 @@ def test_filter_finds(  # pylint: disable=too-many-arguments
         pytest.param([], id="11-no-search"),
         pytest.param(
             ["--mail-account", "nobody@example.com", "--from", "x.com"],
-            id="12-no-such-store",
+            id="12-no-such-account",
         ),
         pytest.param(["--query", "subject:"], id="20-bare-subject"),
         pytest.param(["--query", "attachment:."], id="20-bare-dot"),
@@ -273,10 +273,10 @@ def test_report_subjects_prints_a_row_with_no_subject(mail: Path, run_cli: Run) 
     assert (code, out) == (0, f"{path}\t\n")
 
 
-def test_filter_from_python_reads_every_store_with_no_account(
+def test_filter_from_python_reads_every_account_with_no_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Acceptance 23: ``account`` omitted is every store."""
+    """Acceptance 23: ``account`` omitted is every account."""
     mail = mail_root(tmp_path, monkeypatch, ME, WORK)
     mine = _stored(mail, ME, "a", 1, {"from": "x@example.com"})
     work = _stored(mail, WORK, "b", 2, {"from": "y@example.com"})

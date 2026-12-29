@@ -1,6 +1,6 @@
 """fetch until throttled (plan rules 1-3 and 5 as fetch applies them).
 
-The year loop is tested with the pass stubbed (`root.lib.fetch._pass`) and the store's
+The year loop is tested with the pass stubbed (`root.lib.fetch._pass`) and the account's
 downloaded count simulated; the month workers and body checks with a fake connection.
 """
 
@@ -79,7 +79,7 @@ def _ctx(tmp_path: Path, *, dry_run: bool = False) -> fetch_lib.FetchRun:
     return fetch_lib.FetchRun(
         dest=tmp_path / "messages",
         dry_run=dry_run,
-        store_dir=tmp_path / "manifest",
+        manifest_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         provider=GMAIL,
@@ -87,7 +87,7 @@ def _ctx(tmp_path: Path, *, dry_run: bool = False) -> fetch_lib.FetchRun:
 
 
 class Years:
-    """Stub the pass: each year's queue of downloads per pass grows the store's count."""
+    """Stub the pass: each year's queue of downloads per pass grows the account's count."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, growth: dict[int, list[int]]):
         self.growth = {y: list(n) for y, n in growth.items()}

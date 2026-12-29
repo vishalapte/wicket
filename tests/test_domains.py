@@ -103,7 +103,7 @@ def test_mixed_case_domain_entries_match(tmp_path: Path) -> None:
     assert route_of("x@t.example.org", routes, aliases) == "travel"
 
 
-def test_one_domain_in_two_cases_under_two_stores_is_refused(tmp_path: Path) -> None:
+def test_one_domain_in_two_cases_under_two_accounts_is_refused(tmp_path: Path) -> None:
     with pytest.raises(BadMap, match="aliased to both"):
         parse_domain_routes(
             {"shopping": ["Example.net"], "travel": ["example.net"]},

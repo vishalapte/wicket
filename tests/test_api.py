@@ -40,11 +40,12 @@ def _held(messages: Path, mid: str, sender: str) -> tuple[str, Path]:
 
 def _seed(base: Path) -> Path:
     acct = "you@gmail.com"
-    store = base / acct / "manifest"
-    stem_a, _ = _held(base / acct / "messages", "a@x", "fares@delta.com")
-    stem_b, _ = _held(base / acct / "messages", "b@x", "sales@acme.com")
+    (base / "mappings").mkdir(parents=True, exist_ok=True)
+    manifest_dir = base / "accounts" / acct / "manifest"
+    stem_a, _ = _held(base / "accounts" / acct / "messages", "a@x", "fares@delta.com")
+    stem_b, _ = _held(base / "accounts" / acct / "messages", "b@x", "sales@acme.com")
     write_shard(
-        shard_path(store, 2024),
+        shard_path(manifest_dir, 2024),
         {
             "a@x": {
                 "id": "a@x",
@@ -83,9 +84,12 @@ def test_filter_filters_downloaded_and_the_query(
     row, eml = got[0]
     assert row["id"] == "a@x"
     assert row["stem"] == message_stem(eml.read_bytes())
-    assert eml.parent == tmp_path / "you@gmail.com" / "messages" / "2024" / "03"
+    assert (
+        eml.parent
+        == tmp_path / "accounts" / "you@gmail.com" / "messages" / "2024" / "03"
+    )
     # A file outside its shard's year is not found: the row is left out.
-    other_year = tmp_path / "you@gmail.com" / "messages" / "2023" / "03"
+    other_year = tmp_path / "accounts" / "you@gmail.com" / "messages" / "2023" / "03"
     other_year.mkdir(parents=True)
     eml.rename(other_year / eml.name)
     assert not list(root_api.filter(account="you@gmail.com", query="from:delta.com"))
@@ -95,7 +99,7 @@ def test_filter_matches_an_address_written_with_a_display_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path))
-    shard = shard_path(tmp_path / "you@gmail.com" / "manifest", 2024)
+    shard = shard_path(tmp_path / "accounts" / "you@gmail.com" / "manifest", 2024)
     rows = read_shard(shard)
     rows["b@x"][
         "from"
@@ -111,12 +115,13 @@ def test_filter_leaves_out_what_the_exclusion_maps_exclude(
     """One rule, as `report` leaves rows out: a message on an excluded list or from an
     excluded sender is not handed to a consumer, with or without a query."""
     acct = "you@gmail.com"
-    (tmp_path / acct).mkdir()
+    (tmp_path / "accounts" / acct).mkdir(parents=True)
+    (tmp_path / "mappings").mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
-    (tmp_path / "excluded-senders.json").write_text(
+    (tmp_path / "mappings" / "excluded-senders.json").write_text(
         json.dumps({"*": [{"domain": "example.net"}]})
     )
-    (tmp_path / "excluded-lists.json").write_text(
+    (tmp_path / "mappings" / "excluded-lists.json").write_text(
         json.dumps({"*": ["weekly.example.org"]})
     )
     rows: dict[str, Row] = {}
@@ -125,7 +130,7 @@ def test_filter_leaves_out_what_the_exclusion_maps_exclude(
         ("l1@example.org", "list@example.org", "weekly.example.org"),
         ("m1@example.org", "a@example.org", None),
     ]:
-        stem, _ = _held(tmp_path / acct / "messages", mid, sender)
+        stem, _ = _held(tmp_path / "accounts" / acct / "messages", mid, sender)
         row: Row = {
             "id": mid,
             "date": "2024-03-01T09:00:00+00:00",
@@ -138,7 +143,7 @@ def test_filter_leaves_out_what_the_exclusion_maps_exclude(
         if list_id:
             row["list_id"] = list_id
         rows[mid] = row
-    write_shard(shard_path(tmp_path / acct / "manifest", 2024), rows)
+    write_shard(shard_path(tmp_path / "accounts" / acct / "manifest", 2024), rows)
 
     assert report(acct)["messages"] == 1
     assert [r["id"] for r, _ in root_api.filter(account=acct)] == ["m1@example.org"]
@@ -146,14 +151,14 @@ def test_filter_leaves_out_what_the_exclusion_maps_exclude(
     assert [r["id"] for r, _ in touching] == ["m1@example.org"]
 
 
-def test_manifest_loads_whole_store(
+def test_manifest_loads_whole_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(env, "MAIL_ROOT", _seed(tmp_path))
     assert set(manifest("you@gmail.com")) == {"a@x", "b@x", "c@x"}
 
 
-# --- report api over a seeded store --------------------------------------
+# --- report api over a seeded account --------------------------------------
 
 
 def test_addresses_distinct_and_sorted(
@@ -181,19 +186,20 @@ def _account_folders(base: Path, *names: str, credential: bool = True) -> None:
             (folder / "imap.json").symlink_to(base / "gmail" / name / "imap.json")
 
 
-def _stores(*names: str) -> None:
-    """``<mail root>/<name>/`` for each name: the store the owner's ``mkdir`` makes."""
+def _accounts(*names: str) -> None:
+    """``<mail root>/accounts/<name>/`` for each name: the account the owner's ``mkdir`` makes."""
     for name in names:
-        (env.MAIL_ROOT / name).mkdir()
+        (env.MAIL_ROOT / "accounts" / name).mkdir()
 
 
 @pytest.fixture(name="state")
 def _state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A present, empty mail root (no store: a test makes the ones it names, `_stores`),
+    """A present, empty mail root (no account: a test makes the ones it names, `_accounts`),
     no $WICKET_ACCOUNT, and a ~/.config/wicket with no account folder yet."""
     monkeypatch.delenv(env.ACCOUNT_ENV_VAR, raising=False)
     empty = tmp_path / "empty"
-    empty.mkdir()
+    (empty / "accounts").mkdir(parents=True)
+    (empty / "mappings").mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", empty)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")
     return tmp_path / "wicket"
@@ -238,7 +244,7 @@ def test_resolve_account_chooses(
     linked, unlinked = folders  # with imap.json, without
     _account_folders(state, *linked)
     _account_folders(state, *unlinked, credential=False)
-    _stores(expected)
+    _accounts(expected)
     if env_var:
         monkeypatch.setenv(env.ACCOUNT_ENV_VAR, env_var)
     assert env.resolve_account(flag) == expected
@@ -248,7 +254,7 @@ def test_resolve_account_chooses(
 def test_resolve_account_refuses_with_no_folder_or_several(
     state: Path, names: tuple[str, ...]
 ) -> None:
-    """A store under the mail root is not an account folder: it is not the default."""
+    """A data folder under the mail root is not an account folder: it is not the default."""
     _seed(env.MAIL_ROOT)
     _account_folders(state, *names)
     with pytest.raises(ValueError) as refused:
@@ -298,7 +304,7 @@ def test_a_malformed_imap_json_is_no_credentials_naming_it(
         target = state / "accounts" / "you@gmail.com" / "imap.json"
     target.parent.mkdir(parents=True)
     target.write_text(text, encoding="utf-8")
-    _stores("you@gmail.com")
+    _accounts("you@gmail.com")
     code, out, err = run_cli(
         root.main, [verb, "--mail-account", "you@gmail.com", "--non-interactive"]
     )
@@ -409,7 +415,8 @@ def test_resolve_state_dir_never_creates_and_a_missing_folder_raises(
 def test_catalog_resolves_paths_and_passes_dry_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "mail" / "accounts" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "mail" / "mappings").mkdir(exist_ok=True)
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
     (tmp_path / "state" / "accounts" / "you@gmail.com").mkdir(parents=True)
@@ -436,14 +443,18 @@ def test_catalog_resolves_paths_and_passes_dry_run(
 
     assert seen["interactive"] is False  # default
     assert seen["dry_run"] is True
-    assert seen["store_dir"] == tmp_path / "mail" / "you@gmail.com" / "manifest"
+    assert (
+        seen["manifest_dir"]
+        == tmp_path / "mail" / "accounts" / "you@gmail.com" / "manifest"
+    )
     creds = tmp_path / "state" / "accounts" / "you@gmail.com" / "imap.json"
     assert seen["creds_path"] == creds
 
 
 def _gmail_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A scratch mail root and one Gmail account folder whose imap.json links to gmail/."""
-    (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "mail" / "accounts" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "mail" / "mappings").mkdir(exist_ok=True)
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
     (tmp_path / "state" / "accounts" / "you@gmail.com").mkdir(parents=True)
@@ -452,13 +463,13 @@ def _gmail_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_catalog_mailbox_without_store_dir_is_refused_before_credentials(
+def test_catalog_mailbox_without_account_dir_is_refused_before_credentials(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     run_cli: Callable[..., tuple[int, str, str]],
 ) -> None:
     """One mailbox swept into the account's own manifest would mark the rest of each
-    year deleted, so ``--mailbox`` needs ``--store-dir``: exit 2, no credential read,
+    year deleted, so ``--mailbox`` needs ``--manifest-dir``: exit 2, no credential read,
     no sweep, no IMAP."""
     _gmail_account(tmp_path, monkeypatch)
 
@@ -472,11 +483,11 @@ def test_catalog_mailbox_without_store_dir_is_refused_before_credentials(
         ["catalog", "--mail-account", "you@gmail.com", "--mailbox", "Receipts"],
     )
     assert code == 2 and out == ""
-    assert "catalog --mailbox needs --store-dir" in err
-    assert not (tmp_path / "mail" / "you@gmail.com" / "manifest").exists()
+    assert "catalog --mailbox needs --manifest-dir" in err
+    assert not (tmp_path / "mail" / "accounts" / "you@gmail.com" / "manifest").exists()
 
 
-def test_catalog_mailbox_with_store_dir_sweeps_into_it(
+def test_catalog_mailbox_with_account_dir_sweeps_into_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     run_cli: Callable[..., tuple[int, str, str]],
@@ -492,7 +503,7 @@ def test_catalog_mailbox_with_store_dir_sweeps_into_it(
         root_api, "load_credentials", lambda _p, *, interactive: ("you@gmail.com", "pw")
     )
     monkeypatch.setattr(root_api, "sweep", fake_sweep)
-    store = tmp_path / "receipts"
+    manifest_dir = tmp_path / "receipts"
     code, _out, err = run_cli(
         root.main,
         [
@@ -501,14 +512,14 @@ def test_catalog_mailbox_with_store_dir_sweeps_into_it(
             "you@gmail.com",
             "--mailbox",
             "Receipts",
-            "--store-dir",
-            str(store),
+            "--manifest-dir",
+            str(manifest_dir),
             "--years",
             "2024",
         ],
     )
     assert code == 0, err
-    assert seen["store_dir"] == store and seen["mailbox"] == "Receipts"
+    assert seen["manifest_dir"] == manifest_dir and seen["mailbox"] == "Receipts"
 
 
 # --- fetch() wiring + mutual exclusivity ----------------------------------
@@ -527,9 +538,10 @@ def test_fetch_wires_query_and_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The account folder logs in as another address (Fastmail's login@fastmail.com
-    files into another store): every path follows the account, not the login, as
+    files into another account): every path follows the account, not the login, as
     ingest --staged has it."""
-    (tmp_path / "mail" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "mail" / "accounts" / "you@gmail.com").mkdir(parents=True)
+    (tmp_path / "mail" / "mappings").mkdir(exist_ok=True)
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "state")
     (tmp_path / "state" / "accounts" / "you@gmail.com").mkdir(parents=True)
@@ -560,9 +572,16 @@ def test_fetch_wires_query_and_paths(
     assert seen["interactive"] is False  # default
     ctx: FetchRun = seen["ctx"]  # type: ignore[assignment]
     assert ctx.dry_run is True
-    assert ctx.dest == tmp_path / "mail" / "you@gmail.com" / "messages"  # reconciled
-    assert ctx.store_dir == tmp_path / "mail" / "you@gmail.com" / "manifest"
-    assert ctx.staging_dir == tmp_path / "mail" / "you@gmail.com" / "staging"
+    assert (
+        ctx.dest == tmp_path / "mail" / "accounts" / "you@gmail.com" / "messages"
+    )  # reconciled
+    assert (
+        ctx.manifest_dir
+        == tmp_path / "mail" / "accounts" / "you@gmail.com" / "manifest"
+    )
+    assert (
+        ctx.staging_dir == tmp_path / "mail" / "accounts" / "you@gmail.com" / "staging"
+    )
     assert ctx.duplicates_dir == tmp_path / "mail" / ".duplicates" / "you@gmail.com"
     assert "acme.com" in str(seen["search"])
     creds = tmp_path / "state" / "accounts" / "you@gmail.com" / "imap.json"

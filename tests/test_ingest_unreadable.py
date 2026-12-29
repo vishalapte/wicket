@@ -53,7 +53,7 @@ def _src(mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _filed(mail: Path) -> int:
-    return len(list(mail.glob("*/messages/*/*/*.eml")))
+    return len(list(mail.glob("accounts/*/messages/*/*/*.eml")))
 
 
 def _left(src: Path) -> list[str]:
@@ -106,13 +106,14 @@ def test_each_bad_file_is_logged(src: Path, run_cli: RunCli) -> None:
     assert "outcome=refused request=ingest_root exit=2 reason=unreadable_file\n" in log
 
 
-def test_a_busy_store_wins_the_code_and_the_summary_names_both(
+def test_a_busy_account_wins_the_code_and_the_summary_names_both(
     mail: Path, src: Path, run_cli: RunCli
 ) -> None:
     _folder(src / "b.eml")
-    (mail / WORK / "manifest").mkdir(parents=True)
+    (mail / "accounts" / WORK / "manifest").mkdir(parents=True)
+    (mail / "mappings").mkdir(exist_ok=True)
     eml(src, "d", frm="them@acme.com", to=WORK)
-    with env.store_lock(mail / WORK / "manifest"):
+    with env.account_lock(mail / "accounts" / WORK / "manifest"):
         code, _, err = run_cli(root.main, ["ingest", "--src", str(src)])
     assert code == 2
     assert "b.eml  Is a directory" in err and f"busy: {WORK} is locked" in err

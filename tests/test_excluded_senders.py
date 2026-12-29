@@ -1,11 +1,13 @@
 """Sender exclusions: the map, the match, and fetch consuming it.
 
-``excluded-senders.json`` at the mail root holds ``{"*": [rule], "<account>": [rule]}``, a
-rule being ``{"domain": D, "subject": S}`` with ``subject`` optional. D is a domain, which
+``excluded-senders.json`` in the mail root's ``mappings/`` holds
+``{"*": [rule], "<account>": [rule]}``, a rule being ``{"domain": D, "subject": S}`` with
+``subject`` optional. D is a domain, which
 names only itself, or ``*.parent``, which names a domain below ``parent`` when no rule names
 one in between (RFC 4592's closest encloser). A message matches when, among the rules whose
-D names its sender's domain, one has no S or an S its Subject holds in any case. fetch does not download a match, ingest skips it and leaves its file where
-it is, report counts its row as excluded, and catalog records it. No test reaches the
+D names its sender's domain, one has no S or an S its Subject holds in any case. fetch does
+not download a match, ingest skips it and leaves its file where it is, report counts its row as
+excluded, and catalog records it. No test reaches the
 network. ingest and report over this map are rows in test_exclusions.py's tables, beside
 the excluded-lists map.
 """
@@ -265,7 +267,7 @@ def _news_run(
     return FetchRun(
         dest=tmp_path / "messages",
         dry_run=True,
-        store_dir=tmp_path / "manifest",
+        manifest_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         excluded_senders=NEWS,

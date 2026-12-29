@@ -19,7 +19,7 @@ from typing import cast
 import pytest
 
 from tests.conftest import ME
-from wicket.manifest import load_store, message_files
+from wicket.manifest import load_account, message_files
 from wicket.message import attachment_names, parse_message, sender_address
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
@@ -66,7 +66,7 @@ BAD = [
 
 def _stage(mail: Path, n: int, raw: bytes) -> None:
     """Stage one body as fetch writes it."""
-    path = mail / ME / "staging" / GMAIL.staged_name(str(n), f"a{n}", JUL)
+    path = mail / "accounts" / ME / "staging" / GMAIL.staged_name(str(n), f"a{n}", JUL)
     path.parent.mkdir(parents=True)
     path.write_bytes(raw)
 
@@ -84,9 +84,9 @@ def _three(sender: bytes, rest: bytes) -> list[bytes]:
 
 def _assert_filed(mail: Path, messages: list[bytes]) -> None:
     """Every message has its row and its file, byte for byte."""
-    files = message_files(mail / ME / "messages").values()
+    files = message_files(mail / "accounts" / ME / "messages").values()
     assert sorted(f.read_bytes() for f in files) == sorted(messages)
-    rows = load_store(mail / ME / "manifest")
+    rows = load_account(mail / "accounts" / ME / "manifest")
     assert sorted(rows) == ["m1@test", "m2@test", "m3@test"]
     assert rows["m2@test"]["to"] == [ME]  # a malformed header costs only itself
 

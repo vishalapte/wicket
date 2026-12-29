@@ -1,4 +1,4 @@
-"""mailjobs (docs/MAILJOBS.md): settings.json, which stores a row reads, the window of filed
+"""mailjobs (docs/MAILJOBS.md): settings.json, which accounts a row reads, the window of filed
 mail a run tests, the dispatch, and the exit log.
 
 Everything is under ``tmp_path``: the mail root, ``~/.config`` (`env.DEFAULT_STATE_DIR`'s
@@ -161,7 +161,7 @@ def test_an_unlisted_package_runs_nothing(
     assert api.run_mailjobs(last="2d", apply=True)["started"] == 0
 
 
-# --- RULES 3-8: which stores a row reads, and whose mail ---------------------------
+# --- RULES 3-8: which accounts a row reads, and whose mail ---------------------------
 
 
 def _plan(home: Path, rows: list[JobRow]) -> list[str | None]:
@@ -211,7 +211,7 @@ def test_a_package_list_narrows_the_global_one_and_a_row_list_narrows_that(
     assert [job["own_accounts"] for job in jobs] == [False, True, True, True]
 
 
-def test_no_level_that_includes_reads_no_store(
+def test_no_level_that_includes_reads_no_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mail_root(tmp_path, monkeypatch, ME)
@@ -226,7 +226,7 @@ def test_no_level_that_includes_reads_no_store(
     [{"excluded": ["*@gfinfa.com"]}, {"included": ["typo@gmail.com"]}],
     ids=["exclusion", "inclusion"],
 )
-def test_a_pattern_that_matches_no_store_skips_the_row(
+def test_a_pattern_that_matches_no_account_skips_the_row(
     lists: dict[str, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mail_root(tmp_path, monkeypatch, ME, GFINFRA)
@@ -505,9 +505,9 @@ def test_a_run_leaves_out_a_package_switched_off(
 # --- RULES 10-12: the run, and the exit log -----------------------------------------
 
 
-def _start(home: Path, monkeypatch: pytest.MonkeyPatch, *stores: str) -> Path:
-    """A mail root holding ``stores``; ``ME``'s store holds the stored message STEM."""
-    mail = mail_root(home, monkeypatch, *stores)
+def _start(home: Path, monkeypatch: pytest.MonkeyPatch, *accounts: str) -> Path:
+    """A mail root holding ``accounts``; ``ME``'s account holds the stored message STEM."""
+    mail = mail_root(home, monkeypatch, *accounts)
     stored(mail, ME, "m1", stem=STEM, subject="your receipt")
     return mail
 
@@ -562,7 +562,7 @@ def _counted(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     return calls
 
 
-def test_one_query_over_one_set_of_stores_is_tested_once_for_every_package(
+def test_one_query_over_one_set_of_accounts_is_tested_once_for_every_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _start(tmp_path, monkeypatch, ME)
@@ -578,15 +578,15 @@ def test_one_query_over_one_set_of_stores_is_tested_once_for_every_package(
     ]
 
 
-# racecar: pins-existing each row read only its own stores before the grouping too
-def test_one_query_over_two_sets_of_stores_is_two_groups(
+# racecar: pins-existing each row read only its own accounts before the grouping too
+def test_one_query_over_two_sets_of_accounts_is_two_groups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mail = _start(tmp_path, monkeypatch, ME, OTHER)
     stored(mail, OTHER, "m2", stem="b" * 16, subject="a receipt")
     row = {"query": "subject:receipt", "handler": str(_copier(tmp_path))}
-    for app, store in (("app", ME), ("other", OTHER)):
-        _register(tmp_path, app, [{**row, "included-mail-accounts": [store]}])
+    for app, account in (("app", ME), ("other", OTHER)):
+        _register(tmp_path, app, [{**row, "included-mail-accounts": [account]}])
     calls = _counted(monkeypatch)
     result = api.run_mailjobs(last="2d")
     assert len(calls) == 2
@@ -716,7 +716,7 @@ def test_ingest_files_a_message_modified_when_filed_not_when_its_source_was(
     os.utime(source, (1_000_000_000, 1_000_000_000))  # 2001
     began = time.time()
     _ingest(tmp_path / "src", ME)
-    (filed,) = (mail / ME / "messages").rglob("*.eml")
+    (filed,) = (mail / "accounts" / ME / "messages").rglob("*.eml")
     assert filed.stat().st_mtime >= began - 1
 
 

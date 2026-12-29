@@ -1,6 +1,6 @@
 """``--apply``: the acting flag of a verb that writes the owner's maps or config.
 
-alias, store, exclude and account write files the owner authored and no command can
+alias, account routes, exclude and account write files the owner authored and no command can
 rebuild, so each of their writing verbs plans by default and writes only with
 ``--apply``. ``--dry-run`` names the default; giving both is a usage error, exit 2,
 nothing done. The one home of both flags and of the line a dry run ends with.

@@ -1,6 +1,6 @@
 """``wicket resolve`` and ``report --subjects``: a Message-ID to its stored file, by the one
-rule in `wicket.lookup`, and each stored message as a ``message`` row. Every store is a scratch
-store under tmp_path.
+rule in `wicket.lookup`, and each stored message as a ``message`` row. Every account is a scratch
+account under tmp_path.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ WORK = "work@corp.com"
 
 @pytest.fixture(name="mail")
 def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A scratch mail root with two stores and no account folders."""
+    """A scratch mail root with two accounts and no account folders."""
     return mail_root(tmp_path, monkeypatch, ME, WORK)
 
 
@@ -65,7 +65,7 @@ def test_a_bare_key_holding_a_bar_is_its_own_row(mail: Path) -> None:
     assert _files("a|b@x", "a") == [str(path), None]
 
 
-def test_the_first_store_in_sorted_order_wins(mail: Path) -> None:
+def test_the_first_account_in_sorted_order_wins(mail: Path) -> None:
     stored(mail, ME, "a@x", stem="1" * 16)
     work = stored(mail, WORK, "a@x", stem="2" * 16)
     assert sorted([ME, WORK])[0] == WORK
@@ -90,8 +90,8 @@ def test_an_excluded_row_resolves_but_subjects_leaves_it_out(mail: Path) -> None
     ]
 
 
-# racecar: pins-existing every store was already covered; only the row's shape changed
-def test_subjects_covers_every_store_with_no_account(mail: Path) -> None:
+# racecar: pins-existing every account was already covered; only the row's shape changed
+def test_subjects_covers_every_account_with_no_account(mail: Path) -> None:
     mine = stored(mail, ME, "a@x", stem="1" * 16, subject="one")
     work = stored(mail, WORK, "b@x", stem="2" * 16, subject="two")
     result = api.report_root(subjects=True)
@@ -103,7 +103,7 @@ def test_subjects_covers_every_store_with_no_account(mail: Path) -> None:
 
 def test_row_file_looks_in_the_rows_month_first_then_the_others(mail: Path) -> None:
     july = stored(mail, ME, "a@x", stem="1" * 16, month="07")
-    find = year_files(mail / ME / "messages")
+    find = year_files(mail / "accounts" / ME / "messages")
     stem = "1" * 16
     assert (
         row_file(find, 2026, {"date": "2026-07-06T09:00:00+00:00", "stem": stem})

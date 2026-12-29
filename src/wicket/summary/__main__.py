@@ -1,7 +1,7 @@
 """CLI entry: python -m wicket.summary
 
-Each account's summary.txt (<mail-root>/<store>/summary.txt): its manifest's counts and
-its newest message file, which a plain `wicket report` reads instead of the store. No
+Each account's summary.txt (<mail-root>/accounts/<account>/summary.txt): its manifest's counts and
+its newest message file, which a plain `wicket report` reads instead of the manifest. No
 verb here opens an IMAP connection.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
@@ -57,7 +57,7 @@ def parser() -> argparse.ArgumentParser:
     p = NounParser(
         module="wicket.summary",
         description=(
-            "Each account's summary.txt (<mail-root>/<store>/summary.txt): its "
+            "Each account's summary.txt (<mail-root>/accounts/<account>/summary.txt): its "
             "manifest's counts and its newest message file, which a plain "
             "`wicket report` reads."
         ),

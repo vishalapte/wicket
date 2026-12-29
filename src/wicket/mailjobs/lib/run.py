@@ -2,18 +2,18 @@
 
 `packages` reads ``settings.json``'s packages (`env.read_mailjobs_settings`); `plan` reads
 each package's settings and ``mailjobs.json`` files into jobs, each ``ready`` or ``skip``
-with its reason, and decides the stores each row reads (`accounts`); ``list`` and ``run``
+with its reason, and decides the accounts each row reads (`row_accounts`); ``list`` and ``run``
 both call it, so they say one thing. `run` finds the messages to test (every stored message
 whose file was filed within ``--last``, `from_window`, by `search.held`, the one home of
 "stored and matching"), drops the owner's own mail, groups the ready rows by their parsed
-query and the stores they read, tests each group's query once (`match_groups`, by
+query and the accounts they read, tests each group's query once (`match_groups`, by
 `search.row_test`), and with ``apply`` starts each matching row's handler once, detached,
 through `wicket.mailjobs.exit`, which logs its exit (`start`). wicket keeps no record of
 what a run handed out: a message reaches its rows on every run whose window covers its
 filing time, and each handler is its own manager. A skip is a no-op, logged as
 ``mailjobs.skip``; it holds up nothing.
 
-Read-only on the mailbox and the store: no IMAP, no write under the mail root but the
+Read-only on the mailbox and the archive: no IMAP, no write under the mail root but the
 unlinked temporary file a handler reads its input from.
 """
 
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 INCLUDED = "included-mail-accounts"
 EXCLUDED = "excluded-mail-accounts"
 
-# One store's messages to test: each stored row and its file.
+# One account's messages to test: each stored row and its file.
 Found = dict[str, list[tuple[Row, Path]]]
 
 # The process `start` runs for each handler: `wicket.mailjobs.exit`, which starts it, waits
@@ -96,10 +96,10 @@ class Package:
 @dataclass(frozen=True)
 class Context:
     """What every job is decided against: ``settings.json``'s own account patterns, the
-    stores that exist and the domain alias map."""
+    accounts that exist and the domain alias map."""
 
     wide: Lists
-    stores: frozenset[str]
+    accounts: frozenset[str]
     aliases: dict[str, str]
 
 
@@ -152,31 +152,33 @@ def wide(settings: MailjobsSettings | None) -> Lists:
     return lists(settings.get("included"), settings.get("excluded"))
 
 
-def _matches(pattern: str, store: str) -> bool:
-    """Whether ``store`` matches ``pattern``: ``*`` any run of characters, case ignored."""
-    return fnmatchcase(store.lower(), pattern.lower())
+def _matches(pattern: str, account: str) -> bool:
+    """Whether ``account`` matches ``pattern``: ``*`` any run of characters, case ignored."""
+    return fnmatchcase(account.lower(), pattern.lower())
 
 
-def accounts(row: Mapping[str, object], package: Lists, ctx: Context) -> list[str]:
-    """Every store ``row`` reads (docs/MAILJOBS.md, "Which stores a row reads").
+def row_accounts(row: Mapping[str, object], package: Lists, ctx: Context) -> list[str]:
+    """Every account ``row`` reads (docs/MAILJOBS.md, "Which accounts a row reads").
 
-    Three levels: ``settings.json``'s own lists, the package's, the row's. A store is read
+    Three levels: ``settings.json``'s own lists, the package's, the row's. An account is read
     when every level that sets an included list includes it and no level excludes it, so
     a lower level only narrows; no included list at any level reads none. Raises `_Skip`
     for an account list that is no list of strings (``bad_row``), a pattern that matches
-    no store (``unknown_account``), or no store (``no_account``).
+    no account (``unknown_account``), or no account (``no_account``).
     """
     own = lists(_row_list(row, INCLUDED), _row_list(row, EXCLUDED))
     levels = (ctx.wide, package, own)
     every = [p for lv in levels for p in [*(lv.included or []), *(lv.excluded or [])]]
-    unknown = sorted({p for p in every if not any(_matches(p, s) for s in ctx.stores)})
+    unknown = sorted(
+        {p for p in every if not any(_matches(p, s) for s in ctx.accounts)}
+    )
     if unknown:
         raise _Skip("unknown_account", unknown)
-    includes = [_matching(lv.included, ctx.stores) for lv in levels if lv.included]
+    includes = [_matching(lv.included, ctx.accounts) for lv in levels if lv.included]
     if not includes:
         raise _Skip("no_account")
     excluded = set().union(
-        *(_matching(lv.excluded, ctx.stores) for lv in levels if lv.excluded)
+        *(_matching(lv.excluded, ctx.accounts) for lv in levels if lv.excluded)
     )
     reads = sorted(set.intersection(*includes) - excluded)
     if not reads:
@@ -184,9 +186,9 @@ def accounts(row: Mapping[str, object], package: Lists, ctx: Context) -> list[st
     return reads
 
 
-def _matching(patterns: list[str], stores: Iterable[str]) -> set[str]:
-    """Every store one of ``patterns`` matches."""
-    return {s for s in stores if any(_matches(p, s) for p in patterns)}
+def _matching(patterns: list[str], accounts: Iterable[str]) -> set[str]:
+    """Every account one of ``patterns`` matches."""
+    return {s for s in accounts if any(_matches(p, s) for p in patterns)}
 
 
 def _row_list(row: Mapping[str, object], key: str) -> list[str] | None:
@@ -300,7 +302,7 @@ def _row_job(
     path = _handler_path(handler, Path(str(where["mailjobs_json"])))
     at.update(query=query, handler=str(path))
     try:
-        reads = accounts(row, package.lists, ctx)
+        reads = row_accounts(row, package.lists, ctx)
         tree = parse_query(query, ctx.aliases)
     except BadQuery:
         return _skipped(app, "bad_query", **at)
@@ -358,38 +360,38 @@ def _skipped(app: str, reason: str, **fields: object) -> Planned:
 # --- the messages to test --------------------------------------------------------
 
 
-def from_window(first: date, stores: Iterable[str]) -> Found:
-    """Every stored message of ``stores`` filed on or after the day ``first`` (00:00 UTC),
-    by store.
+def from_window(first: date, accounts: Iterable[str]) -> Found:
+    """Every stored message of ``accounts`` filed on or after the day ``first`` (00:00 UTC),
+    by account.
 
     Filed is the ``.eml``'s modified time: `manifest.write_eml` writes a new file and
     nothing sets its times, so that time is when wicket filed it, whatever the message's
-    own date. Each store's files come from `manifest.message_files` (the one walk of
+    own date. Each account's files come from `manifest.message_files` (the one walk of
     ``messages/YYYY/MM/``); the stems of those modified on or after ``first`` are found
     by `search.held` with ``stems``, so only their shard lines are decoded. Raises
     ``OSError`` for a file that cannot be read for its time.
     """
     cut = datetime(first.year, first.month, first.day, tzinfo=timezone.utc).timestamp()
     found: Found = {}
-    for store in sorted(set(stores)):
-        files = message_files(resolve_messages_dir(store))
+    for account in sorted(set(accounts)):
+        files = message_files(resolve_messages_dir(account))
         recent = {stem for stem, path in files.items() if path.stat().st_mtime >= cut}
-        found[store] = list(held(store, None, recent))
+        found[account] = list(held(account, None, recent))
     return found
 
 
-def not_the_owners(found: Found, aliases: dict[str, str], stores: set[str]) -> Found:
+def not_the_owners(found: Found, aliases: dict[str, str], accounts: set[str]) -> Found:
     """``found`` without each message from an owner address (`env.account_of`): no row
     selects the owner's own mail."""
     return {
-        store: [
+        account: [
             (row, path)
             for row, path in got
             if not any(
-                account_of(a, aliases, stores) for a in addresses(row.get("from"))
+                account_of(a, aliases, accounts) for a in addresses(row.get("from"))
             )
         ]
-        for store, got in found.items()
+        for account, got in found.items()
     }
 
 
@@ -448,12 +450,12 @@ def run(
 
 
 def match_groups(planned: list[Planned], found: Found) -> None:
-    """Set each ready job's ``found``: the messages of its stores its query matches.
+    """Set each ready job's ``found``: the messages of its accounts its query matches.
 
     The ready jobs of every package are grouped first by their parsed query (`Query`, a
     frozen tree, so two spellings group together only when they parse alike) and the set
-    of stores they read. Each group's query is compiled (`search.row_test`) and tested once
-    per message of its stores, in store order, and every job of the group gets the same
+    of accounts they read. Each group's query is compiled (`search.row_test`) and tested once
+    per message of its accounts, in account order, and every job of the group gets the same
     messages.
     """
     groups: dict[tuple[Query, frozenset[str]], list[Planned]] = {}
@@ -461,12 +463,12 @@ def match_groups(planned: list[Planned], found: Found) -> None:
         if item.tree is not None:
             key = (item.tree, frozenset(item.job["accounts"]))
             groups.setdefault(key, []).append(item)
-    for (tree, stores), items in groups.items():
+    for (tree, accounts), items in groups.items():
         test = row_test(tree)
         got = [
-            (store, row, path)
-            for store in sorted(stores)
-            for row, path in found.get(store, [])
+            (account, row, path)
+            for account in sorted(accounts)
+            for row, path in found.get(account, [])
             if test(row)
         ]
         for item in items:
@@ -493,7 +495,9 @@ def _dispatched(item: Planned, mail_root: Path, apply: bool) -> RunJob:
         "mailjobs_json": str(job["mailjobs_json"]),
         "row_index": int(job["row_index"] or 0),
         "row": item.row,
-        "messages": [message_row(store, row, path) for store, row, path in item.found],
+        "messages": [
+            message_row(account, row, path) for account, row, path in item.found
+        ],
     }
     place = (job["app"], int(job["file"] or 0), payload["row_index"])
     try:

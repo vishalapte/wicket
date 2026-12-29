@@ -1,13 +1,13 @@
 ---
 name: manifest_row
-summary: "one message a store knows of: one line of <store>/manifest/<YYYY>.jsonl"
+summary: "one message an account knows of: one line of <account>/manifest/<YYYY>.jsonl"
 pnode: [README.md]
 bearing: contract
 ---
 
 # manifest_row
 
-One JSON object per line in `<store>/manifest/<YYYY>.jsonl` (ADR 0002). `catalog` writes the
+One JSON object per line in `<account>/manifest/<YYYY>.jsonl` (ADR 0002). `catalog` writes the
 observation fields (`id` to `list_id`, and `deleted`); filing writes the settlement
 (`downloaded`, `stem`); `excluded` is the owner's mark, or ingest's `"duplicate of <id>"`.
 

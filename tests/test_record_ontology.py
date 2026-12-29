@@ -3,8 +3,9 @@ and types (ontology/domain/README.md): `records.Row` is ``manifest_row``,
 `search.MessageRow` is ``message``, the row and three keys more, and mailjobs' four
 records are `MailjobsRow`, `HandlerInput`, `env.MailjobsSettings` and `env.MailjobsPackage`.
 
-The five owner maps at the mail root are held to their readers instead: each named scalar's
-pattern is the code's regex, holds the values its RFC allows and refuses the rest, and
+The five owner maps in the mail root's ``mappings/`` are held to their readers instead: each
+named scalar's pattern is the code's regex, holds the values its RFC allows and refuses the
+rest, and
 stands nested in or disjoint from each other one, never equal and never overlapping; each
 map's values are those types, each map's file is the code's file name, and racecar's
 ``ontology.py validate`` passes a map its reader accepts and fails one its reader refuses.
@@ -294,7 +295,7 @@ def test_the_sender_rule_declaration_is_sender_rule() -> None:
 
 Parse = Callable[[object, Path], object]
 
-# Each map: its type, the reader's rule over a map in memory (no store and no account
+# Each map: its type, the reader's rule over a map in memory (no account and no account
 # exists, so a key of the exclusion maps can only be "*"), one map that rule accepts
 # (README, "The owner maps") and one it refuses for a value no pattern allows.
 MAPS: list[tuple[str, str, Parse, object, object]] = [
@@ -343,7 +344,7 @@ MAPS: list[tuple[str, str, Parse, object, object]] = [
 
 @pytest.mark.parametrize(("name", "filename"), [(m[0], m[1]) for m in MAPS])
 def test_each_map_is_read_from_the_code_file_name(name: str, filename: str) -> None:
-    assert _yml(name)["records"] == [filename]
+    assert _yml(name)["records"] == [f"mappings/{filename}"]
 
 
 def _majors(data: Path) -> dict[str, int]:
@@ -374,14 +375,14 @@ def _majors(data: Path) -> dict[str, int]:
 def test_the_ontology_passes_what_each_reader_accepts_and_fails_what_it_refuses(
     tmp_path: Path,
 ) -> None:
-    good, bad = tmp_path / "good", tmp_path / "bad"
-    good.mkdir()
-    bad.mkdir()
+    good, bad = tmp_path / "good" / "mappings", tmp_path / "bad" / "mappings"
+    good.mkdir(parents=True)
+    bad.mkdir(parents=True)
     for _, filename, parse, accepted, refused in MAPS:
         parse(accepted, good / filename)
         with pytest.raises(BadMap):
             parse(refused, bad / filename)
         (good / filename).write_text(json.dumps(accepted))
         (bad / filename).write_text(json.dumps(refused))
-    assert not _majors(good)
-    assert set(_majors(bad)) == {m[1] for m in MAPS}
+    assert not _majors(good.parent)
+    assert set(_majors(bad.parent)) == {f"mappings/{m[1]}" for m in MAPS}

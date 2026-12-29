@@ -14,7 +14,7 @@ from wicket.env import CREDENTIALS_FILENAME
 from wicket.log import set_process_account
 
 from . import LinkRefused
-from .results import CreateAccount
+from .results import Link
 
 
 def checked_name(name: str) -> str:
@@ -48,7 +48,7 @@ def link_target(link: Path) -> str:
     return os.readlink(link) if link.is_symlink() else str(link)
 
 
-def create_link(name: str, config: Path, apply: bool = False) -> CreateAccount:
+def create_link(name: str, config: Path, apply: bool = False) -> Link:
     """Make ~/.config/wicket/accounts/<name>/ and link its imap.json to
     <config>/imap.json; written only with ``apply``.
 

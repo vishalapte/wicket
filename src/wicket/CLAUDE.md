@@ -17,9 +17,10 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     (`python -m wicket <verb> ...`), never separate `wicket.<verb>` dotted CLI
     entries — a dotted path reads as a noun/sub-noun, and none of these are
     things you address, they are actions. The owner-authored maps are nouns,
-    each its own node (`wicket/alias/__main__.py`, `wicket/store/__main__.py`),
+    each its own node (`wicket/alias/__main__.py`, `wicket/account/routes/__main__.py`),
     and so are the HALT (`wicket/halt/__main__.py`), the account
-    (`wicket/account/__main__.py`), each store's summary
+    (`wicket/account/__main__.py`, whose `main` hands `routes` its words as the root's
+    `main` hands a noun its words), each account's summary
     (`wicket/summary/__main__.py`), the pin (`wicket/pin/__main__.py`) and the
     mail jobs (`wicket/mailjobs/__main__.py`), all listed by `commands()`;
     a bare `python -m wicket` prints the nouns and
@@ -40,12 +41,12 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `filter` and `manifest` live there too. Each worker is
     `root/lib/<verb>.py`; every line the verbs print is in
     `root/lib/renderer/plaintext.py`, and the api calls the same formatters for
-    a run that halts or skips a busy store partway, so its summary is said once.
+    a run that halts or skips a busy account partway, so its summary is said once.
     The events a run logs beyond its request's end (`ingest.end`, `ingest.file`,
     `catalog.end`, fetch's run events) are `root/lib/events.py`'s,
     called by the api.
     `report` is read-only (no IMAP, no credentials).
-  - `wicket/{alias,store}/`: racecar CLI nouns (`__main__.py` face → `api.py`
+  - `wicket/alias/`, `wicket/account/routes/`: racecar CLI nouns (`__main__.py` face → `api.py`
     → `lib/`, results in `lib/results.py`, text in `lib/renderer/plaintext.py`).
     Their api reads the maps (`maps.read_map`), applies the edit in memory
     (`maps.add_items`/`remove_items`/…), checks the result with the reader's own
@@ -53,16 +54,19 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `domains.parse_domain_aliases`), and only then, with `apply`, writes
     (`maps.write_maps`); `maps.edit` does the four for one file, and `errors.refusing` turns the
     reader's `ValueError` into the `ApiError` the face prints.
-    `store` writes domain-routes.json for `--from` and account-aliases.json for
-    `--to`, both or neither. alias, store, exclude and account write only with
+    `account routes` writes domain-routes.json for `--from` and account-aliases.json
+    for `--to`, both or neither. alias, account routes, exclude and account write only with
     `--apply` (`wicket.lib.apply`); without it each writing verb is a dry run and
-    its result carries `dry_run`.
+    its result carries `dry_run`. `account create` is the one verb that makes an
+    account (`wicket init` makes the data folder only on the face's yes): its data folder `<mail-root>/accounts/<name>/` (`env.resolve_account_dir`)
+    always, its config folder and `imap.json` link only with `--config`; `account delete`
+    refuses (`not_empty`) an account whose data folder holds anything.
   - **Refusals** (`errors.py`, `error-codes.jsonl`): `error-codes.jsonl` is the one
     home of the closed list of refusal codes, one JSON object per line (`reason`,
     `exit`, `when`, `fix`), shipped as package data and read once into
     `errors.CODES`. An exception class names its code with a `reason` class
     attribute and its facts in `facts` (`env.NoMailRoot`, `auth.Halted`,
-    `env.StoreBusy`, ...); a class with none is `bad_request`. `ApiError(message,
+    `env.AccountBusy`, ...); a class with none is `bad_request`. `ApiError(message,
     reason, **facts)` looks its exit code up (an unlisted reason, or a placeholder
     in the fix with no fact, raises) and its text is the message, then
     `fix: <the code's fix>` with `<placeholders>` filled from its facts. A message says only what happened; advice is the code's `fix`.
@@ -90,13 +94,13 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     account of its own takes; a module global, so worker threads see it, cleared by
     `errors.refusals` when each request starts (`log.begin_request`). A dry run's events
     carry `dry_run=true` and reach `wicket.log` alone.
-  - `filing.py` (package root, one layer above the shared modules): which store a
+  - `filing.py` (package root, one layer above the shared modules): which account a
     thread belongs in (the router, `route_threads`, voting with `participants`), a
     thread's opener (`opener`: its earliest-`date` row, whose thread id a local
     export's thread adopts), and the search a domain filter becomes
     (`build_domain_query`). There is no filing rank and no row `domain`: a row is
     linked to every domain it touches by its `from`/`to`/`cc`/`bcc`. A message's one file is
-    `<store>/messages/YYYY/MM/<stem>.eml` (`manifest.message_file`, named by
+    `<account>/messages/YYYY/MM/<stem>.eml` (`manifest.message_file`, named by
     `message.message_stem`, month `message.message_date`), found by the row's `stem`
     (`manifest.message_files`). Never restate a filing rule in a verb.
     `reconcile.py` keeps only the reconcile.
@@ -104,8 +108,8 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `filter`, ``wicket filter`` and ``report --subjects`` run: `build_tree` makes one
     tree of a query and the field flags, `parse_query` folds a query's domains through their alias
     group, `shard_lines` finds the lines of a shard's raw text that could match
-    (`manifest.scan_store` decodes only those), and
-    `row_test` matches a decoded row; `held` is the one home of "a store's stored
+    (`manifest.scan_account` decodes only those), and
+    `row_test` matches a decoded row; `held` is the one home of "an account's stored
     messages that match a tree" (with `stems`, only those stems: mailjobs' filed window), and
     `manifest.row_file` finds each file (the one home of a row's file: its shard year,
     its own month first, by `year_files`). `MessageRow` and `message_row` are the
@@ -118,9 +122,9 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `lib/run.py`'s `_handlers`, after `_switched_on` reads the package's own
     `~/.config/<name>/settings` (`env.resolve_app_settings_path`) for `mailjobs = off`. `list`
     and `run` share `lib/run.py`'s `plan` (each row `ready` or `skip`, one reason from
-    `results.SKIP_REASONS`, and the stores it reads: what every level includes and none
+    `results.SKIP_REASONS`, and the accounts it reads: what every level includes and none
     excludes). `run` takes a required `--last AGE` and tests the mail filed within it
-    (`run.from_window`: each store's files from `manifest.message_files`, kept when the
+    (`run.from_window`: each account's files from `manifest.message_files`, kept when the
     `.eml`'s modified time is on or after `provider.last_start`'s first day, 00:00 UTC,
     then `search.held` with those stems), drops the owner's own mail (`env.account_of`),
     and with `--apply` starts each matching row's handler through the waiter
@@ -146,14 +150,14 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     own `.py` with `--config` wicket's own file. `wicket init` (`root/api.py`'s
     `init_root`, `root/lib/init.py`) reaches the account link through `account/lib/link.py`
     (`create_link`, the rule `account create` also calls), and the cron install through
-    `cron/lib/crontab.py`; the store is made only on the face's yes (`plaintext.ask`).
+    `cron/lib/crontab.py`; the data folder is made only on the face's yes (`plaintext.ask`).
   - `lookup.py` (beside `filing` and `search`): the one home of the resolve rule,
     a Message-ID to its stored file (`lookup.resolve`), which `wicket resolve`
     (`root/lib/resolve.py`) and `wicket pin` (`pin/lib`) both call, so no noun
     imports root code. It normalizes each ID (`message.normalize_message_id`),
     matches a row by its id's key (`message.row_key`, `mailbox_key`'s format read
-    back: the bare row, then later copies), reads every store in sorted order
-    (first store hit wins), and counts a row stored by `manifest.is_held` on the
+    back: the bare row, then later copies), reads every account in sorted order
+    (first account hit wins), and counts a row stored by `manifest.is_held` on the
     file `manifest.row_file` finds; an excluded row counts. The manifest is the
     only source. `pin` changes a stored file's flags, never its bytes: it adds or
     removes `UF_IMMUTABLE` from `st_flags`, keeping every other flag, and reads
@@ -164,12 +168,12 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     root): shared. `env.DEFAULT_THREADS` is the one home for the worker-pool
     size; `domains.canonical_domain` for subdomain folding; `message.message_key`
     for the provider-neutral key and `message.assign_threads` for a local export's
-    header threads; `manifest` for the year-sharded store (ADR 0002);
+    header threads; `manifest` for the year-sharded manifest (ADR 0002);
     `provider` for each provider's dialect and the staged name
     (`Provider.staged_name`/`provider.parse_staged`, writer and reader alike).
     `env` also owns the **destination rules**: `MAIL_ROOT` (+ `$WICKET_DATA_DIR`),
     `require_mail_root` (fail closed — an absent root is a locked vault, not an
-    empty store), `known_accounts` (stores that exist; skips dotted dirs, so a
+    empty account), `known_accounts` (accounts that exist; skips dotted dirs, so a
     `.git` in the tree is not an account), `account_of` (who is *me*), and `flatten_aliases` (the one home for the alias-file rule, which
     `domains` reuses for its two maps). `env` also owns the **halt dir** and the
     **log dir**, never one dir (`resolve_halt_path`: `$XDG_STATE_HOME/wicket/
@@ -177,20 +181,20 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `append_log`, the one account-log writer; `resolve_wicket_log_path`:
     `.../log/wicket.log`, written only by the `wicket.log` handler; each dir made `0700`
     by its first writer, each log file `0600`)
-    and the **store lock** (`store_lock`: `fcntl.flock` on
-    `<manifest dir>/.lock`, non-blocking, `StoreBusy` naming the holder's pid; not
-    re-entrant, so an api or worker takes each store's lock once). `auth` owns the
+    and the **account lock** (`account_lock`: `fcntl.flock` on
+    `<manifest dir>/.lock`, non-blocking, `AccountBusy` naming the holder's pid; not
+    re-entrant, so an api or worker takes each account's lock once). `auth` owns the
     **HALT** (`write_halt`, `clear_halt`, `read_halt`, `halt_in_force`, `list_halts`,
     `Halted`)
     and `first_year`, the one rule for where a whole-mailbox pass starts. `wicket.halt` reaches the HALT only through those.
-  - **Five owner-authored maps at the mail root**, each answering a different
+  - **Five owner-authored maps in `<mail-root>/mappings/`**, each answering a different
     question, and never conflated. Three of them route mail:
     `account-aliases.json` (addresses that ARE me; read by `env`),
     `domain-routes.json` (counterparties that are NOT me, and where their mail
     goes; read by `domains`), `domain-aliases.json` (what a domain is CALLED;
     read by `domains`). A counterparty in the alias map would make wicket treat
     it as *me* — that is the bug the split prevents. `wicket.alias` and
-    `wicket.store` are how you WRITE to them; `env`/`domains` only ever read them,
+    `wicket.account.routes` are how you WRITE to them; `env`/`domains` only ever read them,
     through the `parse_*` rules the writers also apply. A fourth,
     `excluded-lists.json` (mailing lists never fetched or filed, `{"*" | account:
     [list-id]}`), is read by `wicket.exclusions` and written by `wicket.exclude`;
@@ -207,12 +211,12 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     `exclusions.Excluded`).
   - `root/lib/catalog.py`, `root/lib/fetch.py`, `root/lib/ingest.py`: per-verb
     worker modules. **`fetch` files nothing**: it gets bodies into
-    `<store>/staging/` (`env.resolve_staging_dir`) and writes no `downloaded` or
+    `<account>/staging/` (`env.resolve_staging_dir`) and writes no `downloaded` or
     `stem`; `ingest` is the only filer, and `ingest --staged` files what fetch
     got (`root/lib/staged.py`, which files with `root/lib/ingest.py`'s core). fetch's
     IMAP FETCH commands and records are `root/lib/fetch_imap.py`; each verb's run
     options (`CatalogOptions`, `FetchOptions`, `IngestOptions`) are `root/options.py`,
-    imported from `root/api.py`. Duplicates have one home, `<mail root>/.duplicates/<store>/`
+    imported from `root/api.py`. Duplicates have one home, `<mail root>/.duplicates/<account>/`
     (`env.resolve_duplicates_dir`). **No argparse, no `if __name__ == "__main__"`, no CLI.**
     Strictly non-interactive; the IMAP workers parallelize with a per-worker
     connection (imaplib is not thread-safe across commands). `root/lib/ingest.py`
@@ -282,7 +286,7 @@ third provider is a third `Provider`; never put its quirks in a verb.
 .venv/bin/python -m wicket catalog --help
 .venv/bin/python -m wicket fetch --help
 .venv/bin/python -m wicket report --senders --mail-account you@gmail.com | head
-.venv/bin/python -m wicket.store list
+.venv/bin/python -m wicket.account.routes list
 .venv/bin/python -m wicket.halt list
 wicket ingest --src ~/Downloads/export   # installed console script, same dispatch
 ```

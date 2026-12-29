@@ -314,8 +314,8 @@ def test_halt_clear_all_names_each_account(
 
 @pytest.fixture(name="mail")
 def _mail(mail: Path) -> Path:
-    """The shared mail root plus ``WORK``'s store."""
-    (mail / WORK).mkdir()
+    """The shared mail root plus ``WORK``'s account."""
+    (mail / "accounts" / WORK).mkdir()
     return mail
 
 
@@ -353,7 +353,7 @@ def test_ingest_staged_appends_ingest_end_with_counts_only(
     assert "/" not in line.split(": ", 1)[1]  # never filed's paths
 
 
-def test_a_routed_ingest_appends_ingest_end_to_each_store_it_filed_to(
+def test_a_routed_ingest_appends_ingest_end_to_each_account_it_filed_to(
     mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del mail
@@ -429,7 +429,7 @@ def test_a_dry_ingest_logs_ingest_end_to_wicket_log_alone(
     assert _bodies() == bodies
 
 
-def test_a_busy_routed_ingest_logs_ingest_busy_per_store_then_the_refusal(
+def test_a_busy_routed_ingest_logs_ingest_busy_per_account_then_the_refusal(
     mail: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     del mail
@@ -492,7 +492,7 @@ def test_fetch_events_carry_their_fields(
     ctx = FetchRun(
         dest=tmp_path / "messages",
         dry_run=True,
-        store_dir=tmp_path / "manifest",
+        manifest_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         provider=GMAIL,
@@ -545,7 +545,7 @@ def test_fetch_plan_and_month_carry_their_fields(
     ctx = FetchRun(
         dest=tmp_path / "messages",
         dry_run=False,
-        store_dir=tmp_path / "manifest",
+        manifest_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         provider=GMAIL,
@@ -554,7 +554,7 @@ def test_fetch_plan_and_month_carry_their_fields(
         conn=None,
         search=GMAIL.raw_search("q"),
         ctx=replace(ctx, threads=1),
-        index=read_index(ctx.store_dir, ctx.dest),
+        index=read_index(ctx.manifest_dir, ctx.dest),
         credentials_path=tmp_path / "c",
         limit=None,
     )
@@ -575,7 +575,7 @@ def test_catalog_plan_year_and_discover_carry_their_fields(
     monkeypatch.setattr(catalog_lib, "_sweep_span", lambda **_k: ([], dict(stats)))
     for dry_run in (True, False):
         catalog_lib.sweep(
-            store_dir=tmp_path / "manifest",
+            manifest_dir=tmp_path / "manifest",
             credentials_path=tmp_path / "c",
             mailbox=None,
             spans=[year_span(2024)],
@@ -586,7 +586,7 @@ def test_catalog_plan_year_and_discover_carry_their_fields(
     monkeypatch.setattr(catalog_lib, "first_year", lambda *_a: None)
     monkeypatch.setattr(catalog_lib, "logout_quietly", lambda _conn: None)
     catalog_lib.sweep(
-        store_dir=tmp_path / "manifest",
+        manifest_dir=tmp_path / "manifest",
         credentials_path=tmp_path / "c",
         mailbox=None,
         spans=None,

@@ -1,4 +1,4 @@
-"""The store api: the one place a request becomes a decision.
+"""The routes api: the one place a request becomes a decision.
 
 Every surface (this noun's cli, an MCP tool, a REST route) calls these functions and
 nothing below them. Each verb is one function returning one result type from
@@ -27,7 +27,7 @@ from wicket.maps import (
 )
 
 from .lib import row, rows
-from .lib.results import CreateStore, DeleteStore, ListStore
+from .lib.results import CreateRoutes, DeleteRoutes, ListRoutes
 
 # `import wicket.env as env`: `env.require_mail_root` and `env.MAIL_ROOT` are read when
 # called, so a test's `monkeypatch.setattr(env, "MAIL_ROOT", ...)` reaches them.
@@ -42,7 +42,7 @@ def _paths() -> tuple[Path, Path]:
 
 
 def _change(
-    store: str,
+    mail_account: str,
     from_: list[str] | None,
     to: list[str] | None,
     edit: Edit,
@@ -53,7 +53,7 @@ def _change(
 
     `--from` edits domain-routes.json and `--to` account-aliases.json. Each result is
     checked with its reader's own rule, so a domain or address already sent to another
-    store, a bad domain or a bad store refuses the whole command before any file is
+    account, a bad domain or a bad account name refuses the whole command before any file is
     written. Naming neither flag refuses too.
     """
     if not from_ and not to:
@@ -63,12 +63,12 @@ def _change(
         routes_path, accounts_path = _paths()
         routes, accounts = read_map(routes_path), read_map(accounts_path)
         if from_:
-            before, routes = routes, edit(routes, store, from_)
+            before, routes = routes, edit(routes, mail_account, from_)
             check_edit(parse_domain_routes, before, routes, routes_path)
             changes[routes_path] = routes
         if to:
             known = env.known_accounts()
-            before, accounts = accounts, edit(accounts, store, to)
+            before, accounts = accounts, edit(accounts, mail_account, to)
             check_edit(
                 lambda m, p: parse_account_aliases(m, p, known),
                 before,
@@ -81,25 +81,26 @@ def _change(
     return routes, accounts
 
 
-#: A route's kind, as ``create_store`` takes it: the flag that names it.
+#: A route's kind, as ``create_routes`` takes it: the flag that names it.
 ROUTE_KINDS = ("from", "to")
 
 
 @refusals
-def create_store(  # pylint: disable=too-many-arguments
-    store: str,
+def create_routes(  # pylint: disable=too-many-arguments
+    mail_account: str,
     from_: list[str] | None = None,
     to: list[str] | None = None,
     apply: bool = False,
     *,
     kind: str | None = None,
     value: str | None = None,
-) -> CreateStore:
-    """Add sender domains and your addresses to a store; written only with ``apply``.
+) -> CreateRoutes:
+    """Add sender domains and your addresses to an account's routes; written only with
+    ``apply``.
 
     ``kind`` and ``value`` add one more: ``value`` as a sender domain (``from``) or one of
     your addresses (``to``). Any other kind is refused."""
-    require_name(store, "the store")
+    require_name(mail_account, "the account")
     if kind is not None:
         if kind not in ROUTE_KINDS:
             raise ApiError(f"the kind {kind!r} is neither from nor to")
@@ -110,30 +111,30 @@ def create_store(  # pylint: disable=too-many-arguments
         else:
             to = [*(to or []), value]
     return {
-        **row(store, *_change(store, from_, to, add_items, apply)),
+        **row(mail_account, *_change(mail_account, from_, to, add_items, apply)),
         "dry_run": not apply,
     }
 
 
 @refusals
-def delete_store(
-    store: str,
+def delete_routes(
+    mail_account: str,
     from_: list[str] | None = None,
     to: list[str] | None = None,
     apply: bool = False,
-) -> DeleteStore:
-    """Remove the named domains and addresses from a store; refuses when none are named.
-    Written only with ``apply``."""
-    require_name(store, "the store")
+) -> DeleteRoutes:
+    """Remove the named domains and addresses from an account's routes; refuses when none
+    are named. Written only with ``apply``."""
+    require_name(mail_account, "the account")
     return {
-        **row(store, *_change(store, from_, to, remove_items, apply)),
+        **row(mail_account, *_change(mail_account, from_, to, remove_items, apply)),
         "dry_run": not apply,
     }
 
 
 @refusals
-def list_store() -> ListStore:
-    """List every store with its sender domains and owner addresses."""
+def list_routes() -> ListRoutes:
+    """List every account the routes name, with its sender domains and owner addresses."""
     with refusing():
         routes_path, accounts_path = _paths()
         routes, accounts = read_map(routes_path), read_map(accounts_path)
@@ -144,7 +145,7 @@ def list_store() -> ListStore:
 # (`import`, `list`) is a key here rather than a function name; the lexicon reads this
 # literal to find each verb.
 VERBS: dict[str, Callable[..., object]] = {
-    "create": create_store,
-    "delete": delete_store,
-    "list": list_store,
+    "create": create_routes,
+    "delete": delete_routes,
+    "list": list_routes,
 }

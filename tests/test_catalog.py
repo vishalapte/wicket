@@ -72,7 +72,7 @@ def test_header_block_reads_a_colon_message_id_whole() -> None:
     assert _parse_header_block(block)["message_id"] == "<urn:correios:msg:1@amazon.com>"
 
 
-# --- keying observations against the whole store -------------------------
+# --- keying observations against the whole account -------------------------
 
 SENT = datetime(2024, 3, 1, 9, 0, tzinfo=timezone.utc)
 
@@ -96,7 +96,7 @@ def _obs(
 
 
 def _merge(
-    store: Path,
+    manifest_dir: Path,
     observed: list[dict[str, object]],
     swept: set[int],
     messages: Path | None = None,
@@ -104,7 +104,7 @@ def _merge(
     """Merge as a ``--delete`` sweep of ``swept``'s years, each read whole, would."""
     spans = [year_span(year) for year in sorted(swept)]
     _merge_observed(
-        store_dir=store,
+        manifest_dir=manifest_dir,
         messages_dir=messages,
         observed=observed,
         searched=spans,
@@ -165,7 +165,7 @@ def test_a_resweep_is_byte_identical(tmp_path: Path) -> None:
 def test_an_ingest_row_in_an_unswept_year_is_linked_and_nothing_dropped(
     tmp_path: Path,
 ) -> None:
-    store, messages = tmp_path / "manifest", tmp_path / "messages"
+    manifest_dir, messages = tmp_path / "manifest", tmp_path / "messages"
     stem = "0123456789abcdef"
     held = message_file(messages, stem, SENT)
     held.parent.mkdir(parents=True)
@@ -182,14 +182,18 @@ def test_an_ingest_row_in_an_unswept_year_is_linked_and_nothing_dropped(
         "msgid": "17f",
         "date": "2019-06-01T00:00:00+00:00",
     }
-    write_shard(shard_path(store, 2019), {"r@ba": ingested, "other@x": bystander})
+    write_shard(
+        shard_path(manifest_dir, 2019), {"r@ba": ingested, "other@x": bystander}
+    )
     # its Gmail copy arrived on 1 Jan 2020; only 2020 is swept
-    _merge(store, [_obs("18a", "2020-01-01T00:00:00+00:00")], {2020}, messages)
-    shard = read_shard(shard_path(store, 2019))
+    _merge(manifest_dir, [_obs("18a", "2020-01-01T00:00:00+00:00")], {2020}, messages)
+    shard = read_shard(shard_path(manifest_dir, 2019))
     assert shard["r@ba"]["msgid"] == "18a" and shard["r@ba"]["stem"] == stem
     assert shard["r@ba"]["deleted"] is False
     assert "other@x" in shard  # a year not swept loses nothing
-    assert not read_shard(shard_path(store, 2020))  # no second row for the message
+    assert not read_shard(
+        shard_path(manifest_dir, 2020)
+    )  # no second row for the message
 
 
 _ROW: Row = {
@@ -203,7 +207,7 @@ _ROW: Row = {
 }
 
 
-def _prior(store: Path, year: int, **dates: str) -> None:
+def _prior(manifest_dir: Path, year: int, **dates: str) -> None:
     """Write ``year``'s shard: one row per ``id=date``, held when its id starts "held"."""
     rows: dict[str, Row] = {}
     for n, (name, when) in enumerate(dates.items()):
@@ -215,7 +219,7 @@ def _prior(store: Path, year: int, **dates: str) -> None:
         )
         row = {**_ROW, "id": id_, "msgid": str(n), "date": when, **held}
         rows[id_] = row  # type: ignore[assignment]
-    write_shard(shard_path(store, year), rows)
+    write_shard(shard_path(manifest_dir, year), rows)
 
 
 Sweep = Callable[..., dict[str, object]]
@@ -237,7 +241,7 @@ def _sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Sweep:
         drops) with ``skips`` unparsed replies."""
         monkeypatch.setattr(catalog_lib, "_sweep_span", _worker(seen, skips))
         return catalog_lib.sweep(
-            store_dir=tmp_path / "manifest",
+            manifest_dir=tmp_path / "manifest",
             credentials_path=tmp_path / "imap.json",
             mailbox=None,
             spans=spans,
@@ -279,9 +283,9 @@ def test_only_a_clean_span_under_delete_proves_a_row_gone(
 
     The rows the span did see still merge; only absence stops proving deletion.
     """
-    store = tmp_path / "manifest"
+    manifest_dir = tmp_path / "manifest"
     _prior(
-        store,
+        manifest_dir,
         2024,
         held="2024-03-01T00:00:00+00:00",
         unheld="2024-03-02T00:00:00+00:00",
@@ -292,7 +296,7 @@ def test_only_a_clean_span_under_delete_proves_a_row_gone(
     assert got["gone"] == (
         2 if skips == 0 else 0
     )  # gone is counted with --delete or not
-    shard = read_shard(shard_path(store, 2024))
+    shard = read_shard(shard_path(manifest_dir, 2024))
     assert "new@x" in shard  # what the span saw merges either way
     proves = skips == 0 and delete  # the held row is tombstoned, the other dropped
     assert shard["held@example.com"]["deleted"] is proves
@@ -302,9 +306,9 @@ def test_only_a_clean_span_under_delete_proves_a_row_gone(
 def test_a_window_proves_gone_only_inside_it(tmp_path: Path, sweep: Sweep) -> None:
     """A --last window that crosses New Year merges into both years' shards, and marks
     only rows dated inside it: a row a day before its first day is kept untouched."""
-    store = tmp_path / "manifest"
+    manifest_dir = tmp_path / "manifest"
     _prior(
-        store,
+        manifest_dir,
         2025,
         heldin="2025-12-25T00:00:00+00:00",
         heldout="2025-12-19T23:59:59+00:00",
@@ -312,21 +316,24 @@ def test_a_window_proves_gone_only_inside_it(tmp_path: Path, sweep: Sweep) -> No
     seen = _obs("18a", "2026-01-02T00:00:00+00:00", key="new@x")
     window = (datetime(2025, 12, 20).date(), datetime(2026, 1, 10).date())
     got = sweep([window], seen=[seen], delete=True)
-    old = read_shard(shard_path(store, 2025))
+    old = read_shard(shard_path(manifest_dir, 2025))
     assert old["heldin@example.com"]["deleted"] is True
     assert old["heldout@example.com"]["deleted"] is False  # outside the window: kept
-    assert "new@x" in read_shard(shard_path(store, 2026))
+    assert "new@x" in read_shard(shard_path(manifest_dir, 2026))
     assert (got["shards"], got["new"], got["gone"]) == (2, 1, 1)
 
 
 def test_a_dry_run_lists_the_ids_and_writes_nothing(
     tmp_path: Path, sweep: Sweep
 ) -> None:
-    store = tmp_path / "manifest"
+    manifest_dir = tmp_path / "manifest"
     _prior(
-        store, 2024, same="2024-03-01T00:00:00+00:00", gone="2024-03-02T00:00:00+00:00"
+        manifest_dir,
+        2024,
+        same="2024-03-01T00:00:00+00:00",
+        gone="2024-03-02T00:00:00+00:00",
     )
-    before = shard_path(store, 2024).read_bytes()
+    before = shard_path(manifest_dir, 2024).read_bytes()
     seen = [
         _obs(
             "0", "2024-03-01T00:00:00+00:00", key="same@example.com"
@@ -340,7 +347,7 @@ def test_a_dry_run_lists_the_ids_and_writes_nothing(
         "changed": ["same@example.com"],
         "gone": ["gone@example.com"],
     }
-    assert shard_path(store, 2024).read_bytes() == before
+    assert shard_path(manifest_dir, 2024).read_bytes() == before
 
 
 class _Conn:
@@ -402,7 +409,7 @@ def test_a_sweep_returns_exactly_its_stat_keys(sweep: Sweep) -> None:
 def test_an_empty_spans_list_sweeps_nothing(tmp_path: Path) -> None:
     """Not the whole mailbox: conftest refuses IMAP, so a sweep would raise here."""
     stats = catalog_lib.sweep(
-        store_dir=tmp_path / "manifest",
+        manifest_dir=tmp_path / "manifest",
         credentials_path=tmp_path / "imap.json",
         mailbox=None,
         spans=[],

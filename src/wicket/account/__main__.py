@@ -1,9 +1,11 @@
 """CLI entry: python -m wicket.account
 
-An account is a folder, ``~/.config/wicket/accounts/<name>/``, holding an ``imap.json``
-link to its credential file, made here or by hand with ``mkdir`` and ``ln -s``; ``fetch``,
-``catalog`` and ``halt --all`` read the same folders. No verb here opens an IMAP
-connection or reads the mail root.
+An account has two folders of one name: its config folder,
+``~/.config/wicket/accounts/<name>/``, holding an ``imap.json`` link to its credential
+file (a mailbox has one, a bucket none), and its data folder,
+``<mail-root>/accounts/<name>/``. ``create`` is the one explicit act that makes an account;
+``fetch``, ``catalog`` and ``halt --all`` read the same config folders. ``routes``, its
+sub-noun, edits which account mail goes to. No verb here opens an IMAP connection.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
 and hands its result to a renderer. Every verb takes ``--json``: the api result as JSON on
@@ -14,6 +16,8 @@ nothing without ``--json``; the exit code says what happened.
 from __future__ import annotations
 
 import argparse
+import importlib
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -32,7 +36,16 @@ from wicket.schema import returns
 
 def commands() -> list[tuple[str, str]]:
     """This node's sub-nouns, as (name, summary); its verbs are declared in subcommands()."""
-    return []
+    return [
+        (
+            "routes",
+            (
+                "Which account mail goes to: a sender domain (--from, "
+                "domain-routes.json) or one of your addresses (--to, "
+                "account-aliases.json)."
+            ),
+        ),
+    ]
 
 
 def _print_commands() -> None:
@@ -81,17 +94,23 @@ def _cmd_delete(args: argparse.Namespace) -> int:
 def subcommands() -> list[tuple[str, str]]:
     """One (verb, summary) per verb: the one home of each verb's help text."""
     return [
-        ("list", "List each account: its name and the target of its imap.json link."),
+        (
+            "list",
+            "List each account: its name, the target of its imap.json link and its "
+            "data folder.",
+        ),
         (
             "create",
-            "Make ~/.config/wicket/accounts/<name>/ and link its imap.json to "
-            "<config>/imap.json.",
+            "Make the account: its data folder, <mail-root>/accounts/<name>/, and with "
+            "--config its ~/.config/wicket/accounts/<name>/ folder, whose imap.json "
+            "links to <config>/imap.json.",
         ),
         (
             "delete",
             (
-                "Remove the imap.json link of ~/.config/wicket/accounts/<name>/; "
-                "a real file is renamed imap_YYYYMMDD_HHMM.json."
+                "Delete the account: its imap.json (a real file is renamed "
+                "imap_YYYYMMDD_HHMM.json), its emptied config folder and its empty "
+                "data folder; refuses when the data folder holds anything."
             ),
         ),
     ]
@@ -102,8 +121,9 @@ def parser() -> argparse.ArgumentParser:
     p = NounParser(
         module="wicket.account",
         description=(
-            "An account is a folder, ~/.config/wicket/accounts/<name>/, holding an "
-            "imap.json link to its credential file."
+            "An account has two folders of one name: ~/.config/wicket/accounts/<name>/, "
+            "holding an imap.json link to its credential file (a bucket has none), and "
+            "<mail-root>/accounts/<name>/, holding its mail."
         ),
         nodes=commands(),
     )
@@ -117,8 +137,10 @@ def parser() -> argparse.ArgumentParser:
     p_create.add_argument(
         "--config",
         type=Path,
-        required=True,
-        help="The folder holding imap.json; the account's imap.json links to it.",
+        help=(
+            "The folder holding imap.json; the account's imap.json links to it. "
+            "Absent: no config folder (a bucket)."
+        ),
     )
     add_flags(p_create)
     p_create.set_defaults(func=_cmd_create)
@@ -134,10 +156,21 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run one verb; with none, list the sub-nouns, or print the help when there are none."""
+    """Run one verb; with none, list the sub-nouns, or print the help when there are none.
+
+    A first word that names a sub-noun in `commands()` hands the rest to that sub-noun's
+    own `main`, as the root's `main` hands a noun its words: `wicket account routes list`
+    is `python -m wicket.account.routes list`.
+    """
+    words = sys.argv[1:] if argv is None else list(argv)
+    if words and words[0] in dict(commands()):
+        node = importlib.import_module(f"wicket.account.{words[0]}.__main__")
+        return int(node.main(words[1:]))
     listing = _print_commands if commands() else None
     configure_logging()
-    return run(parser(), argv, refusal=ApiError, error=plaintext.error, listing=listing)
+    return run(
+        parser(), words, refusal=ApiError, error=plaintext.error, listing=listing
+    )
 
 
 def output() -> list[tuple[dict[str, object], dict[str, object]]]:

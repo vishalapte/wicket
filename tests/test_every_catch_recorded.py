@@ -47,7 +47,7 @@ REVIEWED = Counter(
         ): 2,  # Halted; else the run's first HALT (halt.set)
         ("root/lib/fetch.py", "download_years"): 2,  # Halted; else the first HALT
         ("root/lib/ingest.py", "_dedup_folder"): 1,  # ingest.file outcome=unreadable
-        ("root/lib/ingest.py", "_file_shares"): 1,  # a busy store: ingest.busy
+        ("root/lib/ingest.py", "_file_shares"): 1,  # a busy account: ingest.busy
         ("root/lib/staged.py", "_load_staged"): 1,  # ingest.file outcome=unreadable
         ("mailjobs/lib/run.py", "plan"): 1,  # a skip: the result, and mailjobs.skip
         (

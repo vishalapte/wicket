@@ -1,10 +1,10 @@
-"""Which store a thread belongs in, and the search a domain filter becomes.
+"""Which account a thread belongs in, and the search a domain filter becomes.
 
-A message's one file is ``<store>/messages/YYYY/MM/<stem>.eml`` (ADR-MAIL,
+A message's one file is ``<account>/messages/YYYY/MM/<stem>.eml`` (ADR-MAIL,
 2026-11-14), and a row is linked to every domain it touches by its
 ``from``/``to``/``cc``/``bcc``.
 
-- **The router** (`route_threads`): which store a thread belongs in.
+- **The router** (`route_threads`): which account a thread belongs in.
 - **The thread opener** (`opener`): a thread's earliest-``date`` row, whose thread id a
   local export's thread adopts.
 - **The domain filter** (`build_domain_query`): the Gmail search ``--domains`` becomes.
@@ -22,8 +22,8 @@ from wicket.env import ADDRESS_RE, DOMAIN_RE
 from wicket.message import ThreadMember, earliest
 from wicket.records import Row
 
-# Resolves an address to the store that owns it, or None when nothing does. Supplied
-# by an api (`env.account_of` bound to the alias map and the stores that exist), so a
+# Resolves an address to the account that owns it, or None when nothing does. Supplied
+# by an api (`env.account_of` bound to the alias map and the accounts that exist), so a
 # worker reads neither config files nor the disk to route.
 AccountFor = Callable[[str], str | None]
 
@@ -75,7 +75,7 @@ def participants(
 
     ``account_for`` resolves an address to the account that owns it
     (`env.account_of`): the alias map first, then the clear line where an
-    address names its own store. An address nothing claims counts for nothing, so
+    address names its own account. An address nothing claims counts for nothing, so
     this is a comparison between destinations that actually exist.
 
     **The sender counts, not only the recipients.** Mail *you sent* is addressed
@@ -92,10 +92,10 @@ def participants(
 
 
 def contenders(tally: Counter[str]) -> Counter[str]:
-    """The stores in ``tally`` that may win it: its mailbox accounts, else every store.
+    """The accounts in ``tally`` that may win it: its mailboxes, else every account.
 
     **A mailbox always beats a bucket**, whatever the count: an address aliased to a
-    bucket takes part in a thread, but a bucket wins only when no mailbox does. A store's
+    bucket takes part in a thread, but a bucket wins only when no mailbox does. An account's
     name says which it is: a mailbox account is named by its address (`env.ADDRESS_RE`),
     a bucket by a name that is never one (`env.BUCKET_RE`).
     """
@@ -108,12 +108,12 @@ def route_threads(
     account_for: AccountFor,
     route_for: AccountFor,
 ) -> tuple[dict[str, list[str]], list[str]]:
-    """Assign each thread to the store it belongs in.
+    """Assign each thread to the account it belongs in.
 
     **The thread is the routing unit, not the message.** A conversation where you
     were addressed on some replies and merely cc'd on others would otherwise
-    split across two stores, breaking the one invariant the archive relies on:
-    a thread has one ``thread_id`` and one store. So every member votes, and the
+    split across two accounts, breaking the one invariant the archive relies on:
+    a thread has one ``thread_id`` and one account. So every member votes, and the
     whole thread files where the vote lands.
 
     Two rules, and **the mailbox wins**:
@@ -129,11 +129,11 @@ def route_threads(
     record *of a mailbox*: `catalog` sweeps Gmail and writes what it sees into
     Gmail's manifest. If a counterparty rule could pull a Gmail-owned message into
     ``shopping``, the next catalog would re-observe it in the mailbox and write it
-    back into Gmail's manifest, and the same message would live in two stores
+    back into Gmail's manifest, and the same message would live in two accounts
     permanently. So a bucket is the *physical* home only for mail no mailbox owns;
     topical grouping of mailbox-owned mail is a view over it, never a relocation.
 
-    Either resolver only ever names a destination that has a store, so a bucket
+    Either resolver only ever names a destination that has an account, so a bucket
     you have not created yet is not a destination and its mail stays unrouted
     rather than minting a directory. Ties break toward the destination named on
     the thread's earliest message, then alphabetically, so a rerun always lands

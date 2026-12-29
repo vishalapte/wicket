@@ -76,7 +76,7 @@ def _fetch_plan_metadata_batch(
     Subject: ``{uid: Meta}``.
 
     Headers only (no bodies); used to plan month buckets, the key, the send date that
-    links a copy the store already holds, the sender rules a message may match, and the
+    links a copy the account already holds, the sender rules a message may match, and the
     body FETCH's slices (``size``).
     """
     items = (

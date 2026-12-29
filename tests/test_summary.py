@@ -1,4 +1,4 @@
-"""``python -m wicket.summary refresh``: each store's summary.txt, written whole."""
+"""``python -m wicket.summary refresh``: each account's summary.txt, written whole."""
 
 from __future__ import annotations
 
@@ -23,12 +23,12 @@ Run = Callable[..., tuple[int, str, str]]
 WHEN = datetime(2026, 10, 30, 9, 5, tzinfo=timezone.utc)
 
 
-def _store(mail: Path, tmp_path: Path) -> Path:
-    """ME's store: five rows, one in each state and one listed, and two message files;
-    WORK's account folder, with no store."""
+def _account(mail: Path, tmp_path: Path) -> Path:
+    """ME's account: five rows, one in each state and one listed, and two message files;
+    WORK's account folder, with no account."""
     day = "2026-01-01T00:00:00+00:00"
     write_shard(
-        shard_path(mail / ME / "manifest", 2026),
+        shard_path(mail / "accounts" / ME / "manifest", 2026),
         {
             "1@x": {"date": day, "id": "1@x", "downloaded": True},
             "2@x": {"date": day, "id": "2@x"},
@@ -42,10 +42,23 @@ def _store(mail: Path, tmp_path: Path) -> Path:
             "5@x": {"date": day, "id": "5@x", "downloaded": True, "deleted": True},
         },
     )
-    (mail / "excluded-lists.json").write_text(json.dumps({"*": ["news.example.com"]}))
-    newest = mail / ME / "messages" / "2026" / "10" / "0123456789abcdef.eml"
+    (mail / "mappings" / "excluded-lists.json").write_text(
+        json.dumps({"*": ["news.example.com"]})
+    )
+    newest = (
+        mail / "accounts" / ME / "messages" / "2026" / "10" / "0123456789abcdef.eml"
+    )
     for path, when in [
-        (mail / ME / "messages" / "2026" / "01" / "fedcba9876543210.eml", 0.0),
+        (
+            mail
+            / "accounts"
+            / ME
+            / "messages"
+            / "2026"
+            / "01"
+            / "fedcba9876543210.eml",
+            0.0,
+        ),
         (newest, WHEN.timestamp()),
     ]:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -55,34 +68,35 @@ def _store(mail: Path, tmp_path: Path) -> Path:
     return newest
 
 
-def test_refresh_writes_each_store_summary(
+def test_refresh_writes_each_account_summary(
     mail: Path, tmp_path: Path, run_cli: Run
 ) -> None:
-    _store(mail, tmp_path)
+    _account(mail, tmp_path)
     code, out, err = run_cli(main, ["refresh"])
     assert (code, err) == (0, "")
     assert out == (
-        f"{WORK}: no store, nothing written\n{ME}: wrote {mail / ME / 'summary.txt'}\n"
+        f"{WORK}: no data folder, nothing written\n"
+        f"{ME}: wrote {mail / "accounts" / ME / 'summary.txt'}\n"
     )
-    assert (mail / ME / "summary.txt").read_text() == (
+    assert (mail / "accounts" / ME / "summary.txt").read_text() == (
         "cataloged=5\ndownloaded=2\nexcluded=1\ndeleted_on_server=1\n"
         f"last_downloaded={WHEN.isoformat()}\n"
-        "last_message=messages/2026/10/0123456789abcdef.eml\n"  # relative to the store
+        "last_message=messages/2026/10/0123456789abcdef.eml\n"  # relative to the account
     )
-    assert not (mail / WORK).exists()  # never creates a store
+    assert not (mail / "accounts" / WORK).exists()  # never creates an account
 
 
 def test_refresh_rewrites_the_whole_file(
     mail: Path, tmp_path: Path, run_cli: Run
 ) -> None:
-    _store(mail, tmp_path)
-    (mail / ME / "summary.txt").write_text("cataloged=1\nstale=1\n")
+    _account(mail, tmp_path)
+    (mail / "accounts" / ME / "summary.txt").write_text("cataloged=1\nstale=1\n")
     run_cli(main, ["refresh"])
-    assert "stale" not in (mail / ME / "summary.txt").read_text()
+    assert "stale" not in (mail / "accounts" / ME / "summary.txt").read_text()
 
 
 def test_refresh_json(mail: Path, tmp_path: Path, run_cli: Run) -> None:
-    _store(mail, tmp_path)
+    _account(mail, tmp_path)
     code, out, _ = run_cli(main, ["refresh", "--json"])
     assert code == 0
     assert json.loads(out) == {
@@ -92,7 +106,7 @@ def test_refresh_json(mail: Path, tmp_path: Path, run_cli: Run) -> None:
             {
                 "object": "summary",
                 "account": ME,
-                "summary": str(mail / ME / "summary.txt"),
+                "summary": str(mail / "accounts" / ME / "summary.txt"),
             },
         ],
         "has_more": False,
@@ -129,8 +143,8 @@ AS_OF = datetime(2026, 11, 3, 18, 0, tzinfo=timezone.utc)
 
 
 def _summarized(mail: Path, tmp_path: Path) -> None:
-    """ME's store with a summary written under another machine's mail root and synced here
-    at ``AS_OF``; WORK's account folder, no store."""
+    """ME's account with a summary written under another machine's mail root and synced here
+    at ``AS_OF``; WORK's account folder, no account."""
     there = tmp_path / "elsewhere" / ME / "summary.txt"
     there.parent.mkdir(parents=True)
     report_lib.write_summary(
@@ -138,7 +152,7 @@ def _summarized(mail: Path, tmp_path: Path) -> None:
         {"cataloged": 3255, "downloaded": 2987, "excluded": 7, "deleted_on_server": 7},
         (LAST[0], str(there.parent / LAST[1])),
     )
-    path = mail / ME / "summary.txt"
+    path = mail / "accounts" / ME / "summary.txt"
     path.write_bytes(there.read_bytes())
     os.utime(path, (AS_OF.timestamp(), AS_OF.timestamp()))
     (tmp_path / "wicket" / "accounts" / WORK).mkdir()
@@ -149,7 +163,7 @@ def test_report_reads_each_account_summary(
 ) -> None:
     """A plain report reads summary.txt alone: no manifest, no message file."""
     _summarized(mail, tmp_path)
-    monkeypatch.setattr(report_lib, "load_store", _raises("read a manifest"))
+    monkeypatch.setattr(report_lib, "load_account", _raises("read a manifest"))
     monkeypatch.setattr(report_lib, "last_download", _raises("listed message files"))
     code, out, err = run_cli(root.main, ["report"])
     assert (code, err) == (0, "")
@@ -224,7 +238,9 @@ def test_report_json_carries_each_summary(
             "deleted_on_server": 7,
             "not_downloaded": 254,
             "last_downloaded": LAST[0],
-            "last_message": str(mail / ME / LAST[1]),  # this machine's store folder
+            "last_message": str(
+                mail / "accounts" / ME / LAST[1]
+            ),  # this machine's account folder
             "as_of": AS_OF.isoformat(),
         },
     ]

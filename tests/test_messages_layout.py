@@ -1,7 +1,7 @@
 """One file per message under ``messages/`` (ADR-MAIL and ADR 0002, 2026-11-14).
 
 The stem and month come from the message; the row records ``stem``, ``cc``, ``bcc``
-and ``attachments``; a second copy of a message in one store is not filed again.
+and ``attachments``; a second copy of a message in one account is not filed again.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import cast
 import pytest
 
 from tests.conftest import ME
-from wicket.manifest import load_store, message_files
+from wicket.manifest import load_account, message_files
 from wicket.message import attachment_names, message_date, message_stem
 from wicket.provider import GMAIL
 from wicket.root import api as root_api
@@ -167,8 +167,8 @@ def test_a_file_name_sent_as_a_literal_is_read() -> None:
 
 def _target(mail: Path) -> Target:
     return Target(
-        store_dir=mail / ME / "manifest",
-        messages_dir=mail / ME / "messages",
+        manifest_dir=mail / "accounts" / ME / "manifest",
+        messages_dir=mail / "accounts" / ME / "messages",
         account=ME,
     )
 
@@ -188,15 +188,15 @@ def test_a_message_files_once_at_its_stem_and_its_row_names_the_stem(
     stem = message_stem(raw)
     assert stats["added"] == 1
     assert (
-        tmp_path / ME / "messages" / "2026" / "07" / f"{stem}.eml"
+        tmp_path / "accounts" / ME / "messages" / "2026" / "07" / f"{stem}.eml"
     ).read_bytes() == raw
-    rows = list(load_store(tmp_path / ME / "manifest").values())
+    rows = list(load_account(tmp_path / "accounts" / ME / "manifest").values())
     assert len(rows) == 1
     row = rows[0]
     assert row["stem"] == stem and "path" not in row
     assert row["cc"] == ["bo@corp.com"] and row["bcc"] == [ME]
     assert row["attachments"] == []
-    assert not (tmp_path / ME / "archive").exists()
+    assert not (tmp_path / "accounts" / ME / "archive").exists()
 
 
 def test_a_copy_whose_subject_differs_keeps_its_source_file(
@@ -219,7 +219,7 @@ def test_a_copy_whose_subject_differs_keeps_its_source_file(
     assert stats["added"] == 1 and stats["copies"] == 1
     (mismatch,) = cast(list[dict[str, object]], stats["subject_mismatches"])
     assert {mismatch["subject"], mismatch["holder_subject"]} == {"s", "[CATCH-ALL] s"}
-    assert len(message_files(tmp_path / ME / "messages")) == 1
+    assert len(message_files(tmp_path / "accounts" / ME / "messages")) == 1
     names = {p.name for p in moved}
     assert "a.eml" in names and "b.eml" not in names  # possibly a different message
 
@@ -229,14 +229,14 @@ def test_a_file_no_row_names_is_taken_by_the_row_not_overwritten(
 ) -> None:
     raw = _raw()
     stem = message_stem(raw)
-    held = tmp_path / ME / "messages" / "2026" / "07" / f"{stem}.eml"
+    held = tmp_path / "accounts" / ME / "messages" / "2026" / "07" / f"{stem}.eml"
     held.parent.mkdir(parents=True)
     held.write_bytes(raw + b"tracked copy\n")  # filed by another tool
     src = tmp_path / "src"
     src.mkdir()
     (src / "a.eml").write_bytes(raw)
     stats = _ingest(tmp_path, src)
-    rows = list(load_store(tmp_path / ME / "manifest").values())
+    rows = list(load_account(tmp_path / "accounts" / ME / "manifest").values())
     assert len(rows) == 1
     row = rows[0]
     assert row["stem"] == stem and row["downloaded"] is True
@@ -248,7 +248,7 @@ def test_a_file_no_row_names_is_taken_by_the_row_not_overwritten(
 
 
 def _stage(mail: Path, msgid: str, raw: bytes) -> Path:
-    path = mail / ME / "staging" / "1" / f"{msgid}@20260706T090004Z.eml"
+    path = mail / "accounts" / ME / "staging" / "1" / f"{msgid}@20260706T090004Z.eml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
     return path
@@ -263,11 +263,11 @@ def test_a_staged_copy_catalog_never_saw_gets_a_whole_excluded_row(mail: Path) -
     staged = _stage(mail, "18f3", _raw(extra="X-Gmail: 1\n"))
     stats = root_api.ingest(ME, options=root_api.IngestOptions(staged=True))
     assert stats["copies"] == 1 and stats["added"] == 0
-    rows = load_store(mail / ME / "manifest")
+    rows = load_account(mail / "accounts" / ME / "manifest")
     (copy,) = [r for r in rows.values() if r.get("msgid") == "18f3"]
     assert copy["excluded"] == "duplicate of a@x"
     assert copy["date"] and copy["thread_id"] == "1" and "stem" not in copy
     assert copy["downloaded"] is False
     assert not staged.exists()
     assert list((mail / ".duplicates" / ME).rglob("18f3.eml"))
-    assert len(message_files(mail / ME / "messages")) == 1
+    assert len(message_files(mail / "accounts" / ME / "messages")) == 1

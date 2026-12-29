@@ -21,9 +21,9 @@ from wicket.root.lib.staged import ingest_staged
 
 
 def test_downloaded_reflects_disk(tmp_path: Path) -> None:
-    store, dest = tmp_path / "store", tmp_path / "dest"
+    manifest_dir, dest = tmp_path / "account", tmp_path / "dest"
     write_shard(
-        shard_path(store, 2024),
+        shard_path(manifest_dir, 2024),
         {
             "a@x": {
                 "id": "a@x",
@@ -36,23 +36,23 @@ def test_downloaded_reflects_disk(tmp_path: Path) -> None:
             }
         },
     )
-    stats = reconcile(store, dest)  # file absent -> downloaded False
-    assert read_shard(shard_path(store, 2024))["a@x"]["downloaded"] is False
+    stats = reconcile(manifest_dir, dest)  # file absent -> downloaded False
+    assert read_shard(shard_path(manifest_dir, 2024))["a@x"]["downloaded"] is False
     assert stats["downloaded_fixed"] == 1
 
     (dest / "2024" / "03").mkdir(parents=True)
     (dest / "2024" / "03" / "0123456789abcdef.eml").write_bytes(b"x")
-    reconcile(store, dest)  # file present -> downloaded True
-    assert read_shard(shard_path(store, 2024))["a@x"]["downloaded"] is True
+    reconcile(manifest_dir, dest)  # file present -> downloaded True
+    assert read_shard(shard_path(manifest_dir, 2024))["a@x"]["downloaded"] is True
 
 
 # --- a shard is rewritten only when a row in it changed (W18) -------------------
 
 
-def _three_years(store: Path) -> None:
+def _three_years(manifest_dir: Path) -> None:
     for year in (2024, 2025, 2026):
         write_shard(
-            shard_path(store, year),
+            shard_path(manifest_dir, year),
             {
                 f"{year}@x": {
                     "id": f"{year}@x",
@@ -61,13 +61,15 @@ def _three_years(store: Path) -> None:
                 }
             },
         )
-        os.utime(shard_path(store, year), ns=(10**18, 10**18))  # a known, old mtime
+        os.utime(
+            shard_path(manifest_dir, year), ns=(10**18, 10**18)
+        )  # a known, old mtime
 
 
-def _stat(store: Path) -> dict[str, tuple[int, int, bytes]]:
+def _stat(manifest_dir: Path) -> dict[str, tuple[int, int, bytes]]:
     return {
         p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
-        for p in sorted(store.glob("*.jsonl"))
+        for p in sorted(manifest_dir.glob("*.jsonl"))
     }
 
 
@@ -75,11 +77,11 @@ def _stat(store: Path) -> dict[str, tuple[int, int, bytes]]:
 def test_a_reconcile_rewrites_only_changed_shards(
     tmp_path: Path, changed: int | None
 ) -> None:
-    store, dest = tmp_path / "manifest", tmp_path / "messages"
-    _three_years(store)
+    manifest_dir, dest = tmp_path / "manifest", tmp_path / "messages"
+    _three_years(manifest_dir)
     if changed is not None:
         write_shard(
-            shard_path(store, changed),
+            shard_path(manifest_dir, changed),
             {
                 f"{changed}@x": {
                     "id": f"{changed}@x",
@@ -87,22 +89,22 @@ def test_a_reconcile_rewrites_only_changed_shards(
                 }
             },
         )  # no `downloaded` yet: reconcile records False, as it always has
-        os.utime(shard_path(store, changed), ns=(10**18, 10**18))
-    before = _stat(store)
-    assert reconcile(store, dest) == {"rows": 3, "downloaded_fixed": 0}
-    after = _stat(store)
+        os.utime(shard_path(manifest_dir, changed), ns=(10**18, 10**18))
+    before = _stat(manifest_dir)
+    assert reconcile(manifest_dir, dest) == {"rows": 3, "downloaded_fixed": 0}
+    after = _stat(manifest_dir)
     # Same inode, mtime and bytes for every shard but the one whose row changed.
     assert {name: after[name] == before[name] for name in after} == {
         name: name != f"{changed}.jsonl" for name in before
     }
     if changed is not None:
         assert (
-            read_shard(shard_path(store, changed))[f"{changed}@x"]["downloaded"]
+            read_shard(shard_path(manifest_dir, changed))[f"{changed}@x"]["downloaded"]
             is False
         )
 
 
-# --- a run reads the store once, and its steps share that read -------------------
+# --- a run reads the account once, and its steps share that read -------------------
 
 
 def _count_reads(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
@@ -121,11 +123,11 @@ def _count_reads(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
     return calls
 
 
-def test_ingest_staged_reads_the_store_once(
+def test_ingest_staged_reads_the_account_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store, dest = tmp_path / "manifest", tmp_path / "messages"
-    _three_years(store)
+    manifest_dir, dest = tmp_path / "manifest", tmp_path / "messages"
+    _three_years(manifest_dir)
     staged = (
         tmp_path
         / "staging"
@@ -139,7 +141,9 @@ def test_ingest_staged_reads_the_store_once(
     )
     calls = _count_reads(monkeypatch)
     stats = ingest_staged(
-        target=Target(store_dir=store, messages_dir=dest, account="you@gmail.com"),
+        target=Target(
+            manifest_dir=manifest_dir, messages_dir=dest, account="you@gmail.com"
+        ),
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / "dup",
     )
@@ -147,15 +151,15 @@ def test_ingest_staged_reads_the_store_once(
     assert calls == {"read_shards": 1, "message_files": 1}
 
 
-def test_fetch_reads_the_store_once_across_its_passes(
+def test_fetch_reads_the_account_once_across_its_passes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store, dest = tmp_path / "manifest", tmp_path / "messages"
-    _three_years(store)
+    manifest_dir, dest = tmp_path / "manifest", tmp_path / "messages"
+    _three_years(manifest_dir)
     ctx = fetch_lib.FetchRun(
         dest=dest,
         dry_run=False,
-        store_dir=store,
+        manifest_dir=manifest_dir,
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / "dup",
         provider=GMAIL,
@@ -164,7 +168,7 @@ def test_fetch_reads_the_store_once_across_its_passes(
     monkeypatch.setattr(fetch_lib, "logout_quietly", lambda _conn: None)
     monkeypatch.setattr(fetch_lib, "_discover_records", lambda *_a, **_k: ([], 0, 0))
     calls = _count_reads(monkeypatch)
-    before = _stat(store)
+    before = _stat(manifest_dir)
     stats = fetch_lib.download_years(
         ctx=ctx,
         credentials_path=tmp_path / "imap.json",
@@ -173,4 +177,4 @@ def test_fetch_reads_the_store_once_across_its_passes(
     )
     assert len(stats["passes"]) == 3  # type: ignore[arg-type]
     assert calls == {"read_shards": 1, "message_files": 1}
-    assert _stat(store) == before  # nothing to reconcile, nothing rewritten
+    assert _stat(manifest_dir) == before  # nothing to reconcile, nothing rewritten

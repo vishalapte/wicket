@@ -29,11 +29,11 @@ order. Each step's detail is in the section named.
    `~/.config/<app>/mailjobs/handlers.json`, then each rows file that lists
    ([The files](#the-files)). A package switched off, or whose `handlers.json` lists no file,
    is passed over; one whose settings or `handlers.json` is broken is reported and passed over.
-3. For each row it works out the stores it reads: the included minus the excluded, at every
-   level ([Which stores a row reads](#which-stores-a-row-reads)).
+3. For each row it works out the accounts it reads: the included minus the excluded, at every
+   level ([Which accounts a row reads](#which-accounts-a-row-reads)).
 4. It gathers every message filed in the last 2 days by its file's time, leaving out the
    owner's own mail ([What is new](#what-is-new-the-mail-filed-within---last)).
-5. It groups the rows of every package by query and stores, and tests each query once
+5. It groups the rows of every package by query and accounts, and tests each query once
    ([`wicket mailjobs run`](#wicket-mailjobs-run)).
 6. It starts each row with matches as its own detached handler, gives it the row and its
    messages on stdin, and does not wait ([The handler contract](#the-handler-contract)).
@@ -157,29 +157,29 @@ identified by its file and its index in the list, from 0:
   patterns, which narrow the package's.
 - Any other field is the app's own. wicket passes it through to the handler untouched.
 
-## Which stores a row reads
+## Which accounts a row reads
 
-A pattern in an account list matches store names under the mail root: an account
+A pattern in an account list matches account names under the mail root: an account
 (`you@gmail.com`) or a bucket (`travel`). A `*` matches any run of characters, and case is
-ignored, so `*` matches every store, buckets included, and `*@example.org` every account at
-that domain. A message is in the store it was filed into. There are three levels: the global
+ignored, so `*` matches every account, buckets included, and `*@example.org` every account at
+that domain. A message is in the account it was filed into. There are three levels: the global
 lists of `settings.json`, the package's, and the row's own. An empty list is the same as no
 list.
 
-1. A store is read only when every level that has an included list includes it: a lower
-   level only narrows a higher one, and can never add a store the global list leaves out.
-2. A store any level excludes is not read, whatever includes it: an exclusion always wins.
-3. If no level has an included list, the row reads no store.
-4. If a pattern in any level's list matches no store, the row is skipped
-   (`unknown_account`), so a mistyped exclusion never reads the store it meant to keep out.
-5. If the row reads no store, it is skipped (`no_account`).
+1. An account is read only when every level that has an included list includes it: a lower
+   level only narrows a higher one, and can never add an account the global list leaves out.
+2. An account any level excludes is not read, whatever includes it: an exclusion always wins.
+3. If no level has an included list, the row reads no account.
+4. If a pattern in any level's list matches no account, the row is skipped
+   (`unknown_account`), so a mistyped exclusion never reads the account it meant to keep out.
+5. If the row reads no account, it is skipped (`no_account`).
 
 This replaces the precedence the first mail jobs had (the owner's "mail.json >
 repo/mailjobs > wicket/mailjobs > all", the nearest level that set a list winning): under it a row could
-read a store the global list leaves out, or undo a global exclusion with `[]`.
+read an account the global list leaves out, or undo a global exclusion with `[]`.
 
 Mail from one of the owner's own addresses (`env.account_of`: an address in
-`account-aliases.json`, or one that names a store) is never handed to any row.
+`account-aliases.json`, or one that names an account) is never handed to any row.
 
 ## What is new: the mail filed within `--last`
 
@@ -203,13 +203,13 @@ window still covers it: a wider `--last` hands out the rest.
 
 ## `wicket mailjobs run`
 
-1. For each store a ready row reads, it lists the store's files (`manifest.message_files`),
+1. For each account a ready row reads, it lists the account's files (`manifest.message_files`),
    keeps those modified on or after the window's first day, and finds each one's row by its
    stem (`search.held`, the one home of "a stored message that matches": downloaded, not
    excluded, its file on disk).
 2. It takes a census of the ready rows of every package and groups them by their query, as
-   parsed, and the stores they read. It tests each group's query once against each message
-   in those stores, and every row of the group gets the same matches.
+   parsed, and the accounts they read. It tests each group's query once against each message
+   in those accounts, and every row of the group gets the same matches.
 3. With `--apply`, it checks each row with matches again (its handler is executable and
    inside its package's `path`), and starts it once, detached, through the waiter (below),
    with one `handler_input` on stdin. `wicket.log` gets one `mailjobs.dispatch` per started
@@ -229,8 +229,8 @@ other rows run. The reasons:
 | `unreadable_file` | `mailjobs.json` cannot be read, or is no JSON list |
 | `bad_row` | entry has no string `query` or `handler`, or an account list is no list of strings |
 | `bad_query` | query is refused by the grammar |
-| `unknown_account` | account lists hold a pattern that matches no store |
-| `no_account` | row reads no store |
+| `unknown_account` | account lists hold a pattern that matches no account |
+| `no_account` | row reads no account |
 | `no_handler` | handler is not an executable file, or its waiter did not start |
 | `outside_package` | handler's real path, every link followed, is outside its package's `path` |
 
@@ -243,7 +243,7 @@ time cannot be read.
 `mailjobs list` prints one line per rows file: its app, how many of its rows a run would start
 (Pass), would skip (Fail) and both (Total), with `-` for none, and the file's path, the home
 folder written `~`. An app switched off in its `~/.config/<app>/settings`, an app whose
-`handlers.json` lists no file, and a rows file with no row, get no line. `mailjobs list --json` gives every row, the stores it reads, and why one would be
+`handlers.json` lists no file, and a rows file with no row, get no line. `mailjobs list --json` gives every row, the accounts it reads, and why one would be
 skipped. It starts nothing.
 
 ## The exit log, and `wicket mailjobs failures`
@@ -292,7 +292,7 @@ it, and "daily" is its default window.
 - It must be idempotent: a match reaches it on every run whose window covers the message's
   filing time, not once. At `--last 2d` hourly that is about 48 to 72 times
   (the window keeps a message for 48 to 72 hours, by the time of day it was filed, at one
-  run an hour). A message filed in two stores reaches it from each.
+  run an hour). A message filed in two accounts reaches it from each.
 - It must be safe to run concurrently with itself: two runs of one handler can overlap, since
   the next run starts it again whether or not the last one has ended, and a handler named by
   several rows is started once per row.

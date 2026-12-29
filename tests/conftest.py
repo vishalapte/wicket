@@ -1,5 +1,5 @@
 """What every test shares: the guards that keep a test off real state, ``run_cli``, and
-the scratch mail root and ``.eml`` builder the store tests use.
+the scratch mail root and ``.eml`` builder the archive tests use.
 
 The plain helpers are imported as ``from tests.conftest import ...``; the fixtures need
 no import.
@@ -61,7 +61,7 @@ def eml(folder: Path, name: str, *, frm: str, to: str, cc: str = "") -> Path:
 
 def stored(  # pylint: disable=too-many-arguments
     mail: Path,
-    store: str,
+    account: str,
     row_id: str,
     *,
     stem: str,
@@ -69,14 +69,14 @@ def stored(  # pylint: disable=too-many-arguments
     held: bool = True,
     **fields: object,
 ) -> Path:
-    """Record ``row_id`` in ``store``'s 2026 shard and, when ``held``, write its file under
-    ``messages/2026/<month>/``: a stored message on a scratch store. Returns the file's
+    """Record ``row_id`` in ``account``'s 2026 shard and, when ``held``, write its file under
+    ``messages/2026/<month>/``: a stored message on a scratch account. Returns the file's
     path, written or not. ``fields`` go on the row (``subject``, ``list_id``, ...)."""
-    path = mail / store / "messages" / "2026" / month / f"{stem}.eml"
+    path = mail / "accounts" / account / "messages" / "2026" / month / f"{stem}.eml"
     if held:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"Subject: s\n\nbody\n")
-    shard = shard_path(mail / store / "manifest", 2026)
+    shard = shard_path(mail / "accounts" / account / "manifest", 2026)
     rows = read_shard(shard)
     row = {
         "id": row_id,
@@ -92,15 +92,18 @@ def stored(  # pylint: disable=too-many-arguments
     return path
 
 
-def mail_root(home: Path, monkeypatch: pytest.MonkeyPatch, *stores: str) -> Path:
-    """A scratch mail root ``home/mail`` holding ``stores``, with wicket's state under ``home``.
+def mail_root(home: Path, monkeypatch: pytest.MonkeyPatch, *accounts: str) -> Path:
+    """A scratch mail root ``home/mail``: its ``mappings/`` folder, and ``accounts/`` holding
+    ``accounts``, with wicket's state under ``home``.
 
     ``env.MAIL_ROOT`` is the mail root, ``env.DEFAULT_STATE_DIR`` is ``home/wicket`` (where
     account folders live) and ``$XDG_STATE_HOME`` is ``home/xdg``.
     """
     mail = home / "mail"
-    for store in stores:
-        (mail / store).mkdir(parents=True)
+    (mail / "accounts").mkdir(parents=True)
+    (mail / "mappings").mkdir()
+    for account in accounts:
+        (mail / "accounts" / account).mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", home / "wicket")
     monkeypatch.setenv(env.STATE_HOME_ENV_VAR, str(home / "xdg"))
@@ -129,7 +132,7 @@ def link_account(
 
 @pytest.fixture(name="mail")
 def _mail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A scratch mail root with ``ME``'s store; ``ME``'s account folder links Gmail."""
+    """A scratch mail root with ``ME``'s data folder; ``ME``'s config folder links Gmail."""
     mail = mail_root(tmp_path, monkeypatch, ME)
     link_account(tmp_path, ME)
     return mail
@@ -169,13 +172,17 @@ def _run_cli(
 def _no_real_mail_root(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Point the mail root at an empty scratch dir, so no test can read or write the real one.
+    """Point the mail root at an empty scratch mail root (its ``accounts/`` and ``mappings/``
+    folders, holding nothing), so no test can read or write the real one.
 
     Every ``WICKET_*`` variable is unset too: an installed shell sets each map's path to
     the owner's live file, and a path variable outranks the mail root. A test that needs
     a mail root or a variable sets its own; this only removes the defaults.
     """
-    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path_factory.mktemp("mail-root"))
+    scratch = tmp_path_factory.mktemp("mail-root")
+    (scratch / env.ACCOUNTS_DIRNAME).mkdir()
+    (scratch / env.MAPPINGS_DIRNAME).mkdir()
+    monkeypatch.setattr(env, "MAIL_ROOT", scratch)
     for name in [name for name in os.environ if name.startswith("WICKET_")]:
         monkeypatch.delenv(name)
 

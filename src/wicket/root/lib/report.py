@@ -1,6 +1,6 @@
 """Read-only reports over the manifest: senders by volume, addresses seen.
 
-No IMAP, no mutation: it loads the year-sharded store and summarizes. An excluded
+No IMAP, no mutation: it loads the year-sharded manifest and summarizes. An excluded
 row (`exclusions.is_excluded`: the owner marked it ``excluded``, a duplicate copy not
 kept locally, its ``list_id`` is on the account's excluded lists, or its sender on
 the excluded senders) is not a message
@@ -19,14 +19,16 @@ from typing import Any
 
 from wicket.domains import canonical_domain, route_of
 from wicket.exclusions import NOTHING, Excluded, is_excluded
-from wicket.manifest import load_store, read_shard, store_shards, write_atomic
+from wicket.manifest import load_account, manifest_shards, read_shard, write_atomic
 from wicket.message import addresses
 from wicket.records import Row
 
 
-def _messages(store_dir: Path, excluded: Excluded) -> list[Row]:
-    """Every row of the store except the excluded ones (`exclusions.is_excluded`)."""
-    return [r for r in load_store(store_dir).values() if not is_excluded(r, excluded)]
+def _messages(manifest_dir: Path, excluded: Excluded) -> list[Row]:
+    """Every row of the account except the excluded ones (`exclusions.is_excluded`)."""
+    return [
+        r for r in load_account(manifest_dir).values() if not is_excluded(r, excluded)
+    ]
 
 
 def _from_address(row: Row) -> str | None:
@@ -35,29 +37,29 @@ def _from_address(row: Row) -> str | None:
 
 
 def sender_counts(
-    store_dir: Path, excluded: Excluded = NOTHING
+    manifest_dir: Path, excluded: Excluded = NOTHING
 ) -> list[tuple[str, int]]:
     """``(sender, message count)`` for every From address, descending by count."""
     counter: Counter[str] = Counter()
-    for row in _messages(store_dir, excluded):
+    for row in _messages(manifest_dir, excluded):
         sender = _from_address(row)
         if sender:
             counter[sender] += 1
     return counter.most_common()
 
 
-def all_addresses(store_dir: Path, excluded: Excluded = NOTHING) -> list[str]:
+def all_addresses(manifest_dir: Path, excluded: Excluded = NOTHING) -> list[str]:
     """Every distinct address ever seen in From or To, sorted."""
     seen: set[str] = set()
-    for row in _messages(store_dir, excluded):
+    for row in _messages(manifest_dir, excluded):
         seen.update(addresses(row.get("from")))
         seen.update(addresses(row.get("to")))
     return sorted(seen)
 
 
-def summary(store_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
+def summary(manifest_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
     """One-screen counts: messages, held vs gone, observed-only, excluded, addrs."""
-    every = list(load_store(store_dir).values())
+    every = list(load_account(manifest_dir).values())
     rows = [r for r in every if not is_excluded(r, excluded)]
     downloaded = [r for r in rows if r.get("downloaded")]
     gone = sum(1 for r in downloaded if r.get("deleted"))
@@ -105,16 +107,16 @@ def row_state(row: Row, excluded: Excluded) -> str:
 
 
 def by_year(
-    store_dir: Path, excluded: Excluded = NOTHING
+    manifest_dir: Path, excluded: Excluded = NOTHING
 ) -> dict[int, tuple[int, int]]:
-    """``{year: (local, not local)}`` for one store, by the shard each row lives in.
+    """``{year: (local, not local)}`` for one account, by the shard each row lives in.
 
     Local is `row_state` ``downloaded``, not local ``not_downloaded``; an excluded row is
     in neither. An id in two shards counts once, the later shard winning, as
-    `manifest.load_store` reads it.
+    `manifest.load_account` reads it.
     """
     latest: dict[str, tuple[int, Row]] = {}
-    for shard in store_shards(store_dir):
+    for shard in manifest_shards(manifest_dir):
         for id_, row in read_shard(shard).items():
             latest[id_] = (int(shard.stem), row)
     cells: dict[int, list[int]] = {}
@@ -131,15 +133,15 @@ def by_year(
 
 
 # summary.txt's lines, in order: four counts, then the newest message file's time and path,
-# the path relative to the store folder (summary.txt's own), so it reads the same anywhere.
+# the path relative to the account folder (summary.txt's own), so it reads the same anywhere.
 COUNT_KEYS = ("cataloged", "downloaded", "excluded", "deleted_on_server")
 SUMMARY_KEYS = (*COUNT_KEYS, "last_downloaded", "last_message")
 
 
-def account_counts(store_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
-    """``{cataloged, downloaded, excluded, deleted_on_server}`` for one store: every row,
+def account_counts(manifest_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:
+    """``{cataloged, downloaded, excluded, deleted_on_server}`` for one account: every row,
     then each row by `row_state`. Not downloaded is the rest."""
-    rows = load_store(store_dir).values()
+    rows = load_account(manifest_dir).values()
     counts = Counter(row_state(row, excluded) for row in rows)
     return {
         "cataloged": len(rows),
@@ -171,9 +173,9 @@ def write_summary(
     path: Path, counts: dict[str, int], last: tuple[str, str] | None
 ) -> None:
     """Replace ``path`` with one ``key=value`` line per `SUMMARY_KEYS`, whole (an atomic
-    rename). ``last_message`` is written relative to ``path``'s folder, the store folder
+    rename). ``last_message`` is written relative to ``path``'s folder, the account folder
     (``messages/YYYY/MM/<stem>.eml``): summary.txt syncs between machines whose mail roots
-    differ. A store with no message file leaves the last two values empty."""
+    differ. An account with no message file leaves the last two values empty."""
     values: dict[str, object] = {**counts}
     when, file = last or ("", "")
     values["last_downloaded"] = when
@@ -185,7 +187,7 @@ def write_summary(
 def read_summary(path: Path) -> dict[str, Any] | None:
     """``path``'s values by `SUMMARY_KEYS`, the counts as ints and an empty value as None,
     and ``as_of``, the file's mtime as UTC ISO-8601; None when there is no file.
-    ``last_message`` is joined to ``path``'s folder, the local store folder, so it is a
+    ``last_message`` is joined to ``path``'s folder, the local account folder, so it is a
     full path; an absolute value (written by an older wicket) is kept as it is.
 
     A file missing a key, or with a count that is not a number, raises ``ValueError``.
@@ -214,21 +216,21 @@ def read_summary(path: Path) -> dict[str, Any] | None:
 
 
 def bucket_rows(
-    store_dir: Path,
+    manifest_dir: Path,
     bucket: str,
     routes: dict[str, str],
     aliases: dict[str, str],
     excluded: Excluded = NOTHING,
 ) -> list[tuple[str, Row]]:
-    """``(folded domain, row)`` for every message in ``store_dir`` that ``bucket`` claims.
+    """``(folded domain, row)`` for every message in ``manifest_dir`` that ``bucket`` claims.
 
     A *view*, not a relocation. Mail owned by a real mailbox stays in that
-    mailbox's store (moving it would only mean the next `catalog` re-observed it
+    mailbox's account (moving it would only mean the next `catalog` re-observed it
     and wrote it back), so "show me my travel mail" is a question answered by
-    reading across the stores, which is what this does.
+    reading across the accounts, which is what this does.
     """
     out: list[tuple[str, Row]] = []
-    for row in _messages(store_dir, excluded):
+    for row in _messages(manifest_dir, excluded):
         sender = _from_address(row)
         if not sender:
             continue

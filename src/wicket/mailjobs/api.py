@@ -62,21 +62,21 @@ def _settings() -> tuple[MailjobsSettings | None, list[Package]]:
 
 
 def _context(settings: MailjobsSettings | None) -> Context:
-    """``settings.json``'s own account patterns, the stores and the aliases.
+    """``settings.json``'s own account patterns, the accounts and the aliases.
 
     An absent mail root refuses (a locked vault, `env.require_mail_root`).
     """
     root = env.require_mail_root()
     return Context(
         wide=wide(settings),
-        stores=frozenset(env.known_accounts()),
+        accounts=frozenset(env.known_accounts()),
         aliases=load_domain_aliases(domain_aliases_path(root)),
     )
 
 
 @refusals
 def list_mailjobs() -> ListMailjobs:
-    """List each listed package's rows, the stores each reads, and why one would be
+    """List each listed package's rows, the accounts each reads, and why one would be
     skipped. Read-only."""
     with refusing(ValueError, OSError):
         settings, listed = _settings()
@@ -109,13 +109,13 @@ def run_mailjobs(
         # A package switched off in its settings is a non-event: no job, log line or count.
         planned = [p for p in plan(listed, ctx) if p.job["reason"] != "mailjobs_off"]
         reads = {
-            store
+            account
             for item in planned
             if item.tree is not None
-            for store in item.job["accounts"]
+            for account in item.job["accounts"]
         }
         found = from_window(first, reads)
-        found = not_the_owners(found, env.load_account_aliases(), set(ctx.stores))
+        found = not_the_owners(found, env.load_account_aliases(), set(ctx.accounts))
     return run(planned, found, mail_root=root, apply=apply)
 
 

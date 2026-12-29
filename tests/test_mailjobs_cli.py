@@ -33,7 +33,7 @@ SAMPLES: dict[str, dict[str, Any]] = {
 
 @pytest.fixture(autouse=True)
 def _app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A scratch mail root whose one store holds a receipt; ``myapp`` listed in
+    """A scratch mail root whose one account holds a receipt; ``myapp`` listed in
     settings.json with a ready row and a row whose handler is gone; and one exit of its
     row 0 with code 3 in wicket.log."""
     stored(

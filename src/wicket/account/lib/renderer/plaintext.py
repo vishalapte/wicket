@@ -1,7 +1,8 @@
 """The account results as text: what each verb prints without ``--json``.
 
 ``create`` and ``delete`` print nothing: their exit code is what matters (owner,
-2026-10-27). ``list`` prints one ``<name>  <imap.json target>`` line per account.
+2026-10-27). ``list`` prints one ``<name>  <imap.json target>  <data folder>`` line per
+account, ``-`` for a half it has none of.
 """
 
 from __future__ import annotations
@@ -19,10 +20,15 @@ logger = logging.getLogger(__name__)
 
 
 def print_list(result: ListAccount) -> None:
-    """``account list`` as text: one name and its ``imap.json`` target per line."""
+    """``account list`` as text: one name, its ``imap.json`` target and its data folder
+    per line."""
     width = max((len(row["name"]) for row in result["data"]), default=0)
-    for row in result["data"]:
-        print(f"{row['name'].ljust(width)}  {row['config']}")
+    configs = [row["config"] or "-" for row in result["data"]]
+    reach = max((len(config) for config in configs), default=0)
+    for row, config in zip(result["data"], configs):
+        print(
+            f"{row['name'].ljust(width)}  {config.ljust(reach)}  {row['data'] or '-'}"
+        )
 
 
 def print_create(result: CreateAccount) -> None:

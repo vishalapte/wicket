@@ -1,5 +1,5 @@
 """``wicket init``: one account set up end to end in a scratch home, with a fake crontab,
-the password prompt replaced, and the store made only on a yes."""
+the password prompt replaced, and the data folder made only on a yes."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ ACCOUNT = "new@gmail.com"
 def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A scratch home with an empty mail root, a fake crontab, and a password prompt that
     saves a login, as `auth._prompt_for_secret` does at a terminal."""
-    mail_root(tmp_path, monkeypatch).mkdir()
+    mail_root(tmp_path, monkeypatch)
     written: list[str] = [""]
     monkeypatch.setattr(crontab, "read_crontab", lambda: written[-1])
     monkeypatch.setattr(crontab, "write_crontab", written.append)
@@ -52,16 +52,18 @@ def test_a_dry_run_writes_and_asks_nothing(home: Path) -> None:
         "config": "would_make",
         "account": "would_make",
         "credentials": "would_ask",
-        "store": "would_ask",
+        "data": "would_ask",
         "job": "would_make",
         "cron": "would_make",
     }
     assert result["dry_run"]
     assert not (home / "gmail").exists() and not (home / "wicket" / "accounts").exists()
-    assert not (home / "mail" / ACCOUNT).exists()
+    assert not (home / "mail" / "accounts" / ACCOUNT).exists()
 
 
-def test_apply_sets_the_account_up_and_makes_the_store_on_a_yes(home: Path) -> None:
+def test_apply_sets_the_account_up_and_makes_its_data_folder_on_a_yes(
+    home: Path,
+) -> None:
     asked: list[str] = []
 
     def ask(question: str) -> bool:
@@ -70,29 +72,31 @@ def test_apply_sets_the_account_up_and_makes_the_store_on_a_yes(home: Path) -> N
 
     result = api.init_root(ACCOUNT, "gmail", apply=True, confirm=ask)
     assert _done(result) == dict.fromkeys(
-        ("config", "account", "credentials", "store", "job", "cron"), "made"
+        ("config", "account", "credentials", "data", "job", "cron"), "made"
     )
     folder = home / "gmail" / ACCOUNT
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     link = home / "wicket" / "accounts" / ACCOUNT / "imap.json"
     assert link.is_symlink() and link.resolve() == (folder / "imap.json").resolve()
-    assert (home / "mail" / ACCOUNT).is_dir()
-    assert asked == [f"Create the store {home / 'mail' / ACCOUNT}?"]
+    assert (home / "mail" / "accounts" / ACCOUNT).is_dir()
+    assert asked == [
+        f"Create the account's data folder {home / 'mail' / 'accounts' / ACCOUNT}?"
+    ]
     again = api.init_root(ACCOUNT, "gmail", apply=True, confirm=lambda _q: True)
     assert set(_done(again).values()) == {"kept"}
 
 
-def test_a_no_makes_no_store(home: Path) -> None:
+def test_a_no_makes_no_data_folder(home: Path) -> None:
     result = api.init_root(ACCOUNT, "gmail", apply=True, confirm=lambda _q: False)
-    assert _done(result)["store"] == "declined"
-    assert not (home / "mail" / ACCOUNT).exists()
+    assert _done(result)["data"] == "declined"
+    assert not (home / "mail" / "accounts" / ACCOUNT).exists()
 
 
 def test_with_no_terminal_a_missing_password_is_refused(home: Path) -> None:
     with pytest.raises(ApiError) as caught:
         api.init_root(ACCOUNT, "gmail", apply=True)
     assert caught.value.reason == "no_credentials"
-    assert not (home / "mail" / ACCOUNT).exists()
+    assert not (home / "mail" / "accounts" / ACCOUNT).exists()
 
 
 def test_an_absent_mail_root_is_refused_before_anything_is_written(
@@ -136,7 +140,7 @@ def test_only_y_or_yes_at_the_prompt_is_a_yes_and_ctrl_d_is_a_no(
         return typed
 
     monkeypatch.setattr("builtins.input", answer)
-    assert plaintext.ask("Create the store x?") is yes
+    assert plaintext.ask("Create the account x?") is yes
 
 
 def test_ctrl_d_at_the_password_prompt_refuses_and_saves_nothing(

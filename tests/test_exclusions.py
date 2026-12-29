@@ -1,7 +1,8 @@
 """Mailing-list exclusions: the map, its noun, and fetch and ingest consuming it.
 
-``excluded-lists.json`` at the mail root holds ``{"*": [list-id], "<account>": [list-id]}``:
-``"*"`` is every account (owner, 2026-10-29). fetch leaves an excluded list out of every
+``excluded-lists.json`` in the mail root's ``mappings/`` holds
+``{"*": [list-id], "<account>": [list-id]}``: ``"*"`` is every account (owner, 2026-10-29).
+fetch leaves an excluded list out of every
 search; ingest skips its mail and leaves the file where it is; catalog and ingest record
 each row's ``list_id``, and report leaves out a row whose list is on the map. The ingest
 and report tables run each case on ``excluded-senders.json`` too, whose rules exclude by
@@ -34,7 +35,7 @@ from wicket.exclusions import (
     parse_excluded_lists,
     parse_excluded_senders,
 )
-from wicket.manifest import load_store, read_index, shard_path, write_shard
+from wicket.manifest import load_account, read_index, shard_path, write_shard
 from wicket.provider import FASTMAIL, GMAIL
 from wicket.root import api as root_api
 
@@ -47,12 +48,14 @@ Run = Callable[..., tuple[int, str, str]]
 @pytest.fixture(name="mail")
 def _mail(mail: Path) -> Path:
     """The shared mail root plus a ``travel`` bucket."""
-    (mail / "travel").mkdir()
+    (mail / "accounts" / "travel").mkdir()
     return mail
 
 
 def _write_map(mail: Path, mapping: dict[str, list[str]]) -> None:
-    (mail / "excluded-lists.json").write_text(json.dumps(mapping), encoding="utf-8")
+    (mail / "mappings" / "excluded-lists.json").write_text(
+        json.dumps(mapping), encoding="utf-8"
+    )
 
 
 # --- the map ------------------------------------------------------------------------
@@ -188,7 +191,7 @@ def test_an_account_edit_goes_under_the_key_already_naming_it(
 
 
 @pytest.mark.usefixtures("mail")
-def test_create_for_a_store_with_no_account_folder_refuses(run_cli: Run) -> None:
+def test_create_for_a_account_with_no_account_folder_refuses(run_cli: Run) -> None:
     code, _out, err = run_cli(
         exclude_cli.main,
         ["create", "--apply", "--list", LIST, "--mail-account", "travel"],
@@ -232,7 +235,7 @@ def test_fetch_carries_the_exclusions(
     """fetch passes '*' and the account's own lists into its run context."""
     if mapping is not None:
         _write_map(mail, mapping)
-    assert (mail / "excluded-lists.json").exists() is (mapping is not None)
+    assert (mail / "mappings" / "excluded-lists.json").exists() is (mapping is not None)
     seen = _fetched(monkeypatch)
     root_api.fetch(ME, options=root_api.FetchOptions(last="2d", dry_run=True))
     assert cast(fetch_lib.FetchRun, seen["ctx"]).exclude == expected
@@ -252,7 +255,7 @@ def test_every_pass_appends_the_exclusion_to_its_search(
     ctx = fetch_lib.FetchRun(
         dest=tmp_path,
         dry_run=True,
-        store_dir=tmp_path / "manifest",
+        manifest_dir=tmp_path / "manifest",
         staging_dir=tmp_path / "staging",
         duplicates_dir=tmp_path / ".duplicates",
         exclude=GMAIL.exclude_list(LIST),
@@ -263,7 +266,7 @@ def test_every_pass_appends_the_exclusion_to_its_search(
         conn=None,
         search=GMAIL.year_search(2026),
         ctx=replace(ctx, threads=1),
-        index=read_index(ctx.store_dir, ctx.dest),
+        index=read_index(ctx.manifest_dir, ctx.dest),
         credentials_path=tmp_path / "imap.json",
         limit=None,
     )
@@ -329,14 +332,14 @@ def test_ingest_staged_leaves_excluded_mail_staged(
     mail: Path, excluded: ExcludedMap, message: bytes, counted: str
 ) -> None:
     _write_excluded(mail, excluded)
-    staging = mail / ME / "staging" / "1765"
+    staging = mail / "accounts" / ME / "staging" / "1765"
     staging.mkdir(parents=True)
     (staging / "18f2@20260706T090004Z.eml").write_bytes(message)
     (staging / "18f3@20260706T090004Z.eml").write_bytes(_eml("b@acme"))
     result = root_api.ingest(ME, options=root_api.IngestOptions(staged=True))
     assert (result["added"], result[counted]) == (1, 1)
     assert (staging / "18f2@20260706T090004Z.eml").exists()  # left staged
-    assert set(load_store(mail / ME / "manifest")) == {"b@acme"}
+    assert set(load_account(mail / "accounts" / ME / "manifest")) == {"b@acme"}
 
 
 @pytest.mark.parametrize(
@@ -377,7 +380,7 @@ def test_ingest_src_files_nothing_excluded_and_trashes_nothing(
     result = root_api.ingest(ME, options=root_api.IngestOptions(src=src, to_trash=True))
     assert (result["added"], result[counted]) == (1, 1)
     assert trashed == [src / "b.eml"]  # the excluded file stays in the export
-    assert set(load_store(mail / ME / "manifest")) == {"b@acme"}
+    assert set(load_account(mail / "accounts" / ME / "manifest")) == {"b@acme"}
 
 
 def test_ingest_records_list_id_only_when_the_message_has_one(
@@ -388,7 +391,7 @@ def test_ingest_records_list_id_only_when_the_message_has_one(
     (src / "a.eml").write_bytes(_eml("a@acme", LIST))
     (src / "b.eml").write_bytes(_eml("b@acme"))
     root_api.ingest(ME, options=root_api.IngestOptions(src=src, to_trash=False))
-    rows = load_store(mail / ME / "manifest")
+    rows = load_account(mail / "accounts" / ME / "manifest")
     assert rows["a@acme"]["list_id"] == LIST
     assert "list_id" not in rows["b@acme"]  # absent, never null
 
@@ -398,7 +401,7 @@ def test_ingest_records_list_id_only_when_the_message_has_one(
 
 def _rows_on_lists(mail: Path) -> None:
     write_shard(
-        shard_path(mail / ME / "manifest", 2026),
+        shard_path(mail / "accounts" / ME / "manifest", 2026),
         {
             "a@x": {
                 "id": "a@x",
@@ -424,7 +427,7 @@ def _rows_on_lists(mail: Path) -> None:
 
 def _rows_from_an_excluded_sender(mail: Path) -> None:
     write_shard(
-        shard_path(mail / ME / "manifest", 2026),
+        shard_path(mail / "accounts" / ME / "manifest", 2026),
         {
             "a@x": {
                 "id": "a@x",

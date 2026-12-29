@@ -3,9 +3,9 @@
 `wicket init` sets one account up end to end; its api calls the account link
 (`wicket.account.lib.link`), the credential prompt (`auth.load_credentials`) and the cron
 install (`wicket.cron.lib.crontab`), and this holds the rest: the provider folder an
-account's ``imap.json`` links into, and the store, which is made only on the owner's yes at
-the prompt (no verb infers a store). No argument parsing, no printing, no prompt of its own:
-the face passes the question it may ask.
+account's ``imap.json`` links into, and the account's data folder, which is made only on the
+owner's yes at the prompt (no other verb infers an account). No argument parsing, no
+printing, no prompt of its own: the face passes the question it may ask.
 
 Complexity: O(1).
 """
@@ -18,7 +18,8 @@ from pathlib import Path
 
 from .results import InitDone, InitStep, InitStepName
 
-#: The question ``wicket init`` asks before it makes a store; the face asks it.
+#: The question ``wicket init`` asks before it makes the account's data folder; the face
+#: asks it.
 Confirm = Callable[[str], bool]
 
 
@@ -61,15 +62,15 @@ def write_job_files(
     return steps
 
 
-def make_store(path: Path, apply: bool, confirm: Confirm | None) -> InitStep:
-    """The account's store under the mail root: kept when present; otherwise made only with
-    ``apply`` and a yes to the question ``confirm`` asks. With no ``confirm`` (no terminal)
-    or a no, nothing is made."""
+def make_account_dir(path: Path, apply: bool, confirm: Confirm | None) -> InitStep:
+    """The account's data folder under the mail root: kept when present; otherwise made
+    only with ``apply`` and a yes to the question ``confirm`` asks. With no ``confirm`` (no
+    terminal) or a no, nothing is made."""
     if path.is_dir():
-        return step("store", path, "kept")
+        return step("data", path, "kept")
     if not apply:
-        return step("store", path, "would_ask")
-    if confirm is None or not confirm(f"Create the store {path}?"):
-        return step("store", path, "declined")
+        return step("data", path, "would_ask")
+    if confirm is None or not confirm(f"Create the account's data folder {path}?"):
+        return step("data", path, "declined")
     path.mkdir()
-    return step("store", path, "made")
+    return step("data", path, "made")

@@ -5,7 +5,7 @@ The mode ``0444`` on each ``.eml`` stops a write, not an unlink, so nothing at r
 keeps a verb from deleting one. This scan reads every module under ``src/wicket`` and
 finds each call that deletes, renames or moves a path (`REMOVALS`, `QUALIFIED`), named by
 its module and the function it sits in. The list must be exactly `REVIEWED`: each entry
-was read and touches no file under ``<store>/messages/``. A new site fails the test until
+was read and touches no file under ``<account>/messages/``. A new site fails the test until
 it is read and added, so a code path that would unlink an archived message cannot land
 unread. (`manifest.write_eml` puts its file into ``messages/`` by a hard link, which
 refuses a path that exists, so it adds a file and never replaces one.)
@@ -41,10 +41,13 @@ QUALIFIED = frozenset(
 )
 
 # (module, function): how many removal calls it holds. Each was read: none removes or
-# replaces a file under <store>/messages/.
+# replaces a file under <account>/messages/.
 REVIEWED = Counter(
     {
-        ("account/api.py", "delete_account"): 2,  # the account's imap.json link
+        ("account/api.py", "_take_imap_json"): 2,  # the account's imap.json link
+        # The emptied config folder and the empty data folder: rmdir refuses a folder that
+        # holds anything, and delete_account refuses a data folder that is not empty.
+        ("account/api.py", "delete_account"): 2,
         ("auth.py", "clear_halt"): 1,  # the HALT file
         ("manifest.py", "write_atomic"): 2,  # its own temp file, renamed into place
         ("manifest.py", "_write_temp"): 1,  # its own temp file, on a failed write
@@ -97,12 +100,12 @@ def test_every_call_that_removes_a_file_has_been_reviewed() -> None:
 def test_the_scan_finds_a_planted_unlink() -> None:
     planted = """
 import os, shutil
-def file_it(eml, store):
+def file_it(eml, account):
     eml.unlink()
     os.remove(eml)
-    shutil.rmtree(store / "messages")
-    eml.rename(store / "elsewhere.eml")
-    os.replace(eml, store / "x.eml")
+    shutil.rmtree(account / "messages")
+    eml.rename(account / "elsewhere.eml")
+    os.replace(eml, account / "x.eml")
     text = "a".replace("a", "b")  # a string edit is no removal
 """
     assert _removals(planted) == ["file_it"] * 5

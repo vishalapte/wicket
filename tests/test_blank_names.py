@@ -13,10 +13,10 @@ import pytest
 
 from tests.conftest import ME, link_account, mail_root
 from wicket.account import api as account_api
+from wicket.account.routes import api as routes_api
 from wicket.alias import api as alias_api
 from wicket.errors import ApiError
 from wicket.exclude import api as exclude_api
-from wicket.store import api as store_api
 
 # Each verb, by its CLI spelling: a call taking the blank name, and the field it names.
 VERBS: dict[str, tuple[Callable[[object], object], str]] = {
@@ -40,13 +40,17 @@ VERBS: dict[str, tuple[Callable[[object], object], str]] = {
         lambda v: alias_api.delete_alias(v, apply=True),  # type: ignore[arg-type]
         "the domain",
     ),
-    "store create": (
-        lambda v: store_api.create_store(v, from_=["a.com"], apply=True),  # type: ignore[arg-type]
-        "the store",
+    "account routes create": (
+        lambda v: routes_api.create_routes(
+            v, from_=["a.com"], apply=True  # type: ignore[arg-type]
+        ),
+        "the account",
     ),
-    "store delete": (
-        lambda v: store_api.delete_store(v, from_=["a.com"], apply=True),  # type: ignore[arg-type]
-        "the store",
+    "account routes delete": (
+        lambda v: routes_api.delete_routes(
+            v, from_=["a.com"], apply=True  # type: ignore[arg-type]
+        ),
+        "the account",
     ),
     "exclude create": (
         lambda v: exclude_api.create_exclude(v, apply=True),  # type: ignore[arg-type]
@@ -75,14 +79,6 @@ def test_a_blank_name_is_refused_naming_its_field_and_nothing_is_written(
     with pytest.raises(ApiError, match=f"^{field} is blank"):
         call(blank)
     assert _files(tmp_path) == before
-
-
-def test_account_create_refuses_a_blank_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mail_root(tmp_path, monkeypatch)
-    with pytest.raises(ApiError, match="^the folder holding imap.json is blank"):
-        account_api.create_account("new@x.com", None, apply=True)
 
 
 @pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "spaces"])

@@ -63,7 +63,7 @@ def subcommands() -> list[tuple[str, str]]:
         (
             "list",
             (
-                "Each listed package's rows, the stores each reads, and why one would "
+                "Each listed package's rows, the accounts each reads, and why one would "
                 "be skipped."
             ),
         ),

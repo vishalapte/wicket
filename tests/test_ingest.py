@@ -1,7 +1,7 @@
 """Tests for the ingest verb: the account guard, identity-aware filing, additivity.
 
 The guard exists because ``--mail-account`` is a *destination*, not a filter: it names
-the store to write into and says nothing about the folder. Naming the wrong one
+the account to write into and says nothing about the folder. Naming the wrong one
 files an entire export into the wrong mailbox, silently and additively.
 """
 
@@ -19,7 +19,7 @@ from wicket import env
 from wicket.env import account_of
 from wicket.errors import BAD_REQUEST, ApiError
 from wicket.manifest import (
-    load_store,
+    load_account,
     message_files,
     read_shard,
     shard_path,
@@ -44,7 +44,7 @@ ALIASES = {
     "*@shop.you.com": "shopping",
     "shopping": "shopping",
 }
-ACCOUNTS = {ME, WORK, "shopping"}  # the stores that exist
+ACCOUNTS = {ME, WORK, "shopping"}  # the accounts that exist
 AccountFor = Callable[[str], str | None]  # `wicket.filing.AccountFor`
 
 
@@ -57,8 +57,8 @@ def _target(
     root: Path, account: str = ME, *, labels: list[str] | None = None
 ) -> Target:
     return Target(
-        store_dir=root / account / "manifest",
-        messages_dir=root / account / "messages",
+        manifest_dir=root / "accounts" / account / "manifest",
+        messages_dir=root / "accounts" / account / "messages",
         account=account,
         labels=labels,
     )
@@ -121,12 +121,12 @@ def _route_for(routes: dict[str, str]) -> AccountFor:
 ROUTES = {"ikea.com": "shopping", "*.thuma.co": "shopping", "shopping": "shopping"}
 
 
-# --- a named store -------------------------------------------------------
+# --- a named account -------------------------------------------------------
 
 
-def test_ingest_folder_files_into_the_named_store(tmp_path: Path) -> None:
+def test_ingest_folder_files_into_the_named_account(tmp_path: Path) -> None:
     """Owner, 2026-12-14: an explicit --mail-account is obeyed. A folder plainly
-    addressed to another account still files into the store the owner named."""
+    addressed to another account still files into the account the owner named."""
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to=WORK)
     target = _target(tmp_path)
@@ -166,15 +166,15 @@ def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     assert stats["added"] == 1
     filed: dict[str, list[str]] = stats["filed"]  # type: ignore[assignment]
     assert list(filed) == ["2026/07"]  # a dry run still reports what it would file
-    assert not (tmp_path / ME / "messages").exists()
-    assert not (tmp_path / ME / "manifest").exists()
+    assert not (tmp_path / "accounts" / ME / "messages").exists()
+    assert not (tmp_path / "accounts" / ME / "manifest").exists()
 
 
 # --- a row is not a copy: only a file on disk is archived -----------------
 
 
 def _observed(target: Target, year: int, **fields: object) -> None:
-    """Seed the store with a catalog row for ``<a@test>`` (observed, not downloaded)."""
+    """Seed the account with a catalog row for ``<a@test>`` (observed, not downloaded)."""
     row: dict[str, object] = {
         "id": "a@test",
         "msgid": "1a0f296bf69d52b0",
@@ -186,13 +186,13 @@ def _observed(target: Target, year: int, **fields: object) -> None:
         "downloaded": False,
     }
     row.update(fields)
-    write_shard(shard_path(target.store_dir, year), {"a@test": cast(Row, row)})
+    write_shard(shard_path(target.manifest_dir, year), {"a@test": cast(Row, row)})
 
 
 def test_an_observed_row_gets_the_file_and_keeps_its_observation(
     tmp_path: Path,
 ) -> None:
-    # The Gmail store has a catalog row for every message, downloaded or not. Such
+    # The Gmail account has a catalog row for every message, downloaded or not. Such
     # a row is not a copy: skipping the message and trashing its source lost it.
     src = tmp_path / "src"
     eml(src, "a", frm="them@acme.com", to=ME)
@@ -201,7 +201,7 @@ def test_an_observed_row_gets_the_file_and_keeps_its_observation(
 
     stats = ingest_folder(src=src, target=target)
     assert (stats["added"], stats["skipped"]) == (1, 0)
-    row = read_shard(shard_path(target.store_dir, 2025))["a@test"]
+    row = read_shard(shard_path(target.manifest_dir, 2025))["a@test"]
     assert row["downloaded"] is True
     stem = message_stem((src / "a.eml").read_bytes())
     assert row["stem"] == stem
@@ -209,7 +209,7 @@ def test_an_observed_row_gets_the_file_and_keeps_its_observation(
     # The observation is untouched, so fetch's msgid check now sees it as held.
     assert row["msgid"] == "1a0f296bf69d52b0" and row["labels"] == ["acme"]
     assert row["date"] == "2025-07-06T09:00:04+00:00" and row["thread_id"] == "1765"
-    assert not shard_path(target.store_dir, 2026).exists()  # no second row
+    assert not shard_path(target.manifest_dir, 2026).exists()  # no second row
 
 
 def test_a_row_whose_file_is_gone_is_restored_at_its_stem(tmp_path: Path) -> None:
@@ -217,14 +217,14 @@ def test_a_row_whose_file_is_gone_is_restored_at_its_stem(tmp_path: Path) -> Non
     eml(src, "a", frm="them@acme.com", to=ME)
     target = _target(tmp_path)
     ingest_folder(src=src, target=target)
-    row = load_store(target.store_dir)["a@test"]
+    row = load_account(target.manifest_dir)["a@test"]
     held = message_files(target.messages_dir)[str(row["stem"])]
     held.unlink()
 
     again = ingest_folder(src=src, target=target)
     assert again["added"] == 1
     assert held.is_file()  # the same messages/YYYY/MM/<stem>.eml
-    assert load_store(target.store_dir)["a@test"] == row
+    assert load_account(target.manifest_dir)["a@test"] == row
 
 
 def test_an_id_held_in_either_shard_is_skipped(tmp_path: Path) -> None:
@@ -254,7 +254,7 @@ def test_a_reply_to_a_colon_id_joins_its_thread(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     ingest_folder(src=src, target=_target(tmp_path))
-    rows = load_store(_target(tmp_path).store_dir)
+    rows = load_account(_target(tmp_path).manifest_dir)
     assert rows["r@gmail.com"]["thread_id"] == rows["urn:x:1@acme.com"]["thread_id"]
 
 
@@ -274,10 +274,10 @@ def _routed(tmp_path: Path, **kw: object) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("write", "routes", "added"),
     [
-        # One folder, two stores.
+        # One folder, two accounts.
         pytest.param(_letters(ME, WORK), None, {ME: 1, WORK: 1}, id="mixed-folder"),
         # Per-message routing would tear the thread in half; per-thread routing keeps
-        # it whole, in WORK's store.
+        # it whole, in WORK's account.
         pytest.param(_work_thread_cc_me, None, {WORK: 2}, id="thread-whole"),
         # A bucket, not a mailbox.
         pytest.param(
@@ -304,7 +304,7 @@ def _routed(tmp_path: Path, **kw: object) -> dict[str, object]:
         pytest.param(_letters("client@acme.com", frm=ME), None, {ME: 1}, id="sent"),
         # IKEA mail that landed in a real mailbox stays there. If the bucket took it,
         # the next catalog of that mailbox would re-observe the message and write it
-        # back into the mailbox's manifest, and it would live in two stores forever.
+        # back into the mailbox's manifest, and it would live in two accounts forever.
         # Topical grouping of mailbox-owned mail is a view, never a relocation.
         pytest.param(
             _letters(ME, frm="offers@ikea.com"),
@@ -329,7 +329,7 @@ def test_a_thread_files_where_the_vote_lands(
 def _thread_ids(root: Path, account: str) -> dict[str, object]:
     return {
         i: r.get("thread_id")
-        for i, r in load_store(root / account / "manifest").items()
+        for i, r in load_account(root / "accounts" / account / "manifest").items()
     }
 
 
@@ -356,11 +356,11 @@ def test_a_reply_filed_by_a_later_run_joins_its_thread(
     assert _thread_ids(root, ME) == {"a@test": "a@test", "b@test": "a@test"}
 
 
-def test_a_bucket_without_a_store_is_not_a_destination(tmp_path: Path) -> None:
+def test_a_bucket_without_a_account_is_not_a_destination(tmp_path: Path) -> None:
     src = tmp_path / "src"
     eml(src, "a", frm="deals@shop.com", to="anything@shop.you.com")
 
-    # "shopping" is in the alias map but has no store dir: it must not be created.
+    # "shopping" is in the alias map but has no account dir: it must not be created.
     targets = {a: _target(tmp_path / "mail", account=a) for a in (ME, WORK)}
     stats = ingest_routed(
         src=src,
@@ -369,7 +369,7 @@ def test_a_bucket_without_a_store_is_not_a_destination(tmp_path: Path) -> None:
         to_trash=False,
     )
     assert stats["unrouted"] == 1
-    assert not (tmp_path / "mail" / "shopping").exists()
+    assert not (tmp_path / "mail" / "accounts" / "shopping").exists()
 
 
 # --- trashing -------------------------------------------------------------
@@ -392,7 +392,7 @@ def test_archived_sources_are_trashed_and_unrouted_ones_are_not(
     assert (bin_dir / "mine.eml").exists()  # moved, never unlinked
 
 
-def test_an_unrouted_message_a_store_holds_is_trashed(
+def test_an_unrouted_message_a_account_holds_is_trashed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Owner, 2026-11-04: an export's already-archived copies go to the Trash."""
@@ -409,7 +409,7 @@ def test_an_unrouted_message_a_store_holds_is_trashed(
 
     stats = _routed(tmp_path, to_trash=True)
     assert (stats["unrouted"], stats["unrouted_held"], stats["trashed"]) == (2, 1, 1)
-    assert not (src / "known.eml").exists()  # a store holds it -> trashed
+    assert not (src / "known.eml").exists()  # an account holds it -> trashed
     assert (src / "orphan.eml").exists()  # nobody holds it -> untouched
     assert (tmp_path / ".Trash" / "known.eml").exists()  # moved, never unlinked
 
@@ -431,20 +431,21 @@ def test_dry_run_trashes_nothing(
 
 @pytest.fixture(name="archived")
 def _archived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """ME's store under a scratch mail root, holding one filed message: its file."""
+    """ME's account under a scratch mail root, holding one filed message: its file."""
     mail = tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
+    (mail / "accounts" / ME).mkdir(parents=True)
+    (mail / "mappings").mkdir(exist_ok=True)
     monkeypatch.setattr(env, "MAIL_ROOT", mail)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     src = tmp_path / "export"
     eml(src, "a", frm="them@acme.com", to=ME)
     root_api.ingest_root(mail_account=ME, src=src, no_delete=True)
-    held = list(message_files(mail / ME / "messages").values())
+    held = list(message_files(mail / "accounts" / ME / "messages").values())
     assert len(held) == 1
     return held[0]
 
 
-@pytest.mark.parametrize("where", ["month", "store", "root", "link"])
+@pytest.mark.parametrize("where", ["month", "account", "root", "link"])
 def test_a_src_inside_the_mail_root_is_refused(
     archived: Path, tmp_path: Path, where: str
 ) -> None:
@@ -453,7 +454,7 @@ def test_a_src_inside_the_mail_root_is_refused(
     link.symlink_to(archived.parent)
     src = {
         "month": archived.parent,
-        "store": tmp_path / "mail" / ME,
+        "account": tmp_path / "mail" / "accounts" / ME,
         "root": tmp_path / "mail",
         "link": link,  # resolved: a symlink into the archive is inside it
     }[where]
@@ -492,7 +493,7 @@ def _reused(folder: Path, name: str, subject: str, body: str) -> Path:
 @pytest.mark.parametrize(
     ("subject", "body", "counts", "left"),
     [
-        # A second message under one Message-ID is in no store, so it never leaves the
+        # A second message under one Message-ID is in no account, so it never leaves the
         # folder: only "Invoice 1" is filed and trashed.
         pytest.param(
             "Invoice 2",
@@ -549,17 +550,17 @@ def test_the_ingest_router_folds_a_subdomain_first(
 ) -> None:
     # The routes list only the primary; domain-aliases.json folds its subdomains into it.
     mail = mail_root(tmp_path, monkeypatch, "travel")
-    (mail / "domain-routes.json").write_text(
+    (mail / "mappings" / "domain-routes.json").write_text(
         json.dumps({"travel": ["example.org"]}), encoding="utf-8"
     )
-    (mail / "domain-aliases.json").write_text(
+    (mail / "mappings" / "domain-aliases.json").write_text(
         json.dumps({"example.org": ["*.example.org"]}), encoding="utf-8"
     )
     eml(tmp_path / "src", "a", frm="news@mail.example.org", to="someone@example.com")
 
     result = root_api.ingest_root(src=tmp_path / "src", no_delete=True)
     assert result["added"] == 1
-    assert len(message_files(mail / "travel" / "messages")) == 1
+    assert len(message_files(mail / "accounts" / "travel" / "messages")) == 1
 
 
 # --- a single .eml is a folder of one -------------------------------------
@@ -572,7 +573,7 @@ def test_src_may_be_one_eml_file(tmp_path: Path) -> None:
     stats = ingest_folder(src=one, target=_target(tmp_path))
     assert stats["files"] == 1
     assert stats["added"] == 1
-    assert len(message_files(tmp_path / ME / "messages")) == 1
+    assert len(message_files(tmp_path / "accounts" / ME / "messages")) == 1
 
 
 @pytest.mark.parametrize(
@@ -616,7 +617,7 @@ def test_tags_become_labels(tmp_path: Path, labels: list[str] | None) -> None:
         src=src,
         target=_target(tmp_path, labels=labels),
     )
-    rows = list(load_store(tmp_path / ME / "manifest").values())
+    rows = list(load_account(tmp_path / "accounts" / ME / "manifest").values())
     assert len(rows) == 1
     assert rows[0]["labels"] == labels
 
@@ -652,7 +653,7 @@ def test_routed_filed_is_one_index_across_accounts(tmp_path: Path) -> None:
             f"{message_stem(p.read_bytes())}.eml" for p in src.glob("*.eml")
         )
     }
-    assert _routed(tmp_path)["skipped"] == 2  # both stores, second pass
+    assert _routed(tmp_path)["skipped"] == 2  # both accounts, second pass
 
 
 # --- the summary the owner reads ------------------------------------------

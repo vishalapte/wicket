@@ -27,8 +27,8 @@ SAMPLES: dict[str, dict[str, Any]] = {
 
 
 @pytest.fixture(autouse=True)
-def _store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A scratch mail root whose one store holds ``a@x``."""
+def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scratch mail root whose one account holds ``a@x``."""
     stored(mail_root(tmp_path, monkeypatch, ME), ME, "a@x", stem="1" * 16)
 
 

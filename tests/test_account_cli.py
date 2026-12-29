@@ -1,12 +1,15 @@
-"""The account noun: an account is a folder in ~/.config/wicket/accounts holding imap.json.
+"""The account noun: an account's config folder in ~/.config/wicket/accounts, holding
+imap.json, and its data folder in <mail-root>/accounts.
 
-Each case is the owner's (2026-10-27, 2026-10-28): ``create`` makes ``accounts/<name>/`` and
-links its ``imap.json`` to ``<--config>/imap.json``; the same link again is a silent exit
+Each case is the owner's (2026-10-27, 2026-10-28, and "account create only makes the
+account"): ``create`` makes the data folder, and with ``--config`` ``accounts/<name>/``
+with its ``imap.json`` linked to ``<--config>/imap.json``; the same again is a silent exit
 0; a missing ``--config`` folder and an ``imap.json`` naming another target are errors on
 stderr, exit 2, stdout empty; ``delete`` removes an ``imap.json`` link, renames a real file
-``imap_YYYYMMDD_HHMM.json``, keeps the folder, and with no ``imap.json`` is a silent exit
-0; ``list`` gives each folder holding an ``imap.json`` and that entry's target, as a JSON
-list of pairs. No test opens an IMAP connection or reads the mail root.
+``imap_YYYYMMDD_HHMM.json``, removes the emptied config folder and the empty data folder,
+refuses a data folder holding anything, and with neither folder is a silent exit 0;
+``list`` gives each account, its ``imap.json`` target and its data folder. No test opens
+an IMAP connection.
 """
 
 from __future__ import annotations
@@ -89,6 +92,7 @@ def test_create_of_the_same_link_is_a_silent_no_op(
         "object": "account",
         "name": "you@gmail.com",
         "config": str(config / "imap.json"),
+        "data": str(env.resolve_account_dir("you@gmail.com")),
         "changed": False,
         "dry_run": False,
     }
@@ -187,36 +191,35 @@ def test_delete_refuses_a_name_outside_the_accounts_folder(
 # --- delete ------------------------------------------------------------------
 
 
-def test_delete_removes_the_link_never_its_target_and_keeps_the_folder(
+def test_delete_removes_the_link_never_its_target_and_both_empty_folders(
     config: Path, tmp_path: Path, run_cli: Run
 ) -> None:
     (config / "imap.json").write_text("{}")
     run_cli(cli.main, ["create", "--apply", "you@gmail.com", "--config", str(config)])
     assert run_cli(cli.main, ["delete", "--apply", "you@gmail.com"]) == (0, "", "")
-    folder = tmp_path / "wicket" / "accounts" / "you@gmail.com"
-    assert folder.is_dir() and list(folder.iterdir()) == []  # the folder stays
+    assert not (tmp_path / "wicket" / "accounts" / "you@gmail.com").exists()
+    assert not env.resolve_account_dir("you@gmail.com").exists()
     assert (config / "imap.json").is_file()  # the file it pointed to is untouched
-    assert run_cli(cli.main, ["list"]) == (0, "", "")  # an empty folder is no account
+    assert run_cli(cli.main, ["list"]) == (0, "", "")
 
 
-def test_delete_of_no_imap_json_is_a_silent_no_op(
+def test_delete_of_no_account_is_a_silent_no_op(
     config: Path, tmp_path: Path, run_cli: Run
 ) -> None:
     del config
     assert run_cli(cli.main, ["delete", "--apply", "nobody@x.com"]) == (0, "", "")
-    (tmp_path / "wicket" / "accounts" / "empty@x.com").mkdir(parents=True)
-    code, out, err = run_cli(cli.main, ["delete", "--apply", "empty@x.com", "--json"])
+    code, out, err = run_cli(cli.main, ["delete", "--apply", "nobody@x.com", "--json"])
     assert (code, json.loads(out), err) == (
         0,
         {
             "object": "account",
-            "name": "empty@x.com",
+            "name": "nobody@x.com",
             "changed": False,
             "dry_run": False,
         },
         "",
     )
-    assert (tmp_path / "wicket" / "accounts" / "empty@x.com").is_dir()
+    assert not (tmp_path / "wicket" / "accounts" / "nobody@x.com").exists()
 
 
 def _minutes() -> set[str]:
@@ -240,7 +243,7 @@ def test_delete_renames_a_real_file_and_keeps_its_mode(
     assert len(names) == 1 and names[0] in before | _minutes()
     kept = folder / names[0]
     assert kept.read_text() == '{"secret": 1}'  # the credential survives
-    assert kept.stat().st_mode & 0o777 == 0o600
+    assert kept.stat().st_mode & 0o777 == 0o600  # its folder is kept to hold it
     assert run_cli(cli.main, ["list"]) == (0, "", "")  # and the folder is no account
 
 
@@ -281,10 +284,11 @@ def test_list_gives_each_name_and_its_imap_json_target(
     (accounts / ".DS_Store").write_text("")  # a file is no account
     code, out, err = run_cli(cli.main, ["list"])
     assert (code, err) == (0, "")
+    data = str(env.resolve_account_dir("you@gmail.com"))  # create made it
     expected = [
-        ["file@x.com", str(accounts / "file@x.com" / "imap.json")],
-        ["work@corp.com", str(tmp_path / "by-hand.json")],
-        ["you@gmail.com", str(config / "imap.json")],
+        ["file@x.com", str(accounts / "file@x.com" / "imap.json"), "-"],
+        ["work@corp.com", str(tmp_path / "by-hand.json"), "-"],
+        ["you@gmail.com", str(config / "imap.json"), data],
     ]
     assert [line.split() for line in out.splitlines()] == expected
     code, out, _ = run_cli(cli.main, ["list", "--json"])
@@ -292,8 +296,13 @@ def test_list_gives_each_name_and_its_imap_json_target(
     assert json.loads(out) == {
         "object": "list",
         "data": [
-            {"object": "account", "name": name, "config": config}
-            for name, config in expected
+            {
+                "object": "account",
+                "name": name,
+                "config": config,
+                "data": None if folder == "-" else folder,
+            }
+            for name, config, folder in expected
         ],
         "has_more": False,
     }
@@ -302,3 +311,93 @@ def test_list_gives_each_name_and_its_imap_json_target(
 def test_list_with_no_folder(config: Path, run_cli: Run) -> None:
     del config
     assert run_cli(cli.main, ["list"]) == (0, "", "")
+
+
+# --- the data folder -----------------------------------------------------------
+
+
+def test_create_without_config_makes_only_the_data_folder(
+    config: Path, tmp_path: Path, run_cli: Run
+) -> None:
+    """A bucket has no config: create makes its data folder alone, a dry run first."""
+    del config
+    data = env.resolve_account_dir("travel")
+    code, out, err = run_cli(cli.main, ["create", "travel", "--json"])
+    assert (code, err) == (0, "")
+    assert json.loads(out) == {
+        "object": "account",
+        "name": "travel",
+        "config": None,
+        "data": str(data),
+        "changed": True,
+        "dry_run": True,
+    }
+    assert not data.exists()  # a dry run writes nothing
+    assert run_cli(cli.main, ["create", "travel", "--apply"]) == (0, "", "")
+    assert data.is_dir() and list(data.iterdir()) == []
+    assert not (tmp_path / "wicket").exists()  # no config folder
+    code, out, _ = run_cli(cli.main, ["create", "travel", "--apply", "--json"])
+    assert (code, json.loads(out)["changed"]) == (
+        0,
+        False,
+    )  # a second run changes nothing
+
+
+def test_create_refuses_a_name_that_is_no_address_and_no_bucket(
+    config: Path, run_cli: Run
+) -> None:
+    del config
+    code, out, err = run_cli(cli.main, ["create", "a b", "--apply", "--json"])
+    assert (code, out) == (2, "")
+    assert json.loads(err)["code"] == "invalid_param_value"
+    assert not env.resolve_account_dir("a b").exists()
+
+
+@pytest.mark.parametrize("verb", ["create", "delete"])
+def test_an_absent_mail_root_is_refused_and_nothing_written(
+    verb: str,
+    config: Path,
+    tmp_path: Path,
+    run_cli: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A locked vault: neither half is written."""
+    monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "locked")
+    argv = [verb, "you@gmail.com", "--apply"]
+    code, out, err = run_cli(
+        cli.main, [*argv, "--config", str(config)] if verb == "create" else argv
+    )
+    assert (code, out) == (2, "")
+    assert "does not exist" in err
+    assert not (tmp_path / "locked").exists() and not (tmp_path / "wicket").exists()
+
+
+def test_delete_refuses_an_account_whose_data_folder_holds_anything(
+    config: Path, tmp_path: Path, run_cli: Run
+) -> None:
+    """An archived message is never deleted: the whole delete refuses, both halves kept."""
+    run_cli(cli.main, ["create", "--apply", "you@gmail.com", "--config", str(config)])
+    held = env.resolve_account_dir("you@gmail.com") / "messages"
+    held.mkdir()
+    code, out, err = run_cli(cli.main, ["delete", "--apply", "you@gmail.com"])
+    assert (code, out) == (2, "")
+    assert "data folder that is not empty" in err
+    assert held.is_dir()
+    assert _links(tmp_path) == {"you@gmail.com": str(config / "imap.json")}
+
+
+def test_list_gives_a_bucket_its_data_folder_and_no_config(
+    config: Path, run_cli: Run
+) -> None:
+    del config
+    run_cli(cli.main, ["create", "travel", "--apply"])
+    code, out, _ = run_cli(cli.main, ["list", "--json"])
+    assert code == 0
+    assert json.loads(out)["data"] == [
+        {
+            "object": "account",
+            "name": "travel",
+            "config": None,
+            "data": str(env.resolve_account_dir("travel")),
+        }
+    ]

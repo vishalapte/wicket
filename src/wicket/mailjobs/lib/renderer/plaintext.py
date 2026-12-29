@@ -29,7 +29,7 @@ def _where(job: Job) -> str:
 
 
 def _state(job: Job, ready: str) -> str:
-    """``ready`` and the stores the job reads, or ``skip`` and why."""
+    """``ready`` and the accounts the job reads, or ``skip`` and why."""
     if job["status"] == "skip":
         unknown = job["unknown_accounts"]
         return f"skip ({job['reason']}{': ' + ', '.join(unknown) if unknown else ''})"

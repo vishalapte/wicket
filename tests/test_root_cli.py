@@ -57,13 +57,14 @@ def _sweep(**_kwargs: object) -> dict[str, int]:
 
 @pytest.fixture(autouse=True)
 def _offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A temp mail root with one store; its folder in ~/.config/wicket/accounts.
+    """A temp mail root with one account; its folder in ~/.config/wicket/accounts.
 
     The credentials and the workers under the api are replaced, so each sample is a
     real call through the api that returns a whole result.
     """
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    (tmp_path / "mail" / ME).mkdir(parents=True)
+    (tmp_path / "mail" / "accounts" / ME).mkdir(parents=True)
+    (tmp_path / "mail" / "mappings").mkdir(exist_ok=True)
     (tmp_path / "gmail" / ME).mkdir(parents=True)
     (tmp_path / "wicket" / "accounts" / ME).mkdir(parents=True)
     (tmp_path / "wicket" / "accounts" / ME / "imap.json").symlink_to(

@@ -15,11 +15,11 @@ verb takes ``--json``: the api result as JSON, the shape ``output()`` publishes,
 the text view.
 
 The owner-authored maps are nouns, each its own node: `python -m wicket.alias`
-(domain-aliases.json), `python -m wicket.store` (domain-routes.json and
+(domain-aliases.json), `python -m wicket.account.routes` (domain-routes.json and
 account-aliases.json) and `python -m wicket.exclude` (excluded-lists.json). So are the
 HALT, `python -m wicket.halt`, the one door that sets and clears it (each logged), the
-account, `python -m wicket.account`, a folder in ~/.config/wicket/accounts holding an
-imap.json link, each store's summary, `python -m wicket.summary`, and the pin,
+account, `python -m wicket.account`, its config folder in ~/.config/wicket/accounts and its
+data folder under the mail root, each account's summary, `python -m wicket.summary`, and the pin,
 `python -m wicket.pin`, which locks a stored file against deletion, and the mail jobs,
 `python -m wicket.mailjobs`, which hands recently filed mail to other apps' handlers, and the
 cron jobs, `python -m wicket.cron`, which owns wicket's crontab block. This
@@ -59,14 +59,6 @@ def commands() -> list[tuple[str, str]]:
             ),
         ),
         (
-            "store",
-            (
-                "Which store mail goes to: a sender domain (--from, "
-                "domain-routes.json) or one of your addresses (--to, "
-                "account-aliases.json) → a store under the mail root."
-            ),
-        ),
-        (
             "halt",
             (
                 "A HALT stops every IMAP connection to an account until it is "
@@ -77,8 +69,10 @@ def commands() -> list[tuple[str, str]]:
         (
             "account",
             (
-                "An account is a folder, ~/.config/wicket/accounts/<name>/, holding "
-                "an imap.json link to its credential file."
+                "An account has two folders of one name: "
+                "~/.config/wicket/accounts/<name>/, holding an imap.json link to its "
+                "credential file (a bucket has none), and <mail-root>/accounts/<name>/, "
+                "holding its mail."
             ),
         ),
         (
@@ -91,7 +85,7 @@ def commands() -> list[tuple[str, str]]:
         (
             "summary",
             (
-                "Each account's summary.txt (<mail-root>/<store>/summary.txt): its "
+                "Each account's summary.txt (<mail-root>/accounts/<account>/summary.txt): its "
                 "manifest's counts and its newest message file, which a plain "
                 "`wicket report` reads."
             ),
@@ -146,7 +140,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         last=args.last,
         delete=args.delete,
         mailbox=args.mailbox,
-        store_dir=args.store_dir,
+        manifest_dir=args.manifest_dir,
         state_dir=args.state_dir,
         threads=args.threads,
         interactive=_interactive(args),
@@ -226,12 +220,15 @@ def _cmd_resolve(args: argparse.Namespace) -> int:
 def subcommands() -> list[tuple[str, str]]:
     return [
         ("catalog", "Observe the mailbox into the year-sharded manifest"),
-        ("fetch", "Get .eml for matching messages into the store's staging/"),
+        ("fetch", "Get .eml for matching messages into the account's staging/"),
         ("report", "Read-only reports over the manifest (senders, addresses)"),
         ("ingest", "Additively file .eml into the manifest + messages/"),
         ("filter", "The stored messages a search matches, newest first"),
         ("resolve", "Each Message-ID's normalized form and its stored file"),
-        ("init", "Set one account up: its folders, password, store and cron jobs"),
+        (
+            "init",
+            "Set one account up: its config and data folders, password and cron jobs",
+        ),
     ]
 
 
@@ -263,23 +260,23 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "catalog",
         description=(
             "Sweep mailbox headers (never bodies) into the year-sharded "
-            "manifest at <mail-root>/<account>/manifest/YYYY.jsonl, one row per "
+            "manifest at <mail-root>/accounts/<account>/manifest/YYYY.jsonl, one row per "
             "message (the observation fields and the `deleted` flag). Merges "
-            "with settlement already in the store; re-running is idempotent."
+            "with settlement already in the manifest; re-running is idempotent."
         ),
     )
     p_catalog.add_argument(
         "--mail-account",
         default=None,
-        help="Account address; scopes the manifest store. "
+        help="Account address; scopes the manifest. "
         "`+tag` aliases (you+x@...) are normalized automatically. "
         f"Default: ${ACCOUNT_ENV_VAR}, else the only account folder.",
     )
     p_catalog.add_argument(
-        "--store-dir",
+        "--manifest-dir",
         type=Path,
         default=None,
-        help="Override the manifest store dir. Default: <mail-root>/<account>/manifest/.",
+        help="Override the manifest dir. Default: <mail-root>/accounts/<account>/manifest/.",
     )
     p_catalog.add_argument(
         "--state-dir",
@@ -293,7 +290,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         default=None,
         help="IMAP mailbox to sweep (default: the provider's all-mail folder, "
         'Gmail\'s "[Gmail]/All Mail"; Fastmail has none, walks every folder and '
-        "refuses --mailbox, exit 2). --mailbox needs --store-dir, else exit 2.",
+        "refuses --mailbox, exit 2). --mailbox needs --manifest-dir, else exit 2.",
     )
     p_catalog.add_argument(
         "--years",
@@ -335,7 +332,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "--full",
         action="store_true",
         help="Sweep every year from the oldest message through now: to build a "
-        "new store, or with --delete after deleting old mail.",
+        "new manifest, or with --delete after deleting old mail.",
     )
     _non_interactive(p_catalog)
     p_catalog.set_defaults(func=_cmd_catalog)
@@ -343,8 +340,8 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
     p_fetch = sub.add_parser(
         "fetch",
         description=(
-            "Get full .eml for every matching message into the store's staging dir "
-            "(<mail-root>/<account>/staging/; Gmail's <thread>/<msgid>@<date>.eml, "
+            "Get full .eml for every matching message into the account's staging dir "
+            "(<mail-root>/accounts/<account>/staging/; Gmail's <thread>/<msgid>@<date>.eml, "
             "Fastmail's under fastmail/). The provider is where the account's "
             "imap.json links: ~/.config/gmail/ or ~/.config/fastmail/. "
             "fetch files nothing: `wicket ingest --staged` files staged mail into "
@@ -354,7 +351,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
             "older years oldest first, until the provider throttles (--years walks "
             "only the years it names, oldest first): the first throttle "
             "writes the account's HALT and exits 2, and no IMAP connection opens "
-            "past a HALT. Exits 2 when another process holds the store's lock."
+            "past a HALT. Exits 2 when another process holds the account's lock."
         ),
     )
     filter_group = p_fetch.add_mutually_exclusive_group()
@@ -392,8 +389,8 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
     p_fetch.add_argument(
         "--mail-account",
         default=None,
-        help="Account that scopes the staging dir and the manifest store "
-        "(<mail-root>/<account>/). `+tag` aliases are normalized "
+        help="Account that scopes the staging dir and the manifest "
+        "(<mail-root>/accounts/<account>/). `+tag` aliases are normalized "
         f"automatically. Default: ${ACCOUNT_ENV_VAR}, else the only account folder.",
     )
     p_fetch.add_argument(
@@ -402,7 +399,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         default=None,
         dest="limit",
         metavar="N",
-        help="Stop after N new messages this run (after the store dedup), "
+        help="Stop after N new messages this run (after the manifest dedup), "
         "across every year of an unfiltered run.",
     )
     p_fetch.add_argument(
@@ -444,9 +441,9 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
     view.add_argument(
         "--bucket",
         metavar="NAME",
-        help="Every message ANY store holds that this bucket claims (travel, "
-        "shopping), grouped by store. A view, not a location: mail owned by a "
-        "mailbox stays in that mailbox's store. With --mail-account, exits 2.",
+        help="Every message ANY account holds that this bucket claims (travel, "
+        "shopping), grouped by account. A view, not a location: mail owned by a "
+        "mailbox stays in that mailbox's account. With --mail-account, exits 2.",
     )
     view.add_argument(
         "--by-year",
@@ -461,12 +458,12 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         action="store_true",
         help="Every file report keeps (not excluded), with its row's subject "
         "(tab-separated `file<TAB>subject`; under --json, a message row each): the "
-        "store --mail-account names, else every store.",
+        "account --mail-account names, else every account.",
     )
     p_report.add_argument(
         "--mail-account",
         default=None,
-        help="Account address; scopes the manifest store. `+tag` aliases are "
+        help="Account address; scopes the manifest. `+tag` aliases are "
         "normalized. Absent with no view flag: every account's counts. With "
         f"--senders or --addresses, default ${ACCOUNT_ENV_VAR}, else the only "
         "account folder.",
@@ -498,10 +495,10 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
     source.add_argument(
         "--staged",
         action="store_true",
-        help="File what `wicket fetch` got into <mail-root>/<account>/staging/ "
+        help="File what `wicket fetch` got into <mail-root>/accounts/<account>/staging/ "
         f"for one account (--mail-account, ${ACCOUNT_ENV_VAR}, or the only account "
         "folder): "
-        "no routing, no account check, nothing to trash. A body the store already "
+        "no routing, no account check, nothing to trash. A body the account already "
         "archives under another name goes to <mail-root>/.duplicates/<account>/.",
     )
     p_ingest.add_argument(
@@ -510,7 +507,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         help="Send every thread to this one account, instead of routing each to "
         "the account it was addressed to. A destination, NOT a filter: it does "
         "not select which messages are ingested, so naming the wrong one files "
-        "the whole folder into that store. Omit it to route.",
+        "the whole folder into that account. Omit it to route.",
     )
     p_ingest.add_argument(
         "--tag",
@@ -531,7 +528,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         action="store_true",
         help="Leave the source files untouched. By default an ingested .eml is "
         "moved to ~/.Trash once it is durably archived (filed now, or already in "
-        "the store), because the archive is the record and the source is a "
+        "the account), because the archive is the record and the source is a "
         "volatile inbox. A message whose thread could not be routed always keeps "
         "its file, and nothing is ever unlinked: the Trash is the undo.",
     )
@@ -542,7 +539,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         description=(
             "The stored messages (downloaded, not excluded, the file on disk) a search "
             "matches, newest first, one line each: date, from, subject. Read from every "
-            "store's manifest (no IMAP). The search is --query (docs/SEARCH.md) and the "
+            "account's manifest (no IMAP). The search is --query (docs/SEARCH.md) and the "
             "field flags, each the shorthand for its tag (--from x is from:x): a flag "
             "repeated is OR, different flags and --query are AND. Give at least one."
         ),
@@ -551,8 +548,8 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "--mail-account",
         action="append",
         default=None,
-        help="Search only this store (an account or a bucket); repeatable (any of "
-        "them). Absent: every store.",
+        help="Search only this account (a mailbox or a bucket); repeatable (any of "
+        "them). Absent: every account.",
     )
     p_filter.add_argument(
         "--query",
@@ -592,7 +589,7 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "resolve",
         description=(
             "Each Message-ID's normalized form and its stored file, read from every "
-            "store's manifest (no IMAP). Exits 1 when an ID has no stored file; every "
+            "account's manifest (no IMAP). Exits 1 when an ID has no stored file; every "
             "line is printed first."
         ),
     )
@@ -609,8 +606,8 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         description=(
             "Set one account up end to end: make ~/.config/<provider>/<account>/ "
             "(0700), link the account's imap.json to it, ask for the login and app "
-            "password when it holds none (saved 0600), make the store under the mail "
-            "root only on your yes at the prompt, write each job's file in "
+            "password when it holds none (saved 0600), make the account's data folder under the "
+            "mail root only on your yes at the prompt, write each job's file in "
             "~/.config/wicket/cronjobs/ that does not exist yet (fetch_last2d, fetch_full, "
             "mailjobs and summary on at wicket's default times; snapshot and syncdata off, "
             "since only you can name their folder or host; an existing file is never "

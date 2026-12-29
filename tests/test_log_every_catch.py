@@ -180,7 +180,7 @@ def test_or_else_names_the_read_that_failed() -> None:
 
 
 def _stage(mail: Path, thread: str, name: str, text: str = "") -> Path:
-    path = mail / ME / "staging" / thread / name
+    path = mail / "accounts" / ME / "staging" / thread / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         text
@@ -220,7 +220,7 @@ def test_an_unreadable_staged_file_is_left_and_the_rest_is_filed(
     assert code == 2
     assert "filed 1 to you@gmail.com" in err
     assert f"18f3@{JUL}.eml  Permission denied (PermissionError)" in err
-    assert len(list((mail / ME / "messages").rglob("*.eml"))) == 1
+    assert len(list((mail / "accounts" / ME / "messages").rglob("*.eml"))) == 1
     assert bad.exists()  # left staged
     (unreadable,) = _events("ingest.file")
     assert f" file=18f3@{JUL}.eml outcome=unreadable error=PermissionError " in (

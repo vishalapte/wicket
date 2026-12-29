@@ -33,7 +33,9 @@ SAMPLES: dict[str, dict[str, Any]] = {
 def _root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A mail root holding one alias entry: delta.com <- *.delta.com, t.delta.com."""
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path)
-    (tmp_path / "domain-aliases.json").write_text(
+    (tmp_path / "accounts").mkdir()
+    (tmp_path / "mappings").mkdir()
+    (tmp_path / "mappings" / "domain-aliases.json").write_text(
         json.dumps({"delta.com": ["*.delta.com", "t.delta.com"]}), encoding="utf-8"
     )
     return tmp_path
@@ -41,7 +43,7 @@ def _root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _file(root: Path) -> dict[str, list[str]]:
     loaded: dict[str, list[str]] = json.loads(
-        (root / "domain-aliases.json").read_text(encoding="utf-8")
+        (root / "mappings" / "domain-aliases.json").read_text(encoding="utf-8")
     )
     return loaded
 
@@ -56,7 +58,10 @@ def test_alias_verbs_return_the_type_they_declare(verb: str, root: Path) -> None
 
 def test_create_writes_an_entry_the_reader_loads(root: Path) -> None:
     api.create_alias("united.com", ["*.united.com", "ual.com"], apply=True)
-    assert load_domain_aliases(root / "domain-aliases.json")["ual.com"] == "united.com"
+    assert (
+        load_domain_aliases(root / "mappings" / "domain-aliases.json")["ual.com"]
+        == "united.com"
+    )
 
 
 def test_a_domain_already_folded_elsewhere_is_refused_as_the_requests_fault(

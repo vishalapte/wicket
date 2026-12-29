@@ -4,7 +4,7 @@ One home (ADR 0002) for the things the unified manifest needs:
 
   * the **portable message key** — the normalized RFC ``Message-ID``, with a
     provider-tagged fallback — that replaces Gmail's ``X-GM-MSGID`` as the
-    cross-store, cross-provider key;
+    cross-account, cross-provider key;
   * the **send date** (``sent_date``), the parsed ``Date:`` header ingest
     stores and fetch matches against;
   * the **Message-ID reader** (``message_id_of``), the one way every verb reads
@@ -17,7 +17,7 @@ One home (ADR 0002) for the things the unified manifest needs:
     gives a row of a local export, by which an ingest row is recognized;
   * the **file name and month** (``message_stem``, ``message_date``): where a
     message's one file lives under ``messages/`` (ADR-MAIL, 2026-11-14), read from
-    the message itself so every copy of it in one store lands on one path;
+    the message itself so every copy of it in one account lands on one path;
   * the **attachment names** (``attachment_names``) a row records;
   * the **message reader** (``parse_message``, ``sender_address``, ``address_list``):
     a sender writes every header, and Python's email package raises on some of what can
@@ -396,7 +396,7 @@ def mailbox_key(
 
     ``key`` is the message's ``message_key``, ``native_id`` the provider's id for it
     (Gmail's X-GM-MSGID), ``tag`` the provider's name; ``rows`` maps every row id in
-    the store to its row and is updated in place, so messages keyed one after another
+    the account to its row and is updated in place, so messages keyed one after another
     in one run (in the provider's order) each see those before them. Two messages
     with one Message-ID (a sender reusing it, or two copies in the mailbox) get two
     rows: the first recorded keeps the bare key, every later one is keyed

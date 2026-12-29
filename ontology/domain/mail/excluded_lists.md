@@ -7,7 +7,7 @@ bearing: contract
 
 # excluded_lists
 
-`<mail-root>/excluded-lists.json` (`exclusions.excluded_lists_path`; `$WICKET_EXCLUDED_LISTS`
+`<mail-root>/mappings/excluded-lists.json` (`exclusions.excluded_lists_path`; `$WICKET_EXCLUDED_LISTS`
 names another file), written by the owner or `python -m wicket.exclude`. It answers *which
 mailing lists do I never keep?*: each key is `"*"` (every account) or an account, and its
 value the list-ids excluded there, each a [`list_id`](list_id.md)

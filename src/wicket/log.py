@@ -123,7 +123,7 @@ EVENTS: dict[str, tuple[str, ...]] = {
     # outcome=refused|unrecognized|unreadable; file is a staged name only, never a --src
     # file's name, which is often the message's subject. api (warning).
     "ingest.file": ("file", "outcome", "error", "dry_run"),
-    "ingest.busy": ("lock_pid", "left"),  # api (warning; account= the busy store)
+    "ingest.busy": ("lock_pid", "left"),  # api (warning; account= the busy account)
     "halt.set": ("cause",),  # auth, account log
     "halt.clear": (),  # auth, account log
     # Every request's end: outcome=ok (info) and refused (error) from errors.refusals,

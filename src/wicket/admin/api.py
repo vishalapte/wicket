@@ -4,7 +4,7 @@
 (the face prints it and opens it), and serves ``routes`` until Ctrl-C. What each page shows
 and each button does is the face's (`Routes`, built from the other nouns' apis); this api
 calls no other noun. A port it cannot listen on raises ``ApiError``. It opens no IMAP
-connection and makes no store.
+connection and makes no account.
 """
 
 from __future__ import annotations

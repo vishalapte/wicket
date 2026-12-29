@@ -45,7 +45,7 @@ JOBS: tuple[Job, ...] = (
     Job("fetch_last2d", "wicket", "Hourly fetch"),
     Job("fetch_full", "wicket", "Daily full fetch"),
     Job("mailjobs", "wicket", "Mail jobs"),
-    Job("summary", "wicket", "Store summaries"),
+    Job("summary", "wicket", "Account summaries"),
     Job("snapshot", "racecar", "Backup snapshot"),
     Job("syncdata", "racecar", "Backup copy from another machine"),
 )
@@ -128,7 +128,7 @@ def is_schedule(value: str) -> bool:
 
 def write_job(file: Path, text: str) -> None:
     """Write ``text`` as ``file`` whole (`write_atomic`), keeping an existing file's mode,
-    else ``0644``; its folder is made when absent (config, never a store)."""
+    else ``0644``; its folder is made when absent (config, never an account)."""
     mode = stat.S_IMODE(file.stat().st_mode) if file.is_file() else 0o644
     file.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(file, text.encode("utf-8"), mode)

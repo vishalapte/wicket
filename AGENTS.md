@@ -12,27 +12,28 @@ speculatively.
 
 wicket is a standalone, stdlib-only library whose root verbs work over one
 year-sharded manifest: `catalog` (observe the mailbox into the manifest) and
-`fetch` (get `.eml` into the store's `staging/`; it files nothing), both read-only
+`fetch` (get `.eml` into the account's `staging/`; it files nothing), both read-only
 on the mailbox over IMAP; `report` (manifest summaries and bucket views, no IMAP);
 and `ingest`, the only verb that files (`--staged`: what fetch got; `--src`: a local
 `.eml` export, routed per thread, for a mailbox IMAP cannot reach), writing each
-message once to `<store>/messages/YYYY/MM/<stem>.eml`; `filter`, the stored messages a
+message once to `<account>/messages/YYYY/MM/<stem>.eml`; `filter`, the stored messages a
 search matches (`wicket.search`, docs/SEARCH.md; no IMAP); and `resolve`, a Message-ID's
 stored file (no IMAP). Every filing rule lives in `wicket.filing`, and the resolve rule in
 `wicket.lookup`. The nouns: `python -m wicket.alias` and
-`python -m wicket.store` edit three of the owner-authored maps,
+`python -m wicket.account.routes` edit three of the owner-authored maps,
 `python -m wicket.exclude` the fourth (mailing lists never fetched or filed),
 `python -m wicket.halt` lists, sets and clears an account's HALT (each logged), and
-`python -m wicket.account` lists, creates and deletes an account's folder in
-`~/.config/wicket/accounts` (it holds an `imap.json` link), and
-`python -m wicket.summary refresh` rewrites each store's `summary.txt`, which a plain
+`python -m wicket.account` lists, creates and deletes an account's two folders, its
+config folder in `~/.config/wicket/accounts` (it holds an `imap.json` link; a bucket has
+none) and its data folder in `<mail-root>/accounts/`, and
+`python -m wicket.summary refresh` rewrites each account's `summary.txt`, which a plain
 `report` reads, and `python -m wicket.pin` sets, clears and checks the user-immutable
 flag on a Message-ID's stored file (the one write wicket makes to a stored file, its
 flags, never its bytes), and `python -m wicket.mailjobs` starts the handlers of the
 packages `~/.config/wicket/mailjobs/settings.json` lists, detached, on the mail wicket filed
 within `--last` (each `.eml`'s modified time; wicket keeps no record of what it handed out)
 that their `mailjobs.json` rows match, logs each handler's exit, and names the ones
-that failed (docs/MAILJOBS.md; wicket runs them as executables and never imports an app). `wicket init` sets one account up end to end (its folders, password, store on a yes, and
+that failed (docs/MAILJOBS.md; wicket runs them as executables and never imports an app). `wicket init` sets one account up end to end (its config folder, password, data folder on a yes, and
 cron), and `python -m wicket.cron` lists, installs and runs the cron jobs: it owns wicket's
 one crontab block, runs wicket's four jobs inside the package and racecar's snapshot and
 syncdata from racecar's own job files (`make cron` calls it).
@@ -42,8 +43,9 @@ providers, Gmail and Fastmail (`wicket.provider`), chosen by where an account's
 `imap.json` links (`~/.config/gmail/` or `~/.config/fastmail/`).
 
 Data lives under the **mail root** (`$WICKET_DATA_DIR`), one
-directory per **store**. A store is an **account** (a real mailbox) or a **bucket**
-(a topical destination that is no mailbox: `travel`, `shopping`). The mailbox
+folder per **account**, `<mail-root>/accounts/<account>/`. An account is a **mailbox** (a
+real one, read over IMAP) or a **bucket** (a topical destination that is no mailbox:
+`travel`, `shopping`); the owner-authored maps sit beside them in `<mail-root>/mappings/`. The mailbox
 always wins a message's physical home; a bucket is the home only for mail no
 mailbox owns, and topical grouping of mailbox-owned mail is a *view*
 (`report --bucket`), never a relocation — see the README's "Where a message goes".
@@ -81,11 +83,12 @@ mailbox owns, and topical grouping of mailbox-owned mail is a *view*
   tools must never gain send/flag/modify/delete capability. This is about the
   *mailbox*. What `ingest` does with the files it reads (a `--src` file moves to
   Trash, a staged copy is deleted) is stated once, in README.md's `ingest` section.
-- **Never create a store.** A destination (the mail root, an account, a bucket) is
-  made by an explicit owner `mkdir`, never inferred by a verb. A mistyped
-  `--mail-account` must be a hard error, and an absent mail root must **fail closed**:
-  it means a locked vault, and writing there would leave mail in plaintext under
-  the mount point.
+- **Only `wicket account create` creates an account.** It is the one explicit act that
+  makes an account (a mailbox or a bucket); `wicket init` makes the same data folder
+  only on the owner's yes at its prompt, and no other verb creates one or infers one. A mistyped `--mail-account` stays a hard error, and an absent mail root still
+  **fails closed**: it means a locked vault, and writing there would leave mail in
+  plaintext under the mount point. The mail root itself is made by the owner, never by
+  wicket.
 - **An archived message is never deleted.** Additivity is what the whole ingest
   design rests on; `--dry-run` must write nothing and trash nothing.
 - Generated artifacts stay gitignored (`.venv/`, `__pycache__/`, `*.egg-info/`,

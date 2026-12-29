@@ -1,7 +1,7 @@
 """fetch only stages; ``ingest --staged`` files (plan rules 6 and 14, and the
 duplicates home).
 
-A staged body is ``<store>/staging/<thread_id>/<msgid>@<INTERNALDATE>.eml``. These
+A staged body is ``<account>/staging/<thread_id>/<msgid>@<INTERNALDATE>.eml``. These
 tests stage bodies by hand and drive ``ingest --staged`` through the worker, the
 api and the face. No test opens IMAP.
 """
@@ -19,7 +19,7 @@ import wicket.__main__ as root
 from tests.conftest import ME
 from wicket import env
 from wicket.manifest import (
-    load_store,
+    load_account,
     message_file,
     message_files,
     read_shard,
@@ -41,7 +41,7 @@ def _main(argv: list[str] | None) -> int:
 
 def _stage(mail: Path, thread: str, msgid: str, *, frm: str, to: str, mid: str) -> Path:
     """Stage one body as fetch writes it: ``staging/<thread>/<msgid>@<INTERNALDATE>.eml``."""
-    path = mail / ME / "staging" / thread / f"{msgid}@{JUL}.eml"
+    path = mail / "accounts" / ME / "staging" / thread / f"{msgid}@{JUL}.eml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         f"Message-ID: <{mid}>\nFrom: {frm}\nTo: {to}\n"
@@ -57,12 +57,14 @@ def _ingest(dry_run: bool = False) -> dict[str, object]:
 
 
 def _rows(mail: Path) -> dict[str, dict[str, object]]:
-    return {k: dict(v) for k, v in load_store(mail / ME / "manifest").items()}
+    return {
+        k: dict(v) for k, v in load_account(mail / "accounts" / ME / "manifest").items()
+    }
 
 
 def _archived(mail: Path) -> list[str]:
     """Each file under ``messages/``, as its path there, sorted."""
-    messages = mail / ME / "messages"
+    messages = mail / "accounts" / ME / "messages"
     return sorted(
         path.relative_to(messages).as_posix()
         for path in message_files(messages).values()
@@ -75,14 +77,16 @@ def _at(raw: bytes) -> str:
 
 
 def _held(mail: Path, raw: bytes, **row: object) -> str:
-    """Seed a message the store holds: its file at ``messages/YYYY/MM/<stem>.eml``
+    """Seed a message the account holds: its file at ``messages/YYYY/MM/<stem>.eml``
     and its row (``stem``, ``downloaded``) in its year's shard. Returns the stem."""
     stem = message_stem(raw)
     when = datetime.fromisoformat(str(row["date"]))
-    path = message_file(mail / ME / "messages", stem, message_date(raw, when))
+    path = message_file(
+        mail / "accounts" / ME / "messages", stem, message_date(raw, when)
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
-    shard = shard_path(mail / ME / "manifest", when.year)
+    shard = shard_path(mail / "accounts" / ME / "manifest", when.year)
     rows = read_shard(shard) if shard.exists() else {}
     rows[str(row["id"])] = cast(Row, {**row, "downloaded": True, "stem": stem})
     write_shard(shard, rows)
@@ -103,7 +107,9 @@ def test_staged_mail_is_filed_and_leaves_staging(mail: Path) -> None:
     assert (row["msgid"], row["thread_id"]) == ("18f2", "1765")
     assert row["date"] == "2026-07-06T09:00:04+00:00"  # the INTERNALDATE
     assert row["downloaded"] is True and row["stem"] == message_stem(raw)
-    assert not list((mail / ME / "staging").rglob("*"))  # body and thread dir gone
+    assert not list(
+        (mail / "accounts" / ME / "staging").rglob("*")
+    )  # body and thread dir gone
 
 
 def test_a_staged_message_settles_into_its_catalog_rows_shard(mail: Path) -> None:
@@ -117,13 +123,15 @@ def test_a_staged_message_settles_into_its_catalog_rows_shard(mail: Path) -> Non
         "labels": ["inbox"],
         "downloaded": False,
     }
-    write_shard(shard_path(mail / ME / "manifest", 2025), {"a@acme": observed})
+    write_shard(
+        shard_path(mail / "accounts" / ME / "manifest", 2025), {"a@acme": observed}
+    )
     _stage(mail, "1765", "18f2", frm="billing@acme.com", to=ME, mid="a@acme")
     _ingest()
-    row = read_shard(shard_path(mail / ME / "manifest", 2025))["a@acme"]
+    row = read_shard(shard_path(mail / "accounts" / ME / "manifest", 2025))["a@acme"]
     assert row["downloaded"] is True
     assert row["labels"] == ["inbox"] and row["date"] == observed["date"]
-    assert not shard_path(mail / ME / "manifest", 2026).exists()
+    assert not shard_path(mail / "accounts" / ME / "manifest", 2026).exists()
 
 
 # --- rule 14: an excluded row is skipped and counted --------------------------
@@ -136,7 +144,7 @@ def test_an_excluded_staged_message_is_skipped_counted_and_left(mail: Path) -> N
         "msgid": "a1",
         "excluded": "owner deleted 2026-10-01",
     }
-    write_shard(shard_path(mail / ME / "manifest", 2026), {"a@x": row})
+    write_shard(shard_path(mail / "accounts" / ME / "manifest", 2026), {"a@x": row})
     staged = _stage(mail, "1", "a1", frm="billing@acme.com", to=ME, mid="a@x")
     stats = _ingest()
     assert (stats["added"], stats["excluded"]) == (0, 1)
@@ -146,7 +154,7 @@ def test_an_excluded_staged_message_is_skipped_counted_and_left(mail: Path) -> N
     assert "stem" not in kept
 
 
-# --- duplicates: one home, <mail root>/.duplicates/<store>/<path> -------------
+# --- duplicates: one home, <mail root>/.duplicates/<account>/<path> -------------
 
 
 def test_a_copy_archived_under_another_name_goes_to_duplicates(mail: Path) -> None:
@@ -168,10 +176,12 @@ def test_a_copy_archived_under_another_name_goes_to_duplicates(mail: Path) -> No
     dup = mail / ".duplicates" / ME / "2026-07" / "18f2.eml"
     assert dup.read_bytes() == body and not staged.exists()
     assert _archived(mail) == [f"2026/07/{stem}.eml"]  # untouched
-    assert message_files(mail / ME / "messages")[stem].read_bytes() == local
+    assert (
+        message_files(mail / "accounts" / ME / "messages")[stem].read_bytes() == local
+    )
     assert _rows(mail)["a@acme"]["msgid"] == "18f2"  # linked: fetch now holds it
-    store = env.resolve_duplicates_dir(ME)
-    assert store == mail / ".duplicates" / ME
+    dups = env.resolve_duplicates_dir(ME)
+    assert dups == mail / ".duplicates" / ME
 
 
 def test_the_same_message_already_archived_drops_only_an_identical_copy(
@@ -188,7 +198,7 @@ def test_the_same_message_already_archived_drops_only_an_identical_copy(
     )
     other = _stage(mail, "1766", "18f3", frm="b@acme.com", to=ME, mid="b@acme")
     body = other.read_bytes()
-    in_the_way = mail / ME / "messages" / _at(body)
+    in_the_way = mail / "accounts" / ME / "messages" / _at(body)
     in_the_way.write_bytes(b"different bytes")  # a file no row names, at its stem
     stats = _ingest()
     assert stats["archived"] == 1 and not staged.exists()
@@ -219,7 +229,7 @@ def test_a_row_written_before_its_body_is_repaired_offline(mail: Path) -> None:
     staged = _stage(mail, "1765", "18f2", frm="billing@acme.com", to=ME, mid="a@acme")
     raw = staged.read_bytes()
     row["stem"] = message_stem(raw)
-    write_shard(shard_path(mail / ME / "manifest", 2026), {"a@acme": row})
+    write_shard(shard_path(mail / "accounts" / ME / "manifest", 2026), {"a@acme": row})
     stats = _ingest()
     assert stats["added"] == 1
     assert _archived(mail) == [_at(raw)]
@@ -227,7 +237,7 @@ def test_a_row_written_before_its_body_is_repaired_offline(mail: Path) -> None:
 
 
 def test_a_file_that_is_not_a_staged_name_is_reported_and_left(mail: Path) -> None:
-    staging = mail / ME / "staging"
+    staging = mail / "accounts" / ME / "staging"
     (staging / "notdigits").mkdir(parents=True)
     (staging / "notdigits" / "18f2@20260706T090004Z.eml").write_text("x")
     (staging / "1765").mkdir()
@@ -243,15 +253,17 @@ def test_a_file_that_is_not_a_staged_name_is_reported_and_left(mail: Path) -> No
 def test_an_empty_or_missing_staging_dir_is_a_no_op(mail: Path) -> None:
     stats = _ingest()
     assert (stats["staged"], stats["added"]) == (0, 0)
-    assert not (mail / ME / "manifest").exists()  # no lock taken, nothing written
+    assert not (
+        mail / "accounts" / ME / "manifest"
+    ).exists()  # no lock taken, nothing written
 
 
 def test_a_dry_run_writes_nothing(mail: Path) -> None:
     staged = _stage(mail, "1765", "18f2", frm="billing@acme.com", to=ME, mid="a@acme")
     stats = _ingest(dry_run=True)
     assert stats["added"] == 1 and staged.exists()
-    assert not (mail / ME / "messages").exists()
-    assert not (mail / ME / "manifest").exists()
+    assert not (mail / "accounts" / ME / "messages").exists()
+    assert not (mail / "accounts" / ME / "manifest").exists()
 
 
 def test_the_options_take_exactly_one_source() -> None:

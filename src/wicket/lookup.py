@@ -1,7 +1,7 @@
 """Message-ID to stored file: the one home of the resolve rule (ADR-MAIL "resolve").
 
 ``wicket resolve`` and ``wicket pin`` both ask it, so it sits beside `filing` and `search`,
-below every noun: no noun imports root code. Read-only: it reads every store's shards and
+below every noun: no noun imports root code. Read-only: it reads every account's shards and
 lists the month dirs it looks in, and writes nothing.
 
 The rule:
@@ -11,8 +11,8 @@ The rule:
   has no file, and an ID given twice is taken once;
 - a row belongs to an ID when its id's key (`message.row_key`) is the normalized ID: the
   bare row, or a later copy's ``<key>|<provider>:<native id>`` row;
-- the stores are read in sorted order, and the first store holding a stored row wins
-  (ADR-MAIL "first store hit wins"); in a store, the bare row comes first, then copies in
+- the accounts are read in sorted order, and the first account holding a stored row wins
+  (ADR-MAIL's first-hit rule); in an account, the bare row comes first, then copies in
   id order;
 - a row is stored when `manifest.is_held` passes for the file `manifest.row_file` finds.
 
@@ -26,8 +26,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
-from wicket.env import known_accounts, resolve_messages_dir, resolve_store_dir
-from wicket.manifest import is_held, row_file, scan_store, year_files
+from wicket.env import known_accounts, resolve_manifest_dir, resolve_messages_dir
+from wicket.manifest import is_held, row_file, scan_account, year_files
 from wicket.message import normalize_message_id, row_key
 from wicket.records import Row
 
@@ -47,15 +47,15 @@ def _order(candidate: tuple[str, int, Row]) -> tuple[bool, str]:
     return row_key(row_id) != row_id, row_id
 
 
-def _stored(store: str, keys: set[str]) -> dict[str, Path]:
-    """The stored file of each of ``keys`` that ``store`` holds, by key."""
+def _stored(account: str, keys: set[str]) -> dict[str, Path]:
+    """The stored file of each of ``keys`` that ``account`` holds, by key."""
     candidates: dict[str, list[tuple[str, int, Row]]] = {}
-    for year, row in scan_store(resolve_store_dir(store), lambda _data: None):
+    for year, row in scan_account(resolve_manifest_dir(account), lambda _data: None):
         row_id = str(row.get("id") or "")
         key = row_key(row_id)
         if key in keys:
             candidates.setdefault(key, []).append((row_id, year, row))
-    find = year_files(resolve_messages_dir(store))
+    find = year_files(resolve_messages_dir(account))
     found: dict[str, Path] = {}
     for key, rows in candidates.items():
         for _, year, row in sorted(rows, key=_order):
@@ -73,10 +73,10 @@ def resolve(ids: Sequence[str]) -> list[Ref]:
     normal = {g: normalize_message_id(g) for g in given}
     left = {key for key in normal.values() if key}
     found: dict[str, Path] = {}
-    for store in sorted(known_accounts()):
+    for account in sorted(known_accounts()):
         if not left:
             break
-        hits = _stored(store, left)
+        hits = _stored(account, left)
         found.update(hits)
         left -= hits.keys()
     return [Ref(g, normal[g], found.get(normal[g] or "")) for g in given]

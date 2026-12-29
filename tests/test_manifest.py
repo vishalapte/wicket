@@ -1,4 +1,4 @@
-"""Tests for the unified year-sharded store (ADR 0002)."""
+"""Tests for the unified year-sharded account (ADR 0002)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pytest
 
 from wicket.manifest import (
     EML_MODE,
-    load_store,
+    load_account,
     merge_catalog,
     merge_settlement,
     read_shard,
@@ -24,7 +24,7 @@ from wicket.manifest import (
 from wicket.records import Row
 
 
-def test_load_store_merges_all_shards(tmp_path: Path) -> None:
+def test_load_account_merges_all_shards(tmp_path: Path) -> None:
     write_shard(
         shard_path(tmp_path, 2023),
         {"a@x": {"id": "a@x", "date": "2023-01-01T00:00:00+00:00"}},
@@ -33,7 +33,7 @@ def test_load_store_merges_all_shards(tmp_path: Path) -> None:
         shard_path(tmp_path, 2024),
         {"b@x": {"id": "b@x", "date": "2024-01-01T00:00:00+00:00"}},
     )
-    assert set(load_store(tmp_path)) == {"a@x", "b@x"}
+    assert set(load_account(tmp_path)) == {"a@x", "b@x"}
 
 
 def test_merge_settlement_updates_existing_and_adds_new() -> None:
@@ -275,7 +275,7 @@ def _eml_at(root: Path) -> Path:
 
 
 def _shard_at(root: Path) -> Path:
-    return shard_path(root / "store", 2026)
+    return shard_path(root / "account", 2026)
 
 
 def _write_an_eml(path: Path, _id: str) -> None:

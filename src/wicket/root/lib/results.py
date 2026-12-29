@@ -26,7 +26,7 @@ class DomainCount(TypedDict):
 
 
 class ReportCounts(TypedDict):
-    """The one-screen summary of one store's manifest."""
+    """The one-screen summary of one account's manifest."""
 
     messages: int
     downloaded: int
@@ -45,8 +45,8 @@ class SenderRow(TypedDict):
     count: int
 
 
-class BucketStore(TypedDict):
-    """One store's share of a bucket: the messages it claims, those held, by domain."""
+class BucketAccount(TypedDict):
+    """One account's share of a bucket: the messages it claims, those held, by domain."""
 
     account: str
     messages: int
@@ -55,10 +55,10 @@ class BucketStore(TypedDict):
 
 
 class BucketView(TypedDict):
-    """Every store's share of a bucket, and the total."""
+    """Every account's share of a bucket, and the total."""
 
     name: str
-    stores: list[BucketStore]
+    accounts: list[BucketAccount]
     total: int
 
 
@@ -144,7 +144,7 @@ class CatalogRoot(TypedDict):
     account_linked: bool
     dry_run: bool
     delete: NotRequired[bool]
-    store_dir: NotRequired[str]
+    manifest_dir: NotRequired[str]
     messages: NotRequired[int]
     shards: NotRequired[int]
     removed: NotRequired[int]
@@ -235,8 +235,8 @@ class UnreadableFile(TypedDict):
     error: str
 
 
-class IngestStore(TypedDict):
-    """One store's share of an ingest: what was filed there, and where."""
+class IngestAccount(TypedDict):
+    """One account's share of an ingest: what was filed there, and where."""
 
     account: str
     added: int
@@ -250,8 +250,8 @@ class IngestStore(TypedDict):
     subject_mismatches: list[SubjectMismatch]
 
 
-class BusyStore(TypedDict):
-    """A store a routed ingest skipped: another process holds its lock."""
+class BusyAccount(TypedDict):
+    """An account a routed ingest skipped: another process holds its lock."""
 
     account: str
     pid: str
@@ -262,19 +262,19 @@ class IngestRoot(TypedDict):
     """What ``wicket ingest`` returns: the mode it ran in, and that mode's stats.
 
     Every mode carries ``added``, ``excluded``, ``excluded_lists`` (mail sent via a
-    mailing list the store excludes, skipped and left where it is),
-    ``excluded_senders`` (mail from a sender the store excludes, the same), ``filed``
-    (``messages/`` dir -> the ``.eml`` filed there), ``copies`` (not filed: the store
+    mailing list the account excludes, skipped and left where it is),
+    ``excluded_senders`` (mail from a sender the account excludes, the same), ``filed``
+    (``messages/`` dir -> the ``.eml`` filed there), ``copies`` (not filed: the account
     already holds a file with their stem) and ``subject_mismatches``. ``staged`` and
     ``single`` carry one
-    store's counts at the top (``account`` ... ``added_by_year``); ``routed`` carries them
-    per store in ``accounts``. ``routed`` and ``single`` carry ``files`` (how many were
+    account's counts at the top (``account`` ... ``added_by_year``); ``routed`` carries them
+    per account in ``accounts``. ``routed`` and ``single`` carry ``files`` (how many were
     read), ``dup`` (in-folder files with
     the bytes of one already read) and ``reused_message_ids`` (in-folder files with its
     ``Message-ID`` and other bytes: left in place). ``routed`` carries ``held_elsewhere``
-    (routed to one store, already held by another: not filed again). ``added_by_year`` is
+    (routed to one account, already held by another: not filed again). ``added_by_year`` is
     keyed by the year
-    as a string. A returned result never names a busy store or an ``unreadable`` file: a
+    as a string. A returned result never names a busy account or an ``unreadable`` file: a
     run that skips one is refused.
     """
 
@@ -297,12 +297,12 @@ class IngestRoot(TypedDict):
     dup: NotRequired[int]
     reused_message_ids: NotRequired[list[ReusedMessageId]]
     unreadable: NotRequired[list[UnreadableFile]]
-    accounts: NotRequired[list[IngestStore]]
+    accounts: NotRequired[list[IngestAccount]]
     unrouted: NotRequired[int]
     unrouted_threads: NotRequired[int]
     unrouted_held: NotRequired[int]
     held_elsewhere: NotRequired[int]
-    busy: NotRequired[list[BusyStore]]
+    busy: NotRequired[list[BusyAccount]]
     trashable: NotRequired[int]
     trashed: NotRequired[int]
     staged: NotRequired[int]
@@ -316,7 +316,7 @@ class IngestRoot(TypedDict):
 class ReportRoot(TypedDict):
     """What ``wicket report`` returns: one view, and only that view's key.
 
-    ``summary`` carries ``store_dir`` and ``counts``, ``senders`` its rows, ``addresses``
+    ``summary`` carries ``manifest_dir`` and ``counts``, ``senders`` its rows, ``addresses``
     its list, ``bucket`` the bucket's view, ``by_year`` every account by year,
     ``accounts`` every account's counts, ``subjects`` each stored message (a
     ``message`` row).
@@ -326,7 +326,7 @@ class ReportRoot(TypedDict):
     view: Literal[
         "summary", "senders", "addresses", "bucket", "by_year", "accounts", "subjects"
     ]
-    store_dir: NotRequired[str]
+    manifest_dir: NotRequired[str]
     counts: NotRequired[ReportCounts]
     senders: NotRequired[list[SenderRow]]
     addresses: NotRequired[list[str]]
@@ -369,16 +369,16 @@ class FilterRoot(TypedDict):
 
 
 #: What a step of ``wicket init`` is, and what was done at it.
-InitStepName = Literal["config", "account", "credentials", "store", "job", "cron"]
+InitStepName = Literal["config", "account", "credentials", "data", "job", "cron"]
 InitDone = Literal["kept", "made", "would_make", "would_ask", "declined"]
 
 
 class InitStep(TypedDict):
     """One step of ``wicket init``: what it is (the provider ``config`` folder, the
-    ``account`` link, its ``credentials``, the ``store``, each cron ``job`` file, the
-    ``cron`` block), its path, and
+    ``account`` link, its ``credentials``, the account's ``data`` folder, each cron ``job``
+    file, the ``cron`` block), its path, and
     what was done: ``kept`` (already there), ``made``, ``would_make`` or ``would_ask`` (a
-    dry run), or ``declined`` (the store, on a no or with no terminal)."""
+    dry run), or ``declined`` (the data folder, on a no or with no terminal)."""
 
     object: Literal["init_step"]
     step: InitStepName

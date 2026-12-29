@@ -1,13 +1,13 @@
-"""The manifest row: the one declaration of a store's record shape (ADR 0002).
+"""The manifest row: the one declaration of an account's record shape (ADR 0002).
 
-One JSON object per line in ``<store>/manifest/<YYYY>.jsonl``. ``catalog`` writes the
+One JSON object per line in ``<account>/manifest/<YYYY>.jsonl``. ``catalog`` writes the
 observation fields (``id`` to ``list_id``, and ``deleted``); filing writes the
 settlement (``downloaded``, ``stem``); ``excluded`` is the owner's mark, or ingest's
 ``"duplicate of <id>"``. Every key is optional: a settlement merge or a link carries
 only the fields it writes, and ``list_id`` is absent, never null, when a message has
 no ``List-Id``.
 
-Its home is here, in the bottom layer, because `wicket.manifest` (the store) and
+Its home is here, in the bottom layer, because `wicket.manifest` (the account) and
 `wicket.message` (keying, which records rows as it decides them) both pass rows and
 neither may import the other. Pure stdlib, no wicket imports.
 """

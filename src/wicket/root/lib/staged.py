@@ -1,4 +1,4 @@
-"""``ingest --staged``: file what ``fetch`` got into a store's ``staging/``.
+"""``ingest --staged``: file what ``fetch`` got into an account's ``staging/``.
 
 Each staged body is keyed as catalog keyed it (`message.mailbox_key`) and filed with
 `root.lib.ingest`'s core (`_new_rows`, `_file_batches`): one file per message at its
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wicket.manifest import (
-    StoreIndex,
+    AccountIndex,
     is_held,
     read_index,
     staged_files,
@@ -242,7 +242,7 @@ def _commit_staged(
                 run.sources[mid].unlink()
 
     _file_batches(target, filed, unstage)
-    _write_rows(target.store_dir, run.links)
+    _write_rows(target.manifest_dir, run.links)
     for src, dst in run.duplicates:
         write_eml(dst, src.read_bytes())
         src.unlink()
@@ -261,11 +261,11 @@ def _staged_into(
     *,
     staging_dir: Path,
     dry_run: bool,
-    index: StoreIndex,
+    index: AccountIndex,
 ) -> dict[str, object]:
     """Decide, and unless ``dry_run`` write, the filing of every staged body.
 
-    ``index`` is the store as the run read it (and reconciled it, unless ``dry_run``).
+    ``index`` is the account as the run read it (and reconciled it, unless ``dry_run``).
     """
     run = _StagedRun()
     existing = _load_existing(index, target.messages_dir)
@@ -329,18 +329,18 @@ def ingest_staged(
 ) -> dict[str, object]:
     """File what ``fetch`` got into ``staging_dir`` into ``target``'s archive (plan rule 6).
 
-    Holds the store's lock and reconciles first (ADR 0002 §4). Each message is keyed
+    Holds the account's lock and reconciles first (ADR 0002 §4). Each message is keyed
     as catalog keyed it (`message.mailbox_key`) and filed at its stem. A file not
     named as staged is reported in ``unrecognized``; nothing goes to the Trash. An
     empty staging dir is a no-op; a dry run takes no lock and writes nothing. Raises
-    `env.StoreBusy` when another process holds the lock.
+    `env.AccountBusy` when another process holds the lock.
     """
     found = list(staged_files(staging_dir))
     idle = dry_run or not found
-    with _lock(target.store_dir, idle=idle):
-        index = read_index(target.store_dir, target.messages_dir)
+    with _lock(target.manifest_dir, idle=idle):
+        index = read_index(target.manifest_dir, target.messages_dir)
         if not idle:
-            reconcile(target.store_dir, target.messages_dir, index)
+            reconcile(target.manifest_dir, target.messages_dir, index)
         return _staged_into(
             target,
             found,

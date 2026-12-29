@@ -174,7 +174,7 @@ def test_every_command_runs_and_prints_json(
 ) -> None:
     """Each command that only reads, given what it needs, prints one JSON object and exits 0.
 
-    The scratch store holds the message ``x``, the value each required argument is given,
+    The scratch account holds the message ``x``, the value each required argument is given,
     locked: ``resolve`` finds it stored and ``pin check`` finds it pinned.
     """
     if module == "wicket.pin" and not HAS_FLAGS:

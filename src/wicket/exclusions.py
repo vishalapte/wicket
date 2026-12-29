@@ -1,7 +1,8 @@
 """The excluded-lists map: mailing lists whose mail is never fetched or filed.
 
-The fourth owner-authored map at the mail root, ``excluded-lists.json``, in the shape the
-other three share (`wicket.maps`): ``{"*": [list-id, ...], "<account>": [list-id, ...]}``.
+The fourth owner-authored map in the mail root's ``mappings/``, ``excluded-lists.json``, in
+the shape the other three share (`wicket.maps`):
+``{"*": [list-id, ...], "<account>": [list-id, ...]}``.
 ``"*"`` is every account; an account's own entry adds to it for that account alone
 (owner, 2026-10-29: "general if account is not specified and specific to account if
 specified"). A list-id is the text inside a message's ``List-Id`` header
@@ -62,7 +63,7 @@ ExcludedLists = dict[str, list[str]]
 
 
 def excluded_lists_path(mail_root: Path | None = None) -> Path:
-    """The map's file (``<mail-root>/excluded-lists.json``; `env.map_path`)."""
+    """The map's file (``<mail-root>/mappings/excluded-lists.json``; `env.map_path`)."""
     return map_path(EXCLUDED_LISTS_ENV_VAR, EXCLUDED_LISTS_FILENAME, mail_root)
 
 
@@ -156,7 +157,7 @@ ExcludedSenders = dict[str, list[SenderRule]]
 
 
 def excluded_senders_path(mail_root: Path | None = None) -> Path:
-    """The senders map's file (``<mail-root>/excluded-senders.json``; `env.map_path`)."""
+    """The senders map's file (``<mail-root>/mappings/excluded-senders.json``; `env.map_path`)."""
     return map_path(EXCLUDED_SENDERS_ENV_VAR, EXCLUDED_SENDERS_FILENAME, mail_root)
 
 
@@ -252,7 +253,7 @@ NOTHING = Excluded()
 
 def account_excluded(account: str, state_dir: Path | None = None) -> Excluded:
     """The mailing lists and senders ``account`` never fetches or files
-    (`excluded_for`, `senders_for`), as the two maps at the mail root say now.
+    (`excluded_for`, `senders_for`), as the two maps in ``mappings/`` say now.
 
     Each map's keys are checked against the accounts dir this run resolves, so a
     ``--state-dir`` run checks its own. A malformed map raises ``ValueError``.
@@ -266,7 +267,7 @@ def account_excluded(account: str, state_dir: Path | None = None) -> Excluded:
 
 
 def is_excluded(row: Mapping[str, object], excluded: Excluded) -> bool:
-    """Whether a manifest row is left out of what the store holds and reports.
+    """Whether a manifest row is left out of what the account holds and reports.
 
     The owner marked it ``excluded``; or catalog recorded a ``list_id`` on
     ``excluded.lists``; or its ``from`` and ``subject`` match one of ``excluded.senders``

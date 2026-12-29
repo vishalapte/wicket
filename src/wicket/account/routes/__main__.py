@@ -1,7 +1,7 @@
-"""CLI entry: python -m wicket.store
+"""CLI entry: python -m wicket.account.routes
 
-Which store mail goes to: a sender domain (--from, domain-routes.json) or one of your
-addresses (--to, account-aliases.json) → a store under the mail root.
+Which account mail goes to: a sender domain (--from, domain-routes.json) or one of your
+addresses (--to, account-aliases.json).
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
 and hands its result to a renderer. It decides nothing and prints nothing itself. Every
@@ -14,14 +14,14 @@ from __future__ import annotations
 
 import argparse
 
+from wicket.account.routes import api
+from wicket.account.routes.lib.renderer import plaintext
 from wicket.errors import ApiError
 from wicket.lib.apply import add_flags
 from wicket.lib.cli import NounParser, print_commands, run
 from wicket.lib.renderer import json as json_renderer
 from wicket.log import configure_logging
 from wicket.schema import returns
-from wicket.store import api
-from wicket.store.lib.renderer import plaintext
 
 
 def commands() -> list[tuple[str, str]]:
@@ -31,59 +31,65 @@ def commands() -> list[tuple[str, str]]:
 
 def _print_commands() -> None:
     """This node's listing: its sub-nouns, then its verbs. The body is lib/cli.py's."""
-    print_commands(__package__ or "wicket.store", commands(), subcommands())
+    print_commands(__package__ or "wicket.account.routes", commands(), subcommands())
 
 
 def _cmd_create(args: argparse.Namespace) -> int:
-    result = api.create_store(
-        store=args.store, from_=args.from_, to=args.to, apply=args.apply
+    result = api.create_routes(
+        mail_account=args.mail_account, from_=args.from_, to=args.to, apply=args.apply
     )
     return json_renderer.show(args, result, plaintext.print_create)
 
 
 def _cmd_delete(args: argparse.Namespace) -> int:
-    result = api.delete_store(
-        store=args.store, from_=args.from_, to=args.to, apply=args.apply
+    result = api.delete_routes(
+        mail_account=args.mail_account, from_=args.from_, to=args.to, apply=args.apply
     )
     return json_renderer.show(args, result, plaintext.print_delete)
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
-    result = api.list_store()
+    result = api.list_routes()
     return json_renderer.show(args, result, plaintext.print_list)
 
 
 def subcommands() -> list[tuple[str, str]]:
     """One (verb, summary) per verb: the one home of each verb's help text."""
     return [
-        ("create", "Add sender domains and your addresses to a store."),
+        ("create", "Add sender domains and your addresses to an account's routes."),
         (
             "delete",
             (
-                "Remove the named domains and addresses from a store; refuses "
-                "when none are named."
+                "Remove the named domains and addresses from an account's routes; "
+                "refuses when none are named."
             ),
         ),
-        ("list", "List every store with its sender domains and owner addresses."),
+        (
+            "list",
+            "List every account the routes name, with its sender domains and owner "
+            "addresses.",
+        ),
     ]
 
 
 def _entries(verb: argparse.ArgumentParser) -> None:
-    """``--store`` and the entries it gets or loses: ``--from`` domains, ``--to`` addresses."""
+    """``--mail-account`` and the entries it gets or loses: ``--from`` domains, ``--to``
+    addresses."""
     verb.add_argument(
-        "--store",
+        "--mail-account",
         required=True,
         help=(
-            "The store the entries belong to: an account address or a "
+            "The account the entries send mail to: a mailbox's address or a "
             "bucket name, such as travel or shopping."
         ),
     )
     verb.add_argument(
         "--from",
         dest="from_",
+        metavar="FROM",
         action="append",
         help=(
-            "A sender domain whose mail goes to --store "
+            "A sender domain whose mail goes to --mail-account "
             "(domain-routes.json; repeatable)."
         ),
     )
@@ -91,7 +97,7 @@ def _entries(verb: argparse.ArgumentParser) -> None:
         "--to",
         action="append",
         help=(
-            "One of your addresses whose mail goes to --store "
+            "One of your addresses whose mail goes to --mail-account "
             "(account-aliases.json; repeatable)."
         ),
     )
@@ -100,11 +106,11 @@ def _entries(verb: argparse.ArgumentParser) -> None:
 def parser() -> argparse.ArgumentParser:
     """Build the parser without parsing: the audit and --help both read this."""
     p = NounParser(
-        module="wicket.store",
+        module="wicket.account.routes",
         description=(
-            "Which store mail goes to: a sender domain (--from, "
+            "Which account mail goes to: a sender domain (--from, "
             "domain-routes.json) or one of your addresses (--to, "
-            "account-aliases.json) → a store under the mail root."
+            "account-aliases.json)."
         ),
         nodes=commands(),
     )

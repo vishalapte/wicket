@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import cast
 
 from wicket.account import api as account_api
+from wicket.account.routes import api as routes_api
 from wicket.admin import api as admin_api
 from wicket.admin.lib.renderer import templates
 from wicket.alias import api as alias_api
@@ -29,7 +30,6 @@ from wicket.exclude import api as exclude_api
 from wicket.halt import api as halt_api
 from wicket.mailjobs import api as mailjobs_api
 from wicket.root import api as root_api
-from wicket.store import api as store_api
 
 FAILURES_WINDOW = "7d"
 
@@ -55,7 +55,7 @@ class Action:
     applies: bool
 
 
-#: The words the Stores page shows for each route kind ``store create`` takes.
+#: The words the Routes page shows for each route kind ``account routes create`` takes.
 ROUTE_KINDS: dict[str, str] = {"from": "sender domain", "to": "your address"}
 
 
@@ -112,19 +112,19 @@ ACTIONS: dict[str, Action] = {
         ),
         True,
     ),
-    "/store/create/": Action(
-        store_api.create_store,
+    "/account/routes/create/": Action(
+        routes_api.create_routes,
         (
-            Field("store", "store"),
+            _ACCOUNT,
             Field("kind", "kind"),
             Field("value", "value"),
         ),
         True,
     ),
-    "/store/delete/": Action(
-        store_api.delete_store,
+    "/account/routes/delete/": Action(
+        routes_api.delete_routes,
         (
-            Field("store", "store"),
+            _ACCOUNT,
             Field("from", "from_", "words"),
             Field("to", "to", "words"),
         ),
@@ -457,16 +457,16 @@ def _aliases(result: Result) -> Block:
     return _table(rows, ALIAS_COLUMNS, delete)
 
 
-STORE_COLUMNS: list[templates.Column] = [
-    ("store", "Store", None),
+ROUTE_COLUMNS: list[templates.Column] = [
+    ("account", "Account", None),
     ("kind", "Kind", None),
     ("value", "Value", None),
 ]
 
 
 def _routes(result: Result) -> list[dict[str, object]]:
-    """Each route of every store, one row each: its store, its kind's words, its value and
-    the flag that names it, sorted by store, then kind, then value."""
+    """Each route of every account, one row each: its account, its kind's words, its value
+    and the flag that names it, sorted by account, then kind, then value."""
     rows: list[dict[str, object]] = []
     for row in templates.rows_of(result):
         for key, flag in (("domains", "from"), ("addresses", "to")):
@@ -474,30 +474,30 @@ def _routes(result: Result) -> list[dict[str, object]]:
             for value in found if isinstance(found, list) else []:
                 rows.append(
                     {
-                        "store": row.get("store"),
+                        "account": row.get("account"),
                         "kind": ROUTE_KINDS[flag],
                         "value": value,
                         "flag": flag,
                     }
                 )
     return sorted(
-        rows, key=lambda r: (str(r["store"]), str(r["kind"]), str(r["value"]))
+        rows, key=lambda r: (str(r["account"]), str(r["kind"]), str(r["value"]))
     )
 
 
-def _stores(result: Result) -> Block:
+def _route_rows(result: Result) -> Block:
     rows = _routes(result)
     if not rows:
         return _empty("No routes yet.")
     return _table(
         rows,
-        STORE_COLUMNS,
+        ROUTE_COLUMNS,
         lambda row: [
             templates.button(
-                "/store/delete/",
+                "/account/routes/delete/",
                 "Delete (dry run)",
                 {
-                    "store": str(row.get("store")),
+                    "account": str(row.get("account")),
                     str(row.get("flag")): str(row.get("value")),
                 },
             )
@@ -648,20 +648,23 @@ def _add_text(
     return columns, templates.add_row(action, "Add (dry run)", cells)
 
 
-def _add_store() -> AddRow:
-    """Add a route: the store (typed, or picked from the stores and accounts there are,
-    since ``store create`` takes a new name), its kind, then its value."""
-    listed, _ = _call(store_api.list_store)
-    stores = {str(row.get("store")) for row in templates.rows_of(listed)}
+def _add_route() -> AddRow:
+    """Add a route: the account (typed, or picked from the accounts the routes and the
+    account folders name, since ``account routes create`` takes a new name), its kind,
+    then its value."""
+    listed, _ = _call(routes_api.list_routes)
+    routed = {str(row.get("account")) for row in templates.rows_of(listed)}
     kinds = list(ROUTE_KINDS.items())
     cells = [
         templates.suggest_input(
-            "store", "Store", sorted(stores | set(_account_names()))
+            "account", "Account", sorted(routed | set(_account_names()))
         ),
         templates.select_input("kind", "Kind", kinds),
         templates.text_input("value", "Value"),
     ]
-    return STORE_COLUMNS, templates.add_row("/store/create/", "Add (dry run)", cells)
+    return ROUTE_COLUMNS, templates.add_row(
+        "/account/routes/create/", "Add (dry run)", cells
+    )
 
 
 def _add_exclude() -> AddRow:
@@ -777,6 +780,16 @@ PAGES: dict[str, tuple[str, Callable[[Query, str], str]]] = {
             lambda: _add_text(FOLDER_COLUMNS, "/account/create/", ("name", "config")),
         ),
     ),
+    "/account/routes/": (
+        "Routes",
+        _listing(
+            "/account/routes/",
+            "Where mail is filed",
+            routes_api.list_routes,
+            _route_rows,
+            _add_route,
+        ),
+    ),
     "/cron/": ("Cron jobs", _cron),
     "/mailjobs/": ("Mailjobs", _mailjobs),
     "/alias/": (
@@ -788,16 +801,6 @@ PAGES: dict[str, tuple[str, Callable[[Query, str], str]]] = {
             _aliases,
             lambda: _add_text(ALIAS_COLUMNS, "/alias/create/", ("primary", "item")),
             forms=[ALIAS_UPDATE],
-        ),
-    ),
-    "/store/": (
-        "Stores",
-        _listing(
-            "/store/",
-            "Where mail is filed",
-            store_api.list_store,
-            _stores,
-            _add_store,
         ),
     ),
     "/exclude/": (
@@ -818,8 +821,12 @@ def _answer(
     path: str, token: str, status: HTTPStatus, **context: object
 ) -> tuple[HTTPStatus, str]:
     """A button's answer page: ``result.html`` under the button's group in the navbar, with
-    a link back to its page."""
-    group = "/" + path.strip("/").split("/")[0] + "/"
+    a link back to its page: the longest page path the button's path starts with."""
+    group = max(
+        (page for page in PAGES if page != "/" and path.startswith(page)),
+        key=len,
+        default="/" + path.strip("/").split("/")[0] + "/",
+    )
     listing = PAGES.get(group)
     return status, templates.render(
         "result.html",

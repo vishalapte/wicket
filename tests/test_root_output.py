@@ -109,7 +109,7 @@ def _logged(tmp_path: Path) -> list[str]:
 
 
 def _busy_text(mail: Path, account: str = ME) -> str:
-    busy = env.StoreBusy(mail / account / "manifest", str(os.getpid()))
+    busy = env.AccountBusy(mail / "accounts" / account / "manifest", str(os.getpid()))
     return f"{busy}\n{FIX_BUSY}"
 
 
@@ -150,29 +150,29 @@ def _catalog(monkeypatch: pytest.MonkeyPatch, worker: Callable[..., object]) -> 
             (),
             {},
             lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
-            f"{at.mail / ME}/manifest\n0 new, 0 changed, 0 gone\n",
+            f"{at.mail / "accounts" / ME}/manifest\n0 new, 0 changed, 0 gone\n",
             id="done",
         ),
         pytest.param(
             ("--dry-run",),
             {},
             lambda at: f"done: observed 12 message(s); would write 2 year shard(s) under "
-            f"{at.mail / ME}/manifest\n0 new, 0 changed, 0 gone\n",
+            f"{at.mail / "accounts" / ME}/manifest\n0 new, 0 changed, 0 gone\n",
             id="dry_run",
         ),
         pytest.param(
             (),
             {"removed": 1, "boundary_drops": 3},
             lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
-            f"{at.mail / ME}/manifest; removed 1 stale shard(s); 3 boundary overlap(s) "
-            "deduped\n0 new, 0 changed, 0 gone\n",
+            f"{at.mail / "accounts" / ME}/manifest; removed 1 stale shard(s); "
+            "3 boundary overlap(s) deduped\n0 new, 0 changed, 0 gone\n",
             id="removed_and_boundary",
         ),
         pytest.param(
             (),
             {"new": 1, "changed": 2, "gone": 3},
             lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
-            f"{at.mail / ME}/manifest\n1 new, 2 changed, 3 gone (kept: --delete marks "
+            f"{at.mail / "accounts" / ME}/manifest\n1 new, 2 changed, 3 gone (kept: --delete marks "
             "them)\n",
             id="gone_kept",
         ),
@@ -180,7 +180,7 @@ def _catalog(monkeypatch: pytest.MonkeyPatch, worker: Callable[..., object]) -> 
             ("--delete",),
             {"gone": 3},
             lambda at: f"done: observed 12 message(s); wrote 2 year shard(s) under "
-            f"{at.mail / ME}/manifest\n0 new, 0 changed, 3 gone (marked deleted or "
+            f"{at.mail / "accounts" / ME}/manifest\n0 new, 0 changed, 3 gone (marked deleted or "
             "dropped)\n",
             id="gone_deleted",
         ),
@@ -205,7 +205,7 @@ def test_catalog_warnings(
     _catalog(monkeypatch, _returns(_sweep(parse_skips=2, label_misses=1)))
     assert run(*CATALOG) == (
         0,
-        f"done: observed 12 message(s); wrote 2 year shard(s) under {mail / ME}"
+        f"done: observed 12 message(s); wrote 2 year shard(s) under {mail / "accounts" / ME}"
         "/manifest\n0 new, 0 changed, 0 gone\n",
         "warning: 2 unparseable FETCH response(s)\n"
         "warning: 1 row(s) with labels unrecoverable (labels: null)\n",
@@ -219,7 +219,7 @@ def test_catalog_warnings(
 
 def test_catalog_busy(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
     _catalog(monkeypatch, _returns(_sweep()))
-    with env.store_lock(mail / ME / "manifest"):
+    with env.account_lock(mail / "accounts" / ME / "manifest"):
         assert run(*CATALOG) == (2, "", _busy_text(mail))
 
 
@@ -251,7 +251,7 @@ def test_a_catalog_dry_run_prints_each_id(
     _catalog(monkeypatch, _returns({**_sweep(new=1, gone=2), "ids": ids}))
     assert run(*CATALOG, "--dry-run") == (
         0,
-        f"done: observed 12 message(s); would write 2 year shard(s) under {mail / ME}"
+        f"done: observed 12 message(s); would write 2 year shard(s) under {mail / "accounts" / ME}"
         "/manifest\n1 new, 0 changed, 2 gone (--delete would mark them)\n"
         "new\tn@x\ngone\tg@x\ngone\th@x\n",
         "",
@@ -284,7 +284,8 @@ def test_catalog_progress_goes_to_stderr(tmp_path: Path) -> None:
     A subprocess shows the stream a user sees, with nothing of pytest's in between.
     """
     home, mail = tmp_path / "home", tmp_path / "mail"
-    (mail / ME).mkdir(parents=True)
+    (mail / "accounts" / ME).mkdir(parents=True)
+    (mail / "mappings").mkdir(exist_ok=True)
     (tmp_path / "gmail" / ME).mkdir(parents=True)
     (home / ".config" / "wicket" / "accounts" / ME).mkdir(parents=True)
     (home / ".config" / "wicket" / "accounts" / ME / "imap.json").symlink_to(
@@ -306,7 +307,7 @@ def test_catalog_progress_goes_to_stderr(tmp_path: Path) -> None:
     )
     assert (done.returncode, done.stdout, done.stderr) == (
         0,
-        f"done: observed 1 message(s); wrote 1 year shard(s) under {mail / ME}"
+        f"done: observed 1 message(s); wrote 1 year shard(s) under {mail / "accounts" / ME}"
         "/manifest\n0 new, 0 changed, 0 gone\n",
         "[plan] 1 year(s) 2026..2026, 1 thread(s)\n",
     )
@@ -463,7 +464,7 @@ def test_fetch_halted_after_work(
 
 
 def _filed(account: str = ME, **over: object) -> Stats:
-    """What one store's filing reports (`ingest.lib._filed_stats` and the counts after)."""
+    """What one account's filing reports (`ingest.lib._filed_stats` and the counts after)."""
     stats: Stats = {
         "account": account,
         "added": 2,
@@ -561,7 +562,7 @@ def _ingest(
             f"  would add 2 to {ME} (2026:2); 3 already archived; 1 excluded, skipped\n"
             + FILED
             + "  left alone: 2 message(s) addressed to no known "
-            "account (add an alias, or create the store, to claim them)\n"
+            "account (add an alias, or create the account, to claim them)\n"
             "  would trash: 4 source file(s) -> ~/.Trash\n",
             id="routed_dry_run_left_alone_and_counts",
         ),
@@ -601,7 +602,7 @@ def test_ingest_renders_its_summary(
 def test_ingest_routed_busy(
     mail: Path, tmp_path: Path, run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (mail / WORK).mkdir()
+    (mail / "accounts" / WORK).mkdir()
     busy = [{"account": WORK, "pid": "4242", "messages": 3}]
     _ingest(monkeypatch, routed=_returns(_routed(busy=busy)))
     assert run("ingest", "--src", str(tmp_path)) == (
@@ -674,7 +675,7 @@ def _report(monkeypatch: pytest.MonkeyPatch, name: str, value: object) -> None:
                     "addresses": 512,
                 }
             },
-            lambda at: f"manifest: {at.mail / ME / 'manifest'}\n"
+            lambda at: f"manifest: {at.mail / "accounts" / ME / 'manifest'}\n"
             "  messages               3241\n"
             "  downloaded             2987  (held locally)\n"
             "    gone from mailbox      41  (only copy)\n"
@@ -700,7 +701,7 @@ def _report(monkeypatch: pytest.MonkeyPatch, name: str, value: object) -> None:
         pytest.param(
             ["report", "--bucket", "travel"],
             {"bucket_rows": []},
-            "travel: no mail in any store\n",
+            "travel: no mail in any account\n",
             id="empty_bucket",
         ),
         pytest.param(
@@ -729,7 +730,7 @@ def test_report_renders_its_view(
 
 
 def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) -> None:
-    (mail / WORK).mkdir()
+    (mail / "accounts" / WORK).mkdir()
     rows = {
         ME: [
             ("air.example", {"downloaded": True}),
@@ -739,8 +740,8 @@ def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) ->
         WORK: [("air.example", {"downloaded": True})],
     }
 
-    def bucket_rows(store_dir: Path, *_args: object) -> object:
-        return rows[store_dir.parent.name]
+    def bucket_rows(manifest_dir: Path, *_args: object) -> object:
+        return rows[manifest_dir.parent.name]
 
     monkeypatch.setattr(report_lib, "bucket_rows", bucket_rows)
     assert run("report", "--bucket", "travel") == (
@@ -750,7 +751,7 @@ def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) ->
         f"{ME}: 3 message(s), 2 held locally\n"
         "       2  air.example\n"
         "       1  rail.example\n"
-        "travel: 4 message(s) across 2 store(s)\n",
+        "travel: 4 message(s) across 2 account(s)\n",
         "",
     )
 
@@ -759,7 +760,7 @@ def test_report_bucket(mail: Path, run: Run, monkeypatch: pytest.MonkeyPatch) ->
 def test_ingest_src_into_a_mistyped_account_is_refused(
     mail: Path, tmp_path: Path, run: Run
 ) -> None:
-    """Obeying --mail-account never creates a store: a typo exits 2 and files nothing."""
+    """Obeying --mail-account never creates an account: a typo exits 2 and files nothing."""
     src = tmp_path / "src"
     src.mkdir()
     (src / "a.eml").write_text(
@@ -769,7 +770,9 @@ def test_ingest_src_into_a_mistyped_account_is_refused(
     )
     code, out, err = run("ingest", "--src", str(src), "--mail-account", "yuo@gmail.com")
     assert (code, out) == (2, "") and "yuo@gmail.com" in err and "fix: " in err
-    assert not (mail / "yuo@gmail.com").exists() and (src / "a.eml").exists()
+    assert (
+        not (mail / "accounts" / "yuo@gmail.com").exists() and (src / "a.eml").exists()
+    )
 
 
 # --- refusals, every verb ---------------------------------------------------------
@@ -843,7 +846,7 @@ def test_ingest_src_into_a_mistyped_account_is_refused(
                 ["report", *view, "--mail-account", ME],
                 None,
                 2,
-                f"{view[0]} reports every store, so it takes no --mail-account\n"
+                f"{view[0]} reports every account, so it takes no --mail-account\n"
                 + FIX_BAD_REQUEST,
                 id=f"report_{view[0][2:]}_named_account",
             )
@@ -875,10 +878,13 @@ def test_ingest_src_into_a_mistyped_account_is_refused(
         pytest.param(
             lambda at: ["ingest", "--src", str(at.tmp), "--mail-account", ME],
             lambda mp, at: _ingest(
-                mp, single=_raises(env.StoreBusy(at.mail / ME / "manifest", "4242"))
+                mp,
+                single=_raises(
+                    env.AccountBusy(at.mail / "accounts" / ME / "manifest", "4242")
+                ),
             ),
             2,
-            lambda at: f"{env.StoreBusy(at.mail / ME / 'manifest', '4242')}\n"
+            lambda at: f"{env.AccountBusy(at.mail / "accounts" / ME / 'manifest', '4242')}\n"
             + FIX_BUSY,
             id="ingest_single_busy",
         ),
@@ -895,12 +901,12 @@ def test_ingest_src_into_a_mistyped_account_is_refused(
             ["report", "--mail-account", "nobody@example.com"],
             None,
             2,
-            lambda at: f"unknown account 'nobody@example.com': it has no store under "
-            f"{at.mail} and is not listed in account-aliases.json.\n"
+            lambda at: f"unknown account 'nobody@example.com': it has no folder under "
+            f"{at.mail / 'accounts'} and is not listed in account-aliases.json.\n"
             "fix: Check the address. If it is another address of a known account, add it "
-            "with python -m wicket.store create --store ACCOUNT --to ADDRESS --apply. If it "
-            "is a new mailbox, mkdir its store under the mail root first; wicket never "
-            "creates one.\n",
+            "with python -m wicket.account.routes create --mail-account ACCOUNT --to ADDRESS "
+            "--apply. If it is a new account, make it with python -m wicket.account create "
+            "NAME --apply first; no other verb creates one.\n",
             id="report_unknown_account",
         ),
     ],

@@ -2,7 +2,7 @@
 
 The rule of what is stored and matches is `wicket.search.held`'s; this module only
 shapes each answer as a `search.MessageRow` (`search.message_row`: the row as stored,
-its store and its file) and orders the verb's answer newest first. ``report --subjects``
+its account and its file) and orders the verb's answer newest first. ``report --subjects``
 shapes its rows here too. Read-only: no IMAP, no credentials, no write.
 """
 
@@ -13,13 +13,13 @@ from collections.abc import Iterable
 from wicket.search import MessageRow, Query, held, message_row
 
 
-def rows(stores: Iterable[str], tree: Query | None) -> list[MessageRow]:
-    """Every stored message of each store that ``tree`` matches (every one when None),
-    in store order."""
+def rows(accounts: Iterable[str], tree: Query | None) -> list[MessageRow]:
+    """Every stored message of each account that ``tree`` matches (every one when None),
+    in account order."""
     return [
-        message_row(store, row, path)
-        for store in stores
-        for row, path in held(store, tree)
+        message_row(account, row, path)
+        for account in accounts
+        for row, path in held(account, tree)
     ]
 
 

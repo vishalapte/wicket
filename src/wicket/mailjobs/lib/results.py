@@ -46,9 +46,9 @@ class Job(TypedDict):
     ``app`` is the package's name. ``file`` is the place (from 1) of the row's rows file in
     the package's ``handlers.json``, and ``mailjobs_json`` that file's path; both are null
     when ``handlers.json`` could not be read. ``row_index`` (from
-    0), ``query`` and ``handler`` are null when no row was read. ``accounts`` is every store
-    the row reads (docs/MAILJOBS.md, "Which stores a row reads"), and ``unknown_accounts``
-    each pattern its account lists give that matches no store. ``own_accounts`` is whether
+    0), ``query`` and ``handler`` are null when no row was read. ``accounts`` is every account
+    the row reads (docs/MAILJOBS.md, "Which accounts a row reads"), and ``unknown_accounts``
+    each pattern its account lists give that matches no account. ``own_accounts`` is whether
     the row names an included or excluded list of its own; a row that does not reads the
     defaults, so a view shows its accounts only when it does. ``status`` is ``ready`` or ``skip``;
     ``reason`` names why a row is skipped (one of `SKIP_REASONS`), null when it is ready.
@@ -138,8 +138,8 @@ SKIP_REASONS = (
     "unreadable_file",  # a listed mailjobs.json cannot be read, or is no JSON list
     "bad_row",  # a row lacks a string query or handler, or an account list is no list
     "bad_query",  # the search grammar (docs/SEARCH.md) refuses the row's query
-    "unknown_account",  # an account list names a store that does not exist
-    "no_account",  # the row reads no store
+    "unknown_account",  # an account list names an account that does not exist
+    "no_account",  # the row reads no account
     "no_handler",  # the handler is not an executable file, or its waiter did not start
     "outside_package",  # the handler's real path is outside its package's path
 )

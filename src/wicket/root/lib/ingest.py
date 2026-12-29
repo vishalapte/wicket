@@ -2,7 +2,7 @@
 
 Two sources: a local export (``ingest_folder`` / ``ingest_routed``: an Outlook /
 Apple Mail drag-export of RFC822 ``.eml``, for a mailbox IMAP cannot reach), and what
-``fetch`` got into a store's ``staging/`` (`root.lib.staged.ingest_staged`, which files
+``fetch`` got into an account's ``staging/`` (`root.lib.staged.ingest_staged`, which files
 with this module's core).
 
 **Additive, never destructive.** The source folder is a volatile inbox; the
@@ -22,19 +22,19 @@ provider's thread id. A row is linked to every domain it touches by its
 skipped and counted.
 
 **One file per message** (ADR-MAIL, 2026-11-14): a message's file is
-``<store>/messages/YYYY/MM/<stem>.eml``, named by `message.message_stem` and filed
+``<account>/messages/YYYY/MM/<stem>.eml``, named by `message.message_stem` and filed
 under its `message.message_date`, written once and never moved; the row records
-``stem``. A message whose stem the store already holds (another row's file, or an
+``stem``. A message whose stem the account already holds (another row's file, or an
 earlier message of the same run) is not filed again: it is a copy, counted, and
 reported in ``subject_mismatches`` when its ``Subject`` differs from the held one's.
 A staged copy's row is marked ``excluded: "duplicate of <holder id>"`` and its body
 set aside in the duplicates dir, so fetch never gets it again.
 
 No argparse, no CLI, no network: the CLI (`wicket.__main__`) parses argv and
-the api (`wicket.root.api`) resolves paths; this worker computes and writes. A store is
-written only under its lock (`env.store_lock`), taken here because only the worker
-knows which stores a routed run writes: a single-target run raises `env.StoreBusy`
-when its store is locked; a routed run takes each destination's lock in name order
+the api (`wicket.root.api`) resolves paths; this worker computes and writes. An account is
+written only under its lock (`env.account_lock`), taken here because only the worker
+knows which accounts a routed run writes: a single-target run raises `env.AccountBusy`
+when its account is locked; a routed run takes each destination's lock in name order
 and skips, and names, a busy one. A dry run writes nothing and takes no lock.
 
 A run decides over source paths, holding no body, and files in batches of `FILE_BATCH`
@@ -53,7 +53,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, cast
 
-from wicket.env import StoreBusy, require_mail_root, store_lock
+from wicket.env import AccountBusy, account_lock, require_mail_root
 from wicket.exclusions import NOTHING, Excluded, normalize_list_id, sender_excluded
 from wicket.filing import (
     AccountFor,
@@ -61,7 +61,7 @@ from wicket.filing import (
     route_threads,
 )
 from wicket.manifest import (
-    StoreIndex,
+    AccountIndex,
     is_held,
     merge_settlement,
     message_file,
@@ -90,7 +90,7 @@ from wicket.provider import Provider
 from wicket.records import Row
 
 # The export origin, tagged into the fallback key when a message carries no
-# ``Message-ID``. Kept as "outlook" for continuity with the existing store
+# ``Message-ID``. Kept as "outlook" for continuity with the existing archive
 # (whose fallback keys were minted that way); every real header still keys on
 # its portable ``Message-ID`` and is unaffected.
 _PROVIDER_TAG = "outlook"
@@ -256,10 +256,10 @@ def _dedup_folder(
 def trash(paths: list[Path], trash_dir: Path | None = None) -> int:
     """Move source files to the macOS Trash, never delete them. Returns the count.
 
-    Only ever called for a message that is *durably in a store* (filed by this
+    Only ever called for a message that is *durably in an account* (filed by this
     run, or already archived): the archive is the record, the source folder is a
     volatile inbox, and the Trash is recoverable if that judgment is ever wrong.
-    An unroutable message keeps its file unless a store already holds it, so
+    An unroutable message keeps its file unless an account already holds it, so
     nothing leaves the folder without a home. Name collisions in the Trash get a
     numeric suffix rather than clobbering whatever is already there.
     """
@@ -279,13 +279,13 @@ def trash(paths: list[Path], trash_dir: Path | None = None) -> int:
 
 @dataclass(frozen=True)
 class Existing:
-    """What a store already holds, as filing needs it.
+    """What an account already holds, as filing needs it.
 
     ``rows`` is every row by id (a later shard wins an id seen twice). ``held`` is
     the ids with a copy that is archived: downloaded, its ``.eml`` on disk; an id
     in two shards is held when either copy is. ``shard_of`` is the year shard of
     each row, so a file recorded on an existing row lands in that row's shard.
-    ``files`` is the store's message files by stem (`manifest.message_files`), and
+    ``files`` is the account's message files by stem (`manifest.message_files`), and
     ``holder`` the id of the held row each stem belongs to: a stem in ``files`` with no
     holder is a file no row names (filed by another tool).
     """
@@ -298,11 +298,11 @@ class Existing:
     messages_dir: Path
 
 
-def _load_existing(index: StoreIndex, messages_dir: Path) -> Existing:
-    """Every row already in the store, which are archived, and their shards.
+def _load_existing(index: AccountIndex, messages_dir: Path) -> Existing:
+    """Every row already in the account, which are archived, and their shards.
 
-    ``index`` is the store as read (`manifest.read_index`): ``ingest --staged`` passes
-    the one its reconcile fixed, so the store is read once a run.
+    ``index`` is the account as read (`manifest.read_index`): ``ingest --staged`` passes
+    the one its reconcile fixed, so the account is read once a run.
     """
     rows: dict[str, Row] = {}
     shard_of: dict[str, int] = {}
@@ -328,7 +328,7 @@ def _load_existing(index: StoreIndex, messages_dir: Path) -> Existing:
 
 @dataclass(frozen=True)
 class Target:
-    """Where an ingest writes: the store, its ``messages/``, and the account.
+    """Where an ingest writes: the manifest, its ``messages/``, and the account.
 
     ``labels`` is the optional ``--tag`` payload, recorded as each new row's
     ``labels``. It touches only mail filed *this run*: an already-archived row is
@@ -336,7 +336,7 @@ class Target:
     ``labels`` when its file is filed.
     """
 
-    store_dir: Path
+    manifest_dir: Path
     messages_dir: Path
     account: str
     labels: list[str] | None = None  # --tag: recorded as each new row's labels
@@ -363,17 +363,17 @@ def _place_threads(
 
     A local thread adopts the thread id of the earliest stored row (an archived one
     first) that is one of its members or that a member replies to (its ``refs``), else
-    keeps its own. The rows are the target store's (``existing``) and, in a routed run,
-    those every store holds (``also``, `_stored`), no store preferred.
+    keeps its own. The rows are the target account's (``existing``) and, in a routed run,
+    those every account holds (``also``, `_stored`), no account preferred.
     """
-    stores = [(existing.rows, existing.held)]
+    accounts = [(existing.rows, existing.held)]
     if also is not None:
-        stores.append((also.rows, also.held))
+        accounts.append((also.rows, also.held))
     thread_ids: dict[str, str] = {}
     for tid, members in members_by_thread.items():
         ids = {str(m["id"]) for m in members}.union(*(m["refs"] for m in members))
         known = [
-            (rows[i], i in held) for rows, held in stores for i in ids if i in rows
+            (rows[i], i in held) for rows, held in accounts for i in ids if i in rows
         ]
         first_known = opener(
             [r for r, archived in known if archived] or [r for r, _ in known]
@@ -433,10 +433,10 @@ def _rel(m: ParsedMessage) -> str:
     return message_file(Path(), str(m["stem"]), when).as_posix()
 
 
-def _write_rows(store_dir: Path, *layers: dict[int, dict[str, Row]]) -> None:
+def _write_rows(manifest_dir: Path, *layers: dict[int, dict[str, Row]]) -> None:
     """Merge each layer's rows into its year shard, in layer order (additive only).
 
-    A layer holds a whole row for a message the store had no row for, and only the
+    A layer holds a whole row for a message the account had no row for, and only the
     fields to merge for one it has; ``merge_settlement`` adds the first and merges the
     second into its row. A rewritten shard's other rows serialize byte-identically
     (same deterministic write_shard), so nothing already archived is disturbed. Rows
@@ -445,7 +445,7 @@ def _write_rows(store_dir: Path, *layers: dict[int, dict[str, Row]]) -> None:
     place. `_file_batches` calls it once per batch.
     """
     for year in sorted({year for layer in layers for year in layer}):
-        path = shard_path(store_dir, year)
+        path = shard_path(manifest_dir, year)
         rows = read_shard(path)
         for layer in layers:
             rows = merge_settlement(rows, layer.get(year, {}))
@@ -486,7 +486,7 @@ def _new_rows(
 
     The index (``{YYYY/MM: [filename, ...]}``, name-sorted) is what the face
     reports. ``thread_ids`` is each message's final thread id (`_place_threads`). A
-    held message is skipped. A message whose stem the store already holds,
+    held message is skipped. A message whose stem the account already holds,
     or an earlier message of this run took, is a copy: not filed, recorded in
     ``copies`` (and in ``subject_mismatches`` when its ``Subject`` differs). A
     message with a row but no file gets only the file fields (``stem``,
@@ -547,7 +547,7 @@ def _file_batches(
         for mid in batch:
             year = year_of[mid]
             rows.setdefault(year, {})[mid] = filed.new_by_year[year][mid]
-        _write_rows(target.store_dir, rows)
+        _write_rows(target.manifest_dir, rows)
         _write_bodies(target.messages_dir, {mid: filed.to_write[mid] for mid in batch})
         after(batch)
 
@@ -561,7 +561,7 @@ def _copy_of(
     """Record ``m`` as a copy of the message holding its stem; compare their Subjects.
 
     ``held_by`` is the holder's id (None for a file no row names) and, for a message
-    filed earlier in this run, its Subject; else the store's (`_held_subject`).
+    filed earlier in this run, its Subject; else the account's (`_held_subject`).
     """
     holder, subject = held_by
     if subject is None:
@@ -580,7 +580,7 @@ def _copy_of(
 
 
 def _held_subject(existing: Existing, stem: str) -> str:
-    """The Subject of what the store holds at ``stem``: its holder row's, else the file's."""
+    """The Subject of what the account holds at ``stem``: its holder row's, else the file's."""
     holder = existing.holder.get(stem)
     row = existing.rows.get(holder) if holder else None
     if row is not None and "subject" in row:
@@ -589,7 +589,7 @@ def _held_subject(existing: Existing, stem: str) -> str:
 
 
 def _same_subject(m: ParsedMessage, existing: Existing, stem: str) -> bool:
-    """Whether ``m``'s Subject is that of what the store holds at ``stem``."""
+    """Whether ``m``'s Subject is that of what the account holds at ``stem``."""
     return _held_subject(existing, stem).strip() == str(m["subject"]).strip()
 
 
@@ -631,17 +631,17 @@ def ingest_folder(
     dry_run: bool = False,
     to_trash: bool = False,
 ) -> dict[str, object]:
-    """File the new ``.eml`` at ``src`` into the store + archive, additively.
+    """File the new ``.eml`` at ``src`` into the manifest + archive, additively.
 
     ``src`` is a flat folder of ``.eml`` or a single ``.eml``. Returns a stats
     dict for the face to render. Raises ``FileNotFoundError`` when ``src`` holds
-    no ``.eml``, and `env.StoreBusy` when another process holds the store's lock.
+    no ``.eml``, and `env.AccountBusy` when another process holds the account's lock.
     ``target.account`` is where everything goes: the owner named it.
     """
     files = source_files(src)
     messages, dup, files_by_id, reused, unreadable = _dedup_folder(files)
     thread_of = assign_threads(messages)
-    with _lock(target.store_dir, idle=dry_run):
+    with _lock(target.manifest_dir, idle=dry_run):
         stats, durable = _file_into(target, messages, thread_of, dry_run=dry_run)
     # Already-archived messages are durable too, so a re-run with nothing new to
     # add still clears its source files.
@@ -659,12 +659,12 @@ def ingest_folder(
     return stats
 
 
-def _lock(store_dir: Path, *, idle: bool) -> AbstractContextManager[None]:
-    """The store's lock (`env.store_lock`), or none for a run that writes nothing.
+def _lock(manifest_dir: Path, *, idle: bool) -> AbstractContextManager[None]:
+    """The account's lock (`env.account_lock`), or none for a run that writes nothing.
 
-    Entering it raises `env.StoreBusy` when another process holds the lock.
+    Entering it raises `env.AccountBusy` when another process holds the lock.
     """
-    return nullcontext() if idle else store_lock(store_dir)
+    return nullcontext() if idle else account_lock(manifest_dir)
 
 
 def _trash_sources(
@@ -708,24 +708,24 @@ def _file_into(
     dry_run: bool,
     also: Stored | None = None,
 ) -> tuple[dict[str, object], set[str]]:
-    """File ``messages`` into one store, additively. The single-destination step.
+    """File ``messages`` into one account, additively. The single-destination step.
 
     ``messages`` is either the whole folder (single-target ingest) or one
     account's share of it (routed ingest); either way it is whole threads, so the
     filing plan sees every member of every thread it decides on. A message
     `_skip_reason` names is skipped and counted: not filed, and its source file is not
-    trashed. ``also`` is what every store holds, in a routed run (`_place_threads`).
-    Returns the stats and the ids durably in the store (see below).
+    trashed. ``also`` is what every account holds, in a routed run (`_place_threads`).
+    Returns the stats and the ids durably in the account (see below).
     """
     existing = _load_existing(
-        read_index(target.store_dir, target.messages_dir), target.messages_dir
+        read_index(target.manifest_dir, target.messages_dir), target.messages_dir
     )
     skip = {str(m["id"]): _skip_reason(m, existing, target) for m in messages}
     kept = [m for m in messages if skip[str(m["id"])] is None]
     thread_ids = _place_threads(_by_thread(kept, thread_of), existing, also)
     filed = _new_rows(kept, existing, thread_ids, target.labels)
     stats = _filed_stats(target, filed)
-    # Parsed, but already in this store: left byte-for-byte alone. Counted because
+    # Parsed, but already in this account: left byte-for-byte alone. Counted because
     # without it a run that trashed every source file while adding fewer rows than
     # it read reads like loss.
     stats["skipped"] = len(kept) - len(filed.to_write) - len(filed.copies)
@@ -733,10 +733,10 @@ def _file_into(
     stats["excluded"] = skipped["excluded"]
     stats["excluded_lists"] = skipped["excluded_lists"]
     stats["excluded_senders"] = skipped["excluded_senders"]
-    # Durably in this store once the write lands: filed now, or already
+    # Durably in this account once the write lands: filed now, or already
     # archived. These are the messages whose source files may be trashed.
     # A copy whose Subject differs may be a different message under a reused
-    # Message-ID: the store does not hold it, so its source file is kept.
+    # Message-ID: the account does not hold it, so its source file is kept.
     durable = {str(m["id"]) for m in kept} - {
         str(x["id"]) for x in filed.subject_mismatches
     }
@@ -755,7 +755,7 @@ def _filed_stats(target: Target, filed: _Filed) -> dict[str, object]:
         },
         # {messages/ dir -> [.eml filename, ...]}: what this run filed and where.
         "filed": filed.index,
-        # Not filed: their stem is already held (one file per message per store).
+        # Not filed: their stem is already held (one file per message per account).
         "copies": len(filed.copies),
         "subject_mismatches": filed.subject_mismatches,
     }
@@ -765,7 +765,7 @@ def _merge_filed(per_account: list[dict[str, object]]) -> dict[str, list[str]]:
     """One filed-file index (``{dir: [name, ...]}``) across every routed account.
 
     Filenames are per-message unique, so folding same-named dirs from different
-    stores together never drops one, and a caller sees the same ``filed`` shape
+    accounts together never drops one, and a caller sees the same ``filed`` shape
     whichever mode ran.
     """
     filed: dict[str, list[str]] = {}
@@ -779,11 +779,11 @@ def _merge_filed(per_account: list[dict[str, object]]) -> dict[str, list[str]]:
 
 @dataclass(frozen=True)
 class Stored:
-    """What every store holds of a routed run's messages, read once before it files.
+    """What every account holds of a routed run's messages, read once before it files.
 
     ``rows`` is each stored row whose id is a message's id or in its ``refs``, by id
-    (an archived copy first, then the store first in name order); ``held`` the ids
-    among them that are archived; ``holders`` each message's id -> the stores that
+    (an archived copy first, then the account first in name order); ``held`` the ids
+    among them that are archived; ``holders`` each message's id -> the accounts that
     hold it (`_holds`).
     """
 
@@ -793,7 +793,7 @@ class Stored:
 
 
 def _holds(existing: Existing, m: ParsedMessage) -> bool:
-    """Whether a store holds ``m``: its row is archived, or a file with its stem and its
+    """Whether an account holds ``m``: its row is archived, or a file with its stem and its
     Subject is on disk there (another Subject at its stem is a reused Message-ID)."""
     stem = str(m["stem"])
     return str(m["id"]) in existing.held or (
@@ -802,13 +802,13 @@ def _holds(existing: Existing, m: ParsedMessage) -> bool:
 
 
 def _stored(messages: list[ParsedMessage], targets: dict[str, Target]) -> Stored:
-    """What each store in ``targets`` holds of ``messages`` (`Stored`), one store at a time."""
+    """What each account in ``targets`` holds of ``messages`` (`Stored`), one account at a time."""
     out = Stored()
     wanted = {str(m["id"]) for m in messages}.union(*(m["refs"] for m in messages))
     for account in sorted(targets) if messages else ():
         target = targets[account]
         existing = _load_existing(
-            read_index(target.store_dir, target.messages_dir), target.messages_dir
+            read_index(target.manifest_dir, target.messages_dir), target.messages_dir
         )
         for i in wanted & existing.rows.keys():
             archived = i in existing.held
@@ -831,15 +831,15 @@ def _file_shares(
     *,
     dry_run: bool,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], set[str], set[str]]:
-    """File each account's routed threads into its store, each under its lock.
+    """File each account's routed threads into that account, each under its lock.
 
-    A thread takes the thread id of what any store holds of it (``stored``). A member
-    another store holds (``stored.holders``) is not filed again: it is durable where it
+    A thread takes the thread id of what any account holds of it (``stored``). A member
+    another account holds (``stored.holders``) is not filed again: it is durable where it
     is, and nothing archived moves.
 
-    Returns each filed store's stats, each busy store (its account, the lock holder's
-    pid, how many messages were left), the ids now durably in a store, and the ids
-    another store held. A store whose lock another process holds is skipped.
+    Returns each filed account's stats, each busy account (its account, the lock holder's
+    pid, how many messages were left), the ids now durably in an account, and the ids
+    another account held. An account whose lock another process holds is skipped.
     """
     per_account: list[dict[str, object]] = []
     busy: list[dict[str, object]] = []
@@ -857,11 +857,11 @@ def _file_shares(
             continue
         target = targets[account]
         try:
-            with _lock(target.store_dir, idle=dry_run):
+            with _lock(target.manifest_dir, idle=dry_run):
                 got, got_durable = _file_into(
                     target, share, thread_of, dry_run=dry_run, also=stored
                 )
-        except StoreBusy as exc:
+        except AccountBusy as exc:
             busy.append({"account": account, "pid": exc.pid, "messages": len(share)})
             continue
         durable |= got_durable
@@ -878,16 +878,16 @@ def ingest_routed(
     dry_run: bool = False,
     to_trash: bool = False,
 ) -> dict[str, object]:
-    """File a mixed source into whichever store each *thread* belongs to.
+    """File a mixed source into whichever account each *thread* belongs to.
 
     ``src`` is a flat folder of ``.eml`` or a single ``.eml``. ``targets`` is
-    keyed by account and holds only accounts with a real store, so an account that
+    keyed by account and holds only accounts with a data folder, so an account that
     exists solely in the alias map is never a destination. A thread nobody claims
     is left alone: not filed. With ``to_trash``, the source files of every message
-    that is durably in a store are moved to the Trash: what this run filed, and an
-    unrouted message a store already holds (``unrouted_held``); the other unrouted
-    keep theirs. A routed message another store already holds is not filed again
-    (``held_elsewhere``), and its source counts as durable. A store whose lock another
+    that is durably in an account are moved to the Trash: what this run filed, and an
+    unrouted message an account already holds (``unrouted_held``); the other unrouted
+    keep theirs. A routed message another account already holds is not filed again
+    (``held_elsewhere``), and its source counts as durable. An account whose lock another
     process holds is skipped: its threads are not filed, their source files are not
     trashed, and ``busy`` names it with the holder's pid.
     """

@@ -1,9 +1,9 @@
-"""Get .eml for matching messages into the store's staging dir; file nothing.
+"""Get .eml for matching messages into the account's staging dir; file nothing.
 
 fetch only gets mail. Each body lands at its provider's staged name under
-``<store>/staging/`` (`Provider.staged_name`; Gmail's
+``<account>/staging/`` (`Provider.staged_name`; Gmail's
 ``<thread_id>/<msgid>@<INTERNALDATE>.eml``),
-and ``ingest --staged`` is the separate command that files it into the store by
+and ``ingest --staged`` is the separate command that files it into the account by
 `wicket.filing`'s rules (plan rule 6). Staged mail is not in ``report`` or
 ``filter`` until it is filed.
 
@@ -18,12 +18,12 @@ HALT (`wicket.auth.write_halt`). A pass:
 1. Discover (one connection): run the search in each folder; cheap native-id FETCH
    (a message in two folders is one, found in the first);
    drop msgids already **got** (a downloaded or excluded row's, a staged body's,
-   a duplicate's under ``<mail root>/.duplicates/<store>/``); header FETCH (msgid,
+   a duplicate's under ``<mail root>/.duplicates/<account>/``); header FETCH (msgid,
    thrid, date, size, Message-ID, Date) for the rest.
 2. Plan: key each message by ``message.mailbox_key``, so two Gmail messages sharing
    a Message-ID get two rows, and give it its staged path. No thread is dropped: a
    fetch gets anything not excluded. A message the
-   store already holds under another name (ingest filed it: same ``id``, same send
+   account already holds under another name (ingest filed it: same ``id``, same send
    date) is linked, its native msgid written onto that row, and not downloaded
    again. A row the owner marked ``excluded`` is never downloaded.
 3. Retrieve (``threads`` worker connections, one whole month each): body FETCH in
@@ -64,8 +64,8 @@ from wicket.env import DEFAULT_THREADS
 from wicket.exclusions import SenderRule, sender_excluded
 from wicket.log import caught, event
 from wicket.manifest import (
+    AccountIndex,
     Shard,
-    StoreIndex,
     is_held,
     merge_settlement,
     read_index,
@@ -109,8 +109,8 @@ logger = logging.getLogger(__name__)
 class FetchRun:
     """Per-run parameters shared, read-only, by planning and workers.
 
-    ``dest`` is the store's ``messages/`` (reconcile checks ``downloaded`` against
-    it, and a link needs its copy there); ``store_dir`` is its manifest;
+    ``dest`` is the account's ``messages/`` (reconcile checks ``downloaded`` against
+    it, and a link needs its copy there); ``manifest_dir`` is its manifest;
     ``staging_dir`` is where bodies are written; ``duplicates_dir`` holds copies set
     aside, which count as got; ``provider`` is the account's mail provider
     (`wicket.provider`). ``exclude`` is the search keys every pass appends: the
@@ -123,7 +123,7 @@ class FetchRun:
 
     dest: Path
     dry_run: bool
-    store_dir: Path
+    manifest_dir: Path
     staging_dir: Path
     duplicates_dir: Path
     provider: Provider
@@ -135,22 +135,22 @@ class FetchRun:
 # --- Discovery + planning ------------------------------------------------
 
 
-# A row in the store, downloaded or not, with the UTC year of the shard it lives in.
-StoreRow = tuple[Row, int]
+# A row in the account, downloaded or not, with the UTC year of the shard it lives in.
+AccountRow = tuple[Row, int]
 Item = dict[str, object]  # one message `_plan` stages or links: not a manifest row
 
 
-def _store_rows(shards: dict[int, Shard]) -> tuple[set[str], dict[str, StoreRow]]:
-    """Every row in the store, from its shards (the run's `manifest.StoreIndex`).
+def _account_rows(shards: dict[int, Shard]) -> tuple[set[str], dict[str, AccountRow]]:
+    """Every row in the account, from its shards (the run's `manifest.AccountIndex`).
 
     Returns ``(msgids, rows)``: the Gmail msgids fetch must not download (the
     cheap prefilter before any header FETCH) -- every downloaded row's and every
     ``excluded`` row's -- and every row by ``id`` with its shard
     year, from which a message is keyed, linked, and settled in place. A later
-    shard wins an ``id`` seen twice, as in ``manifest.load_store``.
+    shard wins an ``id`` seen twice, as in ``manifest.load_account``.
     """
     msgids: set[str] = set()
-    by_id: dict[str, StoreRow] = {}
+    by_id: dict[str, AccountRow] = {}
     for year, shard in shards.items():
         for id_, row in shard.items():
             if row.get("msgid") and (row.get("downloaded") or row.get("excluded")):
@@ -200,12 +200,12 @@ def _is_hex(text: str) -> bool:
     return bool(text) and all(c in "0123456789abcdef" for c in text)
 
 
-def _got(ctx: FetchRun, shards: dict[int, Shard]) -> tuple[Got, dict[str, StoreRow]]:
-    """What the run must not get again (`Got`), and the store's rows (see `_store_rows`).
+def _got(ctx: FetchRun, shards: dict[int, Shard]) -> tuple[Got, dict[str, AccountRow]]:
+    """What the run must not get again (`Got`), and the account's rows (see `_account_rows`).
 
     Staged mail has no row field (a catalog merge would drop one), so the disk says.
     """
-    msgids, rows = _store_rows(shards)
+    msgids, rows = _account_rows(shards)
     msgids |= _staged_msgids(ctx.staging_dir, ctx.provider)
     return Got(msgids, _duplicate_stems(ctx.duplicates_dir), ctx.provider), rows
 
@@ -221,7 +221,7 @@ def _discover_records(
     """One-connection discovery into raw per-message records.
 
     Returns ``(records, total_matches, unheld_count)``: a record for every match
-    whose msgid the store does not already hold or exclude, and how many such
+    whose msgid the account does not already hold or exclude, and how many such
     matches there were. Every one is header-fetched and none is cut: the sender
     rules read each one's ``From:`` and ``Subject:`` before ``--max`` counts
     (`_pass`). Uses ``conn`` when given (a no-filter run keeps one discovery
@@ -266,16 +266,16 @@ def _discover_records(
 
 def _mailbox_keys(
     records: list[Record],
-    rows: dict[str, StoreRow],
+    rows: dict[str, AccountRow],
     files: dict[str, Path],
     provider: Provider,
 ) -> dict[str, str]:
     """Each record's manifest key, by native msgid (``message.mailbox_key``).
 
     Keyed in the provider's order (Gmail's: its arrival order) against a working copy
-    of the store's rows that each keying updates, so two messages with one
+    of the account's rows that each keying updates, so two messages with one
     Message-ID in one run get two keys, the first to arrive keeping the bare one;
-    ``files`` is the store's message files by stem.
+    ``files`` is the account's message files by stem.
     """
     work: dict[str, Row] = {id_: row for id_, (row, _year) in rows.items()}
     requests = [
@@ -297,14 +297,14 @@ def _mailbox_keys(
 def _plan(
     records: list[Record],
     ctx: FetchRun,
-    rows: dict[str, StoreRow],
+    rows: dict[str, AccountRow],
     files: dict[str, Path],
 ) -> tuple[list[Item], list[Item]]:
     """Key each record and give it its staged path: ``(pending, linked)``.
 
     No thread is dropped (fetch files nothing); only a message keyed to a row the
     owner marked ``excluded`` is left out (`_pass` has already dropped one matching a
-    sender rule). ``rows`` is the store as ``_store_rows`` returns it, and ``files`` its
+    sender rule). ``rows`` is the account as ``_account_rows`` returns it, and ``files`` its
     message files by stem. Each entry carries ``uid`` / ``folder`` / ``month``, its key,
     native ``msgid`` and ``date``, its RFC822.SIZE (``size``, None when unknown), its
     ``path`` under the staging dir, and ``shard_year`` when its key already has a row
@@ -343,7 +343,9 @@ def _plan(
     return pending, linked
 
 
-def _write_links(store_dir: Path, linked: list[Item], shards: dict[int, Shard]) -> None:
+def _write_links(
+    manifest_dir: Path, linked: list[Item], shards: dict[int, Shard]
+) -> None:
     """Record each linked message's native msgid on the row already holding it.
 
     Only ``msgid`` is written, into the held row's own shard (merged from ``shards``,
@@ -356,7 +358,7 @@ def _write_links(store_dir: Path, linked: list[Item], shards: dict[int, Shard]) 
     for year, entries in by_year.items():
         links = {str(e["id"]): Row(msgid=str(e["msgid"])) for e in entries}
         shards[year] = merge_settlement(shards.get(year, {}), links)
-        write_shard(shard_path(store_dir, year), shards[year])
+        write_shard(shard_path(manifest_dir, year), shards[year])
 
 
 # --- Per-month body fetch + write ----------------------------------------
@@ -622,7 +624,7 @@ def _pass(
     conn: imaplib.IMAP4_SSL | None,
     search: Search,
     ctx: FetchRun,
-    index: StoreIndex,
+    index: AccountIndex,
     credentials_path: Path,
     limit: int | None,
 ) -> tuple[dict[str, int], Halted | None]:
@@ -634,7 +636,7 @@ def _pass(
     budget by. ``conn`` is the run's discovery connection, or None to open one for
     this pass. Returns the pass's counts and the HALT it stopped on (None when it ran
     clean). A body written before a HALT stays staged: it is got, and ``ingest --staged``
-    files it. ``index`` is the run's read of the store (`_prepare`).
+    files it. ``index`` is the run's read of the account (`_prepare`).
     """
     counts = _counts()
     done, rows = _got(ctx, index.shards)
@@ -690,7 +692,7 @@ def _pass(
         return counts, None
 
     if linked:
-        _write_links(ctx.store_dir, linked, index.shards)
+        _write_links(ctx.manifest_dir, linked, index.shards)
 
     written: list[Item] = []
     halt: Halted | None = None
@@ -740,17 +742,17 @@ def _result(
 # --- Top-level workers ---------------------------------------------------
 
 
-def _prepare(ctx: FetchRun) -> StoreIndex:
-    """Read the store once and reconcile it against its messages dir (ADR 0002); a dry
+def _prepare(ctx: FetchRun) -> AccountIndex:
+    """Read the account once and reconcile it against its messages dir (ADR 0002); a dry
     run reconciles nothing and writes nothing.
 
     The reconcile ground-truths ``downloaded`` against disk, so the got set and
-    linking see a true store. Once per run: every pass reads the store from the index
+    linking see a true account. Once per run: every pass reads the account from the index
     returned (fetch writes no ``messages/`` file; `_write_links` keeps its shards).
     """
-    index = read_index(ctx.store_dir, ctx.dest)
+    index = read_index(ctx.manifest_dir, ctx.dest)
     if not ctx.dry_run:
-        reconcile(ctx.store_dir, ctx.dest, index)
+        reconcile(ctx.manifest_dir, ctx.dest, index)
     return index
 
 

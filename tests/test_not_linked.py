@@ -21,8 +21,9 @@ ME = "you@gmail.com"
 
 @pytest.fixture(autouse=True)
 def _no_link(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A store for the account, and a ~/.config/wicket that has no folder for it."""
-    (tmp_path / "mail" / ME).mkdir(parents=True)
+    """An account for the account, and a ~/.config/wicket that has no folder for it."""
+    (tmp_path / "mail" / "accounts" / ME).mkdir(parents=True)
+    (tmp_path / "mail" / "mappings").mkdir(exist_ok=True)
     (tmp_path / "wicket").mkdir()
     monkeypatch.setattr(env, "MAIL_ROOT", tmp_path / "mail")
     monkeypatch.setattr(env, "DEFAULT_STATE_DIR", tmp_path / "wicket")

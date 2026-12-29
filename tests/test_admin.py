@@ -94,7 +94,7 @@ def test_a_request_is_answered_only_when_it_passes_every_check(
         origin=origin,
     )
     assert got == status
-    written = (tmp_path / "mail" / "domain-aliases.json").exists()
+    written = (tmp_path / "mail" / "mappings" / "domain-aliases.json").exists()
     assert written == (method == "POST" and status == 200)
     assert status == 200 or "Cron jobs</h2>" not in text
 
@@ -162,7 +162,7 @@ def test_the_home_page_counts_each_account_and_hides_the_api_bookkeeping(
         assert f">{key}<" not in text and f"{key}:" not in text
 
 
-def test_an_empty_store_says_what_is_missing_and_the_command(
+def test_an_empty_account_says_what_is_missing_and_the_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mail_root(tmp_path, monkeypatch, ME)
@@ -236,7 +236,7 @@ def test_a_form_length_is_refused_unless_a_count_within_the_limit(
     got, text = _post_with_length(server, headers)
     assert got == status
     assert status != 400 or "length is not a number" in text
-    assert not (tmp_path / "mail" / "domain-aliases.json").exists()
+    assert not (tmp_path / "mail" / "mappings" / "domain-aliases.json").exists()
 
 
 # One button: its path, its form, the file --apply writes (under the scratch home), a check
@@ -246,7 +246,7 @@ _BUTTONS = [
         (
             "/alias/create/",
             {"primary": "a.com", "item": "b.com c.com"},
-            "mail/domain-aliases.json",
+            "mail/mappings/domain-aliases.json",
             lambda text: json.loads(text) == {"a.com": ["b.com", "c.com"]},
             ("/alias/", "Aliases"),
         ),
@@ -254,11 +254,11 @@ _BUTTONS = [
     ),
     pytest.param(
         (
-            "/store/create/",
-            {"store": "travel", "kind": "from", "value": "x.com"},
-            "mail/domain-routes.json",
+            "/account/routes/create/",
+            {"account": "travel", "kind": "from", "value": "x.com"},
+            "mail/mappings/domain-routes.json",
             lambda text: "x.com" in json.loads(text)["travel"],
-            ("/store/", "Stores"),
+            ("/account/routes/", "Routes"),
         ),
         id="posting_a_route_previews_it",
     ),
@@ -479,7 +479,7 @@ def test_a_switch_click_sets_the_job_and_installs_the_crontab(
     assert status == 404 and "switch = off" in job.read_text(encoding="utf-8")
     form = {"job": "summary", "switch": "on", "token": server.token}
     status, _, text = admin_request(server, "POST", "/cron/toggle/", form=form)
-    assert status == 200 and "Store summaries switched on" in text
+    assert status == 200 and "Account summaries switched on" in text
     assert job.read_text(encoding="utf-8") == "switch = on\nschedule = 40 * * * *\n"
     assert fake_crontab.writes == 1 and "run summary" in fake_crontab.text
 
@@ -551,10 +551,10 @@ _LISTINGS = [
     ),
     pytest.param(
         (
-            web._stores,  # pylint: disable=protected-access
-            {"store": "travel", "domains": ["x.com"], "addresses": [ME]},
+            web._route_rows,  # pylint: disable=protected-access
+            {"account": "travel", "domains": ["x.com"], "addresses": [ME]},
             [["travel", "sender domain", "x.com"], ["travel", "your address", ME]],
-            ("store", ["travel", "travel"]),
+            ("account", ["travel", "travel"]),
         ),
         id="aliases_and_routes_are_one_row_per_item-routes",
     ),
@@ -594,7 +594,7 @@ def _add_row(text: str) -> tuple[int, int, str]:
         ("/alias/", "/alias/create/", ["primary", "item"]),
         ("/exclude/", "/exclude/create/", ["account", "list"]),
         ("/halt/", "/halt/set/", ["account"]),
-        ("/store/", "/store/create/", ["store", "kind", "value"]),
+        ("/account/routes/", "/account/routes/create/", ["account", "kind", "value"]),
     ],
 )
 def test_the_add_row_sits_in_the_tables_own_columns(

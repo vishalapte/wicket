@@ -8,30 +8,30 @@ Each root verb's orchestration is here, beside the one request function per verb
 ``VERBS`` binds: it takes the command line's arguments, calls the orchestration, says
 each refusal as an ``ApiError``, and returns the verb's result type.
 
-report: resolve the account, summarize the store. Read-only: no IMAP, no credentials.
-Each function resolves the account (`env.resolve_account`), locates its manifest store,
-and returns plain data. ``manifest`` is the whole-store read for library consumers.
+report: resolve the account, summarize the account. Read-only: no IMAP, no credentials.
+Each function resolves the account (`env.resolve_account`), locates its manifest,
+and returns plain data. ``manifest`` is the whole-account read for library consumers.
 
 catalog: resolve, seed credentials, sweep. It resolves the account, the per-account
-store and credential paths, seeds credentials (gated on ``interactive``), dispatches into
-`lib.catalog.sweep`, and returns the worker's stats dict with the store dir it wrote. A
-real sweep holds the store's lock (`env.store_lock`) for its whole run; a dry run writes
+account and credential paths, seeds credentials (gated on ``interactive``), dispatches into
+`lib.catalog.sweep`, and returns the worker's stats dict with the account dir it wrote. A
+real sweep holds the account's lock (`env.account_lock`) for its whole run; a dry run writes
 nothing and takes none.
 
-fetch: resolve, build the search, seed, download. fetch only gets mail into the store's
+fetch: resolve, build the search, seed, download. fetch only gets mail into the account's
 staging dir; ``ingest --staged`` files it. It resolves the account and its per-account
-messages/staging/store/credential paths, turns the one filter given (``domains``,
+messages/staging/account/credential paths, turns the one filter given (``domains``,
 ``query``, ``last`` or ``years``) into the provider's search, seeds credentials (gated on
 ``interactive``), and dispatches into `lib.fetch.download` (a filter: one pass) or
 `lib.fetch.download_years` (no filter: every year until throttled). A real run holds the
-store's lock (`env.store_lock`) and appends counts and years, never subjects, addresses
+account's lock (`env.account_lock`) and appends counts and years, never subjects, addresses
 or paths, to the account's log (`log.append_log`: ``log/<account>.log`` under
 ``$XDG_STATE_HOME/wicket``), as events (``fetch.start``, ``fetch.year``, ``fetch.end``).
 The read-side helper `filter` (no IMAP, no credentials) lives here too.
 
 filter: the stored messages a search matches (`search.build_tree` from ``--query`` and the
-field flags, `search.held` per store), newest first, through the worker `lib.filter`.
-Read-only: no IMAP, no credentials; every store unless ``--mail-account`` names some.
+field flags, `search.held` per account), newest first, through the worker `lib.filter`.
+Read-only: no IMAP, no credentials; every account unless ``--mail-account`` names some.
 
 resolve: each Message-ID's normalized form and stored file, by `wicket.lookup`'s rule (the
 one ``wicket pin`` uses), through the worker `lib.resolve`. Read-only: no IMAP, no
@@ -40,15 +40,15 @@ credentials.
 ingest: resolve paths, dispatch to the worker. Read-only on any mailbox: ingest reads
 ``.eml`` already on disk and files them additively into the manifest + messages/, so there
 is no IMAP and no credentials to seed (like `report`). Three modes. ``--staged`` files
-what ``fetch`` got into one account's ``staging/``: one store, no routing, no account
+what ``fetch`` got into one account's ``staging/``: one account, no routing, no account
 check, because a mailbox's own mail belongs to that mailbox. A local export (``--src``)
 has two, and the default is the safe one:
 
 - **Routed** (no account named): each *thread* goes to the account it was
-  addressed to, resolved through the account-alias map and the stores that
+  addressed to, resolved through the account-alias map and the accounts that
   actually exist. Mail nobody claims is left alone. This is the mode that makes a
   mixed folder safe, because no single wrong destination exists to choose.
-- **Single-target** (an explicit account): everything lands in that one store. The
+- **Single-target** (an explicit account): everything lands in that one account. The
   owner named it, so the folder's recipients are not consulted.
 
 A run that files appends ``ingest.end`` to each account it filed to (`log.append_log`).
@@ -90,30 +90,31 @@ from wicket.domains import (
 from wicket.env import (
     CREDENTIALS_FILENAME,
     DEFAULT_THREADS,
+    AccountBusy,
     NotLinked,
-    StoreBusy,
     account_folders,
+    account_lock,
     account_of,
     known_accounts,
     load_account_aliases,
     normalize_account,
     require_mail_root,
     resolve_account,
+    resolve_account_dir,
     resolve_cronjobs_dir,
     resolve_duplicates_dir,
+    resolve_manifest_dir,
     resolve_messages_dir,
     resolve_provider_dir,
     resolve_staging_dir,
     resolve_state_dir,
-    resolve_store_dir,
     resolve_summary_path,
-    store_lock,
 )
 from wicket.errors import ApiError, refusals, refused, refusing
 from wicket.exclusions import account_excluded
 from wicket.filing import AccountFor, build_domain_query
 from wicket.log import event, set_process_account
-from wicket.manifest import load_store
+from wicket.manifest import load_account
 from wicket.provider import (
     PROVIDERS,
     Provider,
@@ -153,7 +154,7 @@ from .lib.resolve import resolve as resolve_ids
 from .lib.results import (
     AccountsView,
     AccountYears,
-    BucketStore,
+    BucketAccount,
     BucketView,
     ByYearView,
     CatalogRoot,
@@ -213,14 +214,16 @@ def report(account: str | None = None) -> dict[str, int]:
     raises ``ValueError``, as it does for fetch.
     """
     resolved = resolve_account(account)
-    return report_lib.summary(resolve_store_dir(resolved), account_excluded(resolved))
+    return report_lib.summary(
+        resolve_manifest_dir(resolved), account_excluded(resolved)
+    )
 
 
 def sender_counts(account: str | None = None) -> list[tuple[str, int]]:
     """``(sender, count)`` for every From address, descending by count."""
     resolved = resolve_account(account)
     return report_lib.sender_counts(
-        resolve_store_dir(resolved), account_excluded(resolved)
+        resolve_manifest_dir(resolved), account_excluded(resolved)
     )
 
 
@@ -228,17 +231,17 @@ def all_addresses(account: str | None = None) -> list[str]:
     """Every distinct address seen in From or To, sorted."""
     resolved = resolve_account(account)
     return report_lib.all_addresses(
-        resolve_store_dir(resolved), account_excluded(resolved)
+        resolve_manifest_dir(resolved), account_excluded(resolved)
     )
 
 
 def manifest(account: str | None = None) -> dict[str, Row]:
     """The whole manifest for ``account`` (default: the only account folder)."""
-    return load_store(resolve_store_dir(resolve_account(account)))
+    return load_account(resolve_manifest_dir(resolve_account(account)))
 
 
 def bucket_rows(name: str) -> dict[str, list[tuple[str, Row]]]:
-    """Every message any store holds that ``name`` claims, keyed by store.
+    """Every message any account holds that ``name`` claims, keyed by account.
 
     Reads across *all* accounts, not one: a bucket is a topical view over mail
     that physically lives wherever its mailbox put it (`domains.load_domain_routes`
@@ -249,7 +252,11 @@ def bucket_rows(name: str) -> dict[str, list[tuple[str, Row]]]:
     found: dict[str, list[tuple[str, Row]]] = {}
     for account in sorted(known_accounts()):
         rows = report_lib.bucket_rows(
-            resolve_store_dir(account), name, routes, aliases, account_excluded(account)
+            resolve_manifest_dir(account),
+            name,
+            routes,
+            aliases,
+            account_excluded(account),
         )
         if rows:
             found[account] = rows
@@ -260,7 +267,7 @@ def _spans(options: CatalogOptions) -> list[Span] | None:
     """What to sweep: one span per year of ``options.years``; ``None`` for
     ``options.full``, letting `lib.sweep` derive every year from the oldest message;
     else one window from the first day of ``options.last`` (``DEFAULT_LAST`` when none
-    is given, an empty store too) through today, in UTC (`provider.last_start`).
+    is given, an empty account too) through today, in UTC (`provider.last_start`).
     """
     if options.years is not None:
         return [year_span(year) for year in options.years]
@@ -283,31 +290,31 @@ def catalog(
     """Sweep ``account``'s mailbox headers into the year-sharded manifest.
 
     ``options`` (a `CatalogOptions`) carries the run knobs. Resolves the account
-    (`env.resolve_account`), the manifest store (``options.store_dir``
-    override else ``<mail-root>/<account>/manifest``), and the credential file
+    (`env.resolve_account`), the manifest (``options.manifest_dir``
+    override else ``<mail-root>/accounts/<account>/manifest``), and the credential file
     (``<state-dir>/accounts/<account>/imap.json``). Seeds credentials in this thread
     (the workers never prompt). Sweeps what `_spans` says: the last ``options.last``
     (``DEFAULT_LAST`` by default), the explicit ``options.years``, or every year under
     ``options.full``; marks rows gone only under ``options.delete``. Returns
-    `lib.sweep`'s stats dict, and ``store_dir``, the manifest store it swept into.
+    `lib.sweep`'s stats dict, and ``manifest_dir``, the manifest it swept into.
     ``interactive=False`` is the default: a missing credential raises `AuthError`
     instead of blocking on a prompt. Raises `Halted` when a HALT is in force or the
-    sweep wrote one, and `env.StoreBusy` when another process holds the store's lock.
-    ``options.mailbox`` without ``options.store_dir`` raises ``ValueError`` before any
+    sweep wrote one, and `env.AccountBusy` when another process holds the account's lock.
+    ``options.mailbox`` without ``options.manifest_dir`` raises ``ValueError`` before any
     credential or IMAP: a sweep proves deleted only what its mailbox lacks, so one
     mailbox swept into the account's own manifest would mark the rest of each year
     deleted.
     """
     opts = options if options is not None else CatalogOptions()
     resolved = _resolve(account)
-    if opts.mailbox is not None and opts.store_dir is None:
+    if opts.mailbox is not None and opts.manifest_dir is None:
         raise ValueError(
-            "catalog --mailbox needs --store-dir: one mailbox swept into the "
+            "catalog --mailbox needs --manifest-dir: one mailbox swept into the "
             "account's own manifest would mark the rest of each year deleted"
         )
-    store = opts.store_dir
-    if store is None:
-        store = resolve_store_dir(resolved)
+    manifest_dir = opts.manifest_dir
+    if manifest_dir is None:
+        manifest_dir = resolve_manifest_dir(resolved)
     credentials_path = (
         resolve_state_dir(resolved, opts.state_dir) / CREDENTIALS_FILENAME
     )
@@ -321,21 +328,22 @@ def catalog(
 
     def run() -> dict[str, object]:
         stats = sweep(
-            store_dir=store,
+            manifest_dir=manifest_dir,
             credentials_path=credentials_path,
             mailbox=opts.mailbox,
             spans=_spans(opts),
             dry_run=opts.dry_run,
             delete=opts.delete,
             threads=opts.threads,
-            messages_dir=store.parent / "messages",  # the store's own message files
+            messages_dir=manifest_dir.parent
+            / "messages",  # the account's own message files
             provider=provider,
         )
-        return {**stats, "store_dir": str(store)}
+        return {**stats, "manifest_dir": str(manifest_dir)}
 
     if opts.dry_run:
         return run()
-    with store_lock(store):
+    with account_lock(manifest_dir):
         return run()
 
 
@@ -381,23 +389,23 @@ def fetch(
     options: FetchOptions,
     interactive: bool = False,
 ) -> dict[str, object]:
-    """Get ``.eml`` for matching messages into the store's staging dir.
+    """Get ``.eml`` for matching messages into the account's staging dir.
 
     ``options`` (a `FetchOptions`) carries the filter and paths; at most one of its
     ``domains`` / ``query`` is set, and neither means every year until throttled.
-    Resolves the account and its per-account messages dir (``<mail-root>/<account>/
-    messages``, which reconcile checks), staging dir (``<mail-root>/<account>/
+    Resolves the account and its per-account messages dir (``<mail-root>/accounts/<account>/
+    messages``, which reconcile checks), staging dir (``<mail-root>/accounts/<account>/
     staging``, where bodies go), duplicates dir (``<mail-root>/.duplicates/
-    <account>``, counted as got), store, and credential file
+    <account>``, counted as got), account, and credential file
     (``<state-dir>/accounts/<account>/imap.json``). Loads the
-    subdomain-fold map (``<mail-root>/domain-aliases.json`` by default — ONE home,
+    subdomain-fold map (``<mail-root>/mappings/domain-aliases.json`` by default — ONE home,
     shared with `ingest`, and not per-account: a fold is a fact about a domain, not
     about a mailbox, and a *bucket* has no state dir to put it in), seeds
     credentials, then runs
     `lib.download` or `lib.download_years` and returns its stats dict, which
     carries ``halted`` (and the HALT's ``halt`` line and ``halt_file``) when a
-    throttle stopped it. Raises `env.StoreBusy` when another process holds the
-    store's lock; a dry run takes no lock and writes no account log (its events reach
+    throttle stopped it. Raises `env.AccountBusy` when another process holds the
+    account's lock; a dry run takes no lock and writes no account log (its events reach
     ``wicket.log`` alone).
     """
     resolved = _resolve(account)
@@ -412,11 +420,11 @@ def fetch(
     for list_id in sorted(excluded.lists):
         exclude += provider.exclude_list(list_id)
 
-    store = resolve_store_dir(resolved)
+    manifest_dir = resolve_manifest_dir(resolved)
     ctx = FetchRun(
         dest=resolve_messages_dir(resolved),
         dry_run=options.dry_run,
-        store_dir=store,
+        manifest_dir=manifest_dir,
         staging_dir=resolve_staging_dir(resolved),
         duplicates_dir=resolve_duplicates_dir(resolved),
         provider=provider,
@@ -426,7 +434,7 @@ def fetch(
     )
     log = run_log(resolved, options.dry_run)
     lock: AbstractContextManager[None] = (
-        nullcontext() if options.dry_run else store_lock(store)
+        nullcontext() if options.dry_run else account_lock(manifest_dir)
     )
     with lock:
         if search is None:
@@ -458,31 +466,31 @@ def filter(  # pylint: disable=redefined-builtin
     account: str | None = None, query: str | None = None
 ) -> QuerySet:
     """Yield ``(row, eml_path)`` for every stored message (`search.held`) that matches
-    ``query`` (docs/SEARCH.md; every message when None), store by store: the store
-    ``account`` names, else every store. Read-only. A refused query raises
+    ``query`` (docs/SEARCH.md; every message when None), account by account: the account
+    ``account`` names, else every account. Read-only. A refused query raises
     `search.BadQuery`, and a malformed map ``ValueError``, both ``ValueError``s."""
     aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
     tree = None if query is None else parse_query(query, aliases)
-    for store in _stores([account] if account else []):
-        yield from held(store, tree)
+    for name in _accounts([account] if account else []):
+        yield from held(name, tree)
 
 
-def _stores(accounts: Sequence[str]) -> list[str]:
-    """The stores ``accounts`` name, each resolved once; every store when none is named."""
+def _accounts(accounts: Sequence[str]) -> list[str]:
+    """The accounts ``accounts`` name, each resolved once; every account when none is named."""
     if not accounts:
         return sorted(known_accounts())
     return list(dict.fromkeys(resolve_account(account) for account in accounts))
 
 
 def _resolver() -> tuple[AccountFor, set[str]]:
-    """Bind `env.account_of` to the alias map and the stores that exist."""
+    """Bind `env.account_of` to the alias map and the accounts that exist."""
     aliases = load_account_aliases()
     accounts = known_accounts()
     return (lambda address: account_of(address, aliases, accounts)), accounts
 
 
 def _router(accounts: set[str]) -> AccountFor:
-    """Bind `domains.route_of` to the counterparty map, filtered to real stores.
+    """Bind `domains.route_of` to the counterparty map, filtered to real accounts.
 
     The domain is folded by ``domain-aliases.json`` first, as `bucket_rows` folds it. A
     route to a bucket you never created resolves to nothing, so the thread stays
@@ -500,7 +508,7 @@ def _router(accounts: set[str]) -> AccountFor:
 
 def _target(account: str, options: IngestOptions) -> Target:
     return Target(
-        store_dir=resolve_store_dir(account),
+        manifest_dir=resolve_manifest_dir(account),
         messages_dir=resolve_messages_dir(account),
         account=account,
         labels=list(options.tags) or None,
@@ -512,7 +520,7 @@ def ingest(account: str | None = None, *, options: IngestOptions) -> dict[str, o
     """File the new ``.eml`` under ``options.src`` (routed or into one account), or staged.
 
     With ``options.staged``, ``account`` resolves as every verb resolves it
-    (`env.resolve_account`) and that one store's staged mail is filed. A run that is no
+    (`env.resolve_account`) and that one account's staged mail is filed. A run that is no
     dry run appends ``ingest.end`` to the log of each account it filed to; a dry run
     logs the same events to ``wicket.log`` alone, with ``dry_run=true`` (`ingest_end`).
     """
@@ -570,7 +578,7 @@ def _refused(exc: Exception) -> ApiError:
         return refused(exc, f"auth error: {exc}")
     if isinstance(exc, imaplib.IMAP4.error):
         return ApiError(f"IMAP error: {exc}", "imap")
-    return refused(exc)  # a bad request, or a store another process holds
+    return refused(exc)  # a bad request, or an account another process holds
 
 
 def _parse_years(raw: str) -> list[int]:
@@ -602,7 +610,7 @@ def catalog_root(  # pylint: disable=too-many-arguments
     last: str | None = None,
     delete: bool = False,
     mailbox: str | None = None,
-    store_dir: Path | None = None,
+    manifest_dir: Path | None = None,
     state_dir: Path | None = None,
     threads: int = DEFAULT_THREADS,
     interactive: bool = False,
@@ -622,7 +630,7 @@ def catalog_root(  # pylint: disable=too-many-arguments
         raise ApiError(f"bad --years: {swept[-1]} is after the current UTC year, {now}")
     try:
         options = CatalogOptions(
-            store_dir=store_dir.expanduser() if store_dir else None,
+            manifest_dir=manifest_dir.expanduser() if manifest_dir else None,
             state_dir=state_dir,
             mailbox=mailbox,
             years=swept,
@@ -635,7 +643,7 @@ def catalog_root(  # pylint: disable=too-many-arguments
         stats = catalog(mail_account, options=options, interactive=interactive)
     except NotLinked:
         return {"object": "catalog_run", "account_linked": False, "dry_run": dry_run}
-    except (ValueError, StoreBusy, AuthError, imaplib.IMAP4.error) as exc:
+    except (ValueError, AccountBusy, AuthError, imaplib.IMAP4.error) as exc:
         raise _refused(exc) from exc
     log_catalog(stats, dry_run)
     # In the type's key order, so the JSON prints its keys as the type declares them.
@@ -653,11 +661,11 @@ def catalog_root(  # pylint: disable=too-many-arguments
 
 
 def _bucket_view(name: str) -> BucketView:
-    """Per store: how many messages the bucket claims, how many are held, by domain."""
-    stores: list[BucketStore] = []
+    """Per account: how many messages the bucket claims, how many are held, by domain."""
+    accounts: list[BucketAccount] = []
     for account, rows in bucket_rows(name).items():
         by_domain = Counter(domain for domain, _ in rows)
-        stores.append(
+        accounts.append(
             {
                 "account": account,
                 "messages": len(rows),
@@ -670,8 +678,8 @@ def _bucket_view(name: str) -> BucketView:
         )
     return {
         "name": name,
-        "stores": stores,
-        "total": sum(store["messages"] for store in stores),
+        "accounts": accounts,
+        "total": sum(account["messages"] for account in accounts),
     }
 
 
@@ -682,7 +690,7 @@ def _by_year_view() -> ByYearView:
     years: set[int] = set()
     for folder in account_folders():
         counts = report_lib.by_year(
-            resolve_store_dir(folder.name), account_excluded(folder.name)
+            resolve_manifest_dir(folder.name), account_excluded(folder.name)
         )
         years.update(counts)
         rows.append(
@@ -745,17 +753,17 @@ def report_root(
     subjects: bool = False,
 ) -> ReportRoot:
     """Read-only reports over the manifest: a summary, senders, addresses, a bucket's
-    view, every account by year, each kept file with its row's subject (the store
-    ``mail_account`` names, else every store), or, with no view and no
+    view, every account by year, each kept file with its row's subject (the account
+    ``mail_account`` names, else every account), or, with no view and no
     ``mail_account``, every account's counts. ``bucket`` and ``by_year`` cover every
-    store, so each refuses a ``mail_account``. Every view refuses when the mail root
+    account, so each refuses a ``mail_account``. Every view refuses when the mail root
     is absent (a locked vault), so none reads it as empty."""
     _named(mail_account)
     with refusing():
         if mail_account is not None and (by_year or bucket):
             view = "--by-year" if by_year else "--bucket"
             raise ValueError(
-                f"{view} reports every store, so it takes no --mail-account"
+                f"{view} reports every account, so it takes no --mail-account"
             )
         require_mail_root()
         if by_year:
@@ -767,11 +775,11 @@ def report_root(
                 "bucket": _bucket_view(bucket),
             }
         if subjects:
-            stores = _stores([mail_account] if mail_account else [])
+            accounts = _accounts([mail_account] if mail_account else [])
             return {
                 "object": "report",
                 "view": "subjects",
-                "subjects": message_rows(stores, None),
+                "subjects": message_rows(accounts, None),
             }
         if senders:
             return {
@@ -795,11 +803,11 @@ def report_root(
                 "accounts": _accounts_view(),
             }
         counts = report(mail_account)
-        store_dir = resolve_store_dir(_resolve(mail_account))
+        manifest_dir = resolve_manifest_dir(_resolve(mail_account))
     return {
         "object": "report",
         "view": "summary",
-        "store_dir": str(store_dir),
+        "manifest_dir": str(manifest_dir),
         "counts": cast(ReportCounts, counts),
     }
 
@@ -818,7 +826,7 @@ def fetch_root(  # pylint: disable=too-many-arguments
     interactive: bool = False,
     dry_run: bool = False,
 ) -> FetchRoot:
-    """Get .eml for matching messages into the store's staging dir, filing nothing;
+    """Get .eml for matching messages into the account's staging dir, filing nothing;
     with no filter, every message not yet got, until Gmail throttles.
 
     A run that halts partway is refused: the ``ApiError`` says what it did, then the
@@ -849,7 +857,7 @@ def fetch_root(  # pylint: disable=too-many-arguments
         stats = fetch(mail_account, options=options, interactive=interactive)
     except NotLinked:
         return {"object": "fetch_run", "account_linked": False, "dry_run": dry_run}
-    except (ValueError, StoreBusy, AuthError, imaplib.IMAP4.error) as exc:
+    except (ValueError, AccountBusy, AuthError, imaplib.IMAP4.error) as exc:
         raise _refused(exc) from exc
     result = cast(
         FetchRoot,
@@ -879,7 +887,7 @@ def fetch_root(  # pylint: disable=too-many-arguments
 
 
 def _ingest_stats(stats: dict[str, object]) -> dict[str, object]:
-    """An ingest run's stats as JSON: year keys as strings, in each store's stats too."""
+    """An ingest run's stats as JSON: year keys as strings, in each account's stats too."""
     out = dict(stats)
     if "added_by_year" in out:
         years = cast(dict[int, int], out["added_by_year"])
@@ -903,9 +911,9 @@ def ingest_root(  # pylint: disable=too-many-arguments
     """Additively file what fetch staged, or a local .eml folder, into the manifest and
     messages/.
 
-    A routed run that skips a store another process holds is refused: the ``ApiError``
-    says what it filed, then each busy store; each busy store is logged
-    (``ingest.busy``, under that store's account). A run that skips a file it cannot read,
+    A routed run that skips an account another process holds is refused: the ``ApiError``
+    says what it filed, then each busy account; each busy account is logged
+    (``ingest.busy``, under that account). A run that skips a file it cannot read,
     ``--src`` or ``--staged``, is refused the same way, once the rest is filed: the
     summary names each file, and each is logged (``ingest.file``). A run that skips both
     is ``busy``. Every warning's event is logged here (`log_ingest`), never by the
@@ -918,7 +926,7 @@ def ingest_root(  # pylint: disable=too-many-arguments
         mode = "routed"
     else:
         mode = "single"
-    with refusing(ValueError, FileNotFoundError, StoreBusy):
+    with refusing(ValueError, FileNotFoundError, AccountBusy):
         options = IngestOptions(
             src=src.expanduser() if src else None,
             staged=staged,
@@ -939,14 +947,14 @@ def ingest_root(  # pylint: disable=too-many-arguments
     )
     log_ingest(result)
     if result.get("busy"):
-        for store in result["busy"]:
+        for busy in result["busy"]:
             logger.warning(
                 "",
                 extra=event(
                     "ingest.busy",
-                    account=store["account"],
-                    lock_pid=store["pid"] or None,
-                    left=store["messages"],
+                    account=busy["account"],
+                    lock_pid=busy["pid"] or None,
+                    left=busy["messages"],
                 ),
             )
         raise ApiError(
@@ -961,7 +969,7 @@ def ingest_root(  # pylint: disable=too-many-arguments
 @refusals
 def resolve_root(ids: list[str]) -> ResolveRoot:
     """Each Message-ID's normalized form and its stored file, or none (`lookup.resolve`:
-    every store, the bare row first, then copies). Read-only: no IMAP, no credentials.
+    every account, the bare row first, then copies). Read-only: no IMAP, no credentials.
     Refuses when the mail root is absent (a locked vault)."""
     with refusing():
         rows = resolve_ids(ids)
@@ -981,9 +989,9 @@ def filter_root(  # pylint: disable=too-many-arguments
     attachment: list[str | None] | None = None,
 ) -> FilterRoot:
     """The stored messages the one tree of ``query`` and the field flags matches
-    (`search.build_tree`), newest first, in each store ``mail_account`` names, else every
-    store. Read-only. Refuses a refused query, an empty value, no search, an account with
-    no store, and an absent mail root (a locked vault)."""
+    (`search.build_tree`), newest first, in each account ``mail_account`` names, else every
+    account. Read-only. Refuses a refused query, an empty value, no search, an account with
+    no account, and an absent mail root (a locked vault)."""
     for named in mail_account or []:
         _named(named)
     with refusing():
@@ -994,7 +1002,7 @@ def filter_root(  # pylint: disable=too-many-arguments
         }
         aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
         tree = build_tree(query, fields, aliases)
-        found = newest_first(message_rows(_stores(mail_account or []), tree))
+        found = newest_first(message_rows(_accounts(mail_account or []), tree))
     return {"object": "list", "data": found, "has_more": False}
 
 
@@ -1017,11 +1025,11 @@ def init_root(  # pylint: disable=too-many-locals
     """Set one account up end to end; written only with ``apply``. Makes the provider folder
     ``~/.config/<provider>/<account>/`` (``0700``), links the account's ``imap.json`` to it
     (`account create`'s rule), asks for the login and app password when that file is absent
-    (`auth.load_credentials`, saved ``0600``), makes the store ``<mail root>/<account>``
+    (`auth.load_credentials`, saved ``0600``), makes the account ``<mail root>/accounts/<account>``
     only on a yes to ``confirm``'s question, writes each cron job's file in
     ``~/.config/wicket/cronjobs/`` that does not exist from `cron_jobs.DEFAULTS` (an
     existing one is never changed), and writes wicket's crontab block (`cron install`).
-    ``confirm`` is None with no terminal: then a missing password is refused and no store is
+    ``confirm`` is None with no terminal: then a missing password is refused and no account is
     made. A dry run writes and asks nothing. Refuses an unknown provider, an
     account name that is not one canonical folder name, a link to another folder, and an
     absent mail root (a locked vault), before anything is written."""
@@ -1029,7 +1037,7 @@ def init_root(  # pylint: disable=too-many-locals
     if provider not in names:
         raise ApiError(f"provider {provider!r} is not one of {', '.join(names)}")
     with refusing():
-        mail_root = require_mail_root()
+        require_mail_root()
     name = checked_name(account)
     set_process_account(name)
     folder = resolve_provider_dir(provider, name)
@@ -1049,7 +1057,7 @@ def init_root(  # pylint: disable=too-many-locals
         with refusing(AuthError, ValueError):
             load_credentials(link, interactive=confirm is not None)
         steps.append(init_lib.step("credentials", secret, "made"))
-    steps.append(init_lib.make_store(mail_root / name, apply, confirm))
+    steps.append(init_lib.make_account_dir(resolve_account_dir(name), apply, confirm))
     cronjobs = resolve_cronjobs_dir()
     job_steps = init_lib.write_job_files(cronjobs, cron_jobs.DEFAULTS, apply)
     steps += job_steps

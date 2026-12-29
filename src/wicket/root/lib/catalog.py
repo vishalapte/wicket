@@ -8,7 +8,7 @@ Fastmail the folders holding it), and the ``From:``, ``To:``, ``Subject:``,
 attachment names its ``BODYSTRUCTURE`` declares — never bodies — and write one JSON Lines
 row per message, sharded by INTERNALDATE year (UTC):
 
-    <store>/manifest/<YYYY>.jsonl
+    <account>/manifest/<YYYY>.jsonl
 
 Row shape (one JSON object per line, ADR 0002 unified schema)::
 
@@ -29,7 +29,7 @@ the provider-neutral key (normalized Message-ID, else ``gmail:<msgid>``)
 shared with the filed rows so the two join; a second Gmail message
 with the same Message-ID is keyed ``<key>|gmail:<msgid>`` (``message.mailbox_key``).
 The workers only observe: the main thread keys every observation against the
-whole store, then merges each into the year shard its row already lives in. These are the
+whole account, then merges each into the year shard its row already lives in. These are the
 observation-owned fields; the same row carries filing's settlement (``downloaded``,
 ``stem``) and the owner's ``excluded``, which `manifest.merge_catalog` carries over when
 a sweep replaces the row's observation. Each shard is replaced atomically (tmp + rename,
@@ -467,7 +467,7 @@ def _years(spans: Iterable[Span]) -> set[int]:
 
 def _merge_observed(  # pylint: disable=too-many-arguments,too-many-locals
     *,
-    store_dir: Path,
+    manifest_dir: Path,
     messages_dir: Path | None,
     observed: list[dict[str, object]],
     searched: list[Span],
@@ -476,7 +476,7 @@ def _merge_observed(  # pylint: disable=too-many-arguments,too-many-locals
     dry_run: bool,
     provider: Provider,
 ) -> tuple[int, Diff]:
-    """Key every observed row against the whole store, then merge and write.
+    """Key every observed row against the whole account, then merge and write.
 
     Rows are keyed in the provider's order with ``mailbox_key``, so a message already
     recorded keeps its row and a second message sharing its Message-ID gets its
@@ -488,7 +488,7 @@ def _merge_observed(  # pylint: disable=too-many-arguments,too-many-locals
     untouched. Returns how many shards were merged, and the ids of the rows that are
     new, changed and gone (`Diff`), which a dry run lists without writing.
     """
-    prior: dict[int, Shard] = read_shards(store_dir)
+    prior: dict[int, Shard] = read_shards(manifest_dir)
     rows: dict[str, Row] = {}
     year_of: dict[str, int] = {}
     for year in sorted(prior):  # a later shard wins an id seen twice
@@ -551,7 +551,7 @@ def _merge_observed(  # pylint: disable=too-many-arguments,too-many-locals
             )
             continue
         merged = merge_catalog(before, seen, proven=proves if delete else None)
-        write_shard(shard_path(store_dir, year), merged)
+        write_shard(shard_path(manifest_dir, year), merged)
         logger.info(
             "[catalog] %s: %s observed, %s in shard",
             year,
@@ -575,7 +575,7 @@ def _merge_observed(  # pylint: disable=too-many-arguments,too-many-locals
 
 def sweep(  # pylint: disable=too-many-arguments,too-many-locals
     *,
-    store_dir: Path,
+    manifest_dir: Path,
     credentials_path: Path,
     mailbox: str | None,
     spans: list[Span] | None,
@@ -683,7 +683,7 @@ def sweep(  # pylint: disable=too-many-arguments,too-many-locals
             if not stats["parse_skips"]:  # an unparsed reply proves no absence
                 proven.append(futures[future])
     shards, diff = _merge_observed(
-        store_dir=store_dir,
+        manifest_dir=manifest_dir,
         messages_dir=messages_dir,
         observed=observed,
         searched=targets,

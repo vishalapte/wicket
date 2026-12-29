@@ -20,11 +20,16 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 # Secrets live OUTSIDE the repo (never committed, never on the command line).
-# One folder per account, ``accounts/<account>/``, holding ``imap.json``: a link to the
-# provider's file (``~/.config/<gmail|fastmail>/<login>/imap.json``), made by hand with ``ln -s``
-# or by a noun. The one home of an account.
+# An account has two folders, each named ``accounts/<account>/``: its config,
+# ``~/.config/wicket/accounts/<account>/``, holding ``imap.json`` (a link to the provider's
+# file, ``~/.config/<gmail|fastmail>/<login>/imap.json``), and its data,
+# ``<mail-root>/accounts/<account>/``. A bucket has the data folder only. Both are made by
+# ``wicket account create`` (or by hand, ``mkdir`` and ``ln -s``).
 DEFAULT_STATE_DIR = Path.home() / ".config" / "wicket"
 ACCOUNTS_DIRNAME = "accounts"
+
+# The folder under the mail root that holds the owner-authored maps (`map_path`).
+MAPPINGS_DIRNAME = "mappings"
 
 # Single secret file for IMAP credentials (email + 16-char app password).
 CREDENTIALS_FILENAME = "imap.json"
@@ -32,11 +37,11 @@ CREDENTIALS_FILENAME = "imap.json"
 # Owner-authored map of the addresses you receive at to the destination each one
 # belongs to. It lives at the MAIL_ROOT level, not under the per-account state
 # dir: the map is consulted to *decide* the account, so it cannot itself be
-# account-scoped. An alias never creates a store; it resolves to a primary that
+# account-scoped. An alias never creates an account; it resolves to a primary that
 # must already have one, so a typo cannot mint a directory.
 #
-# **The file records only the exceptions.** An address that already names a store
-# (you@work.com -> the you@work.com store) maps to itself implicitly
+# **The file records only the exceptions.** An address that already names an account
+# (you@work.com -> the you@work.com account) maps to itself implicitly
 # and must not be listed. What earns an entry is mail that arrives somewhere its
 # own address does not explain: a burner you handed to one vendor, a catch-all
 # subdomain, a topical bucket that is not a mailbox at all.
@@ -45,18 +50,19 @@ CREDENTIALS_FILENAME = "imap.json"
 #    "shopping": ["*@shopping.example.com"]}
 #
 # A primary is therefore either an account address OR a bucket name, and a bucket
-# is a destination only once you `mkdir` its store: wicket never creates one.
+# is a destination only once its data folder exists: no verb but `wicket account create`
+# makes one.
 ACCOUNT_ALIASES_FILENAME = "account-aliases.json"
 
 # Overrides ACCOUNT_ALIASES_FILENAME's location entirely (a full path, not just a
 # name) — the same escape hatch $WICKET_DATA_DIR gives the mail tree itself, for
 # an owner who wants this one map to live somewhere else (a second vault, a
 # dotfiles repo). Checked by `account_aliases_path`; unset means the default
-# `<mail-root>/account-aliases.json`.
+# `<mail-root>/mappings/account-aliases.json`.
 ACCOUNT_ALIASES_ENV_VAR = "WICKET_ACCOUNT_ALIASES"
 
 # The counterparty map, and the mirror image of the one above: it lists domains
-# that are NOT you, and the store their mail belongs in ("ikea.com" -> shopping).
+# that are NOT you, and the account their mail belongs in ("ikea.com" -> shopping).
 # Loaded by `wicket.domains` (the domain rules live there); named here so both
 # owner-authored files have one home. Keeping the two apart is load bearing: a
 # counterparty listed as an alias would make the filing rule think it is *you*.
@@ -120,8 +126,8 @@ ALIASES_FILENAME = "domain-aliases.json"
 # is a hard error.
 ACCOUNT_ENV_VAR = "WICKET_ACCOUNT"
 
-# One per-account mail root holding both the year-sharded manifest store and the
-# message files (ADR 0002): $WICKET_DATA_DIR/<account>/{manifest,messages,staging}/.
+# One folder per account under the mail root, holding both the year-sharded manifest and
+# the message files (ADR 0002): $WICKET_DATA_DIR/accounts/<account>/{manifest,messages,staging}/.
 # Provider-neutral (credentials live separately under ~/.config/<provider>/).
 #
 # The PHYSICAL location is configuration, not code: $WICKET_DATA_DIR overrides
@@ -166,18 +172,18 @@ APP_SETTINGS_FILENAME = "settings"
 LOGGER_NAME = "wicket"
 PROGRAM = "wicket"
 
-# The store lock's file, inside the manifest dir it guards (the lock follows the data).
+# The account lock's file, inside the manifest dir it guards (the lock follows the data).
 LOCK_FILENAME = ".lock"
 
-# Where `fetch` gets a body before `ingest --staged` files it: inside the store, so
+# Where `fetch` gets a body before `ingest --staged` files it: inside the account's folder, so
 # a staged body sits in the vault beside the archive it is bound for.
 STAGING_DIRNAME = "staging"
 
-# A store's counts and newest file, rewritten whole by `wicket.summary refresh`.
+# An account's counts and newest file, rewritten whole by `wicket.summary refresh`.
 SUMMARY_FILENAME = "summary.txt"
 
-# The one home for duplicate copies, at the mail root: <mail root>/.duplicates/<store>/
-# <path>. Dotted, so it is no store (`known_accounts` skips it), and never unlinked.
+# The one home for duplicate copies, at the mail root: <mail root>/.duplicates/<account>/
+# <path>. Dotted, so it is no account (`known_accounts` skips it), and never unlinked.
 DUPLICATES_DIRNAME = ".duplicates"
 
 # Default worker-thread count for tools that parallelize IMAP work
@@ -196,7 +202,7 @@ def normalize_account(address: str) -> str:
 
     Gmail treats `you+anything@gmail.com` as the same mailbox as
     `you@gmail.com`. Canonicalize so an alias still counts as the account and
-    scopes to the same store paths in every tool. The one home for this rule.
+    scopes to the same account paths in every tool. The one home for this rule.
     """
     address = address.strip().lower()
     if "@" not in address:
@@ -207,7 +213,7 @@ def normalize_account(address: str) -> str:
 
 
 class NoMailRoot(ValueError):
-    """The mail root does not exist: a locked vault, never an empty store."""
+    """The mail root does not exist: a locked vault, never an empty account."""
 
     reason = "no_mail_root"
 
@@ -219,7 +225,7 @@ class NoAccount(ValueError):
 
 
 class UnknownAccount(ValueError):
-    """The named account has no store under the mail root."""
+    """The named account has no data folder under ``<mail-root>/accounts/``."""
 
     reason = "unknown_account"
 
@@ -257,7 +263,7 @@ def closest_key(domain: str, keys: Collection[str]) -> str | None:
     """The key of ``keys`` that names ``domain`` by RFC 4592's rule, else None.
 
     The keys are the names of one tree: each domain or ``*.parent`` key exists, and so does
-    every name above one (an empty non-terminal, §2.2.2). A key that is neither (a store's
+    every name above one (an empty non-terminal, §2.2.2). A key that is neither (an account's
     own entry in a flattened map) is no name. A ``domain`` that is a key names itself. One
     that exists but is no key matches nothing. Otherwise its closest encloser (§3.3.1) is
     its closest ancestor that exists, and only ``*.<closest encloser>`` may match it: so
@@ -336,7 +342,8 @@ def flatten_aliases(
 
 
 def map_path(env_var: str, filename: str, mail_root: Path | None = None) -> Path:
-    """Where an owner-authored map is: ``$<env_var>`` when set, else the mail root's file.
+    """Where an owner-authored map is: ``$<env_var>`` when set, else
+    ``<mail-root>/mappings/<filename>``.
 
     The variable names the file directly (any name, any location, a leading ``~``
     expanded) and wins over ``mail_root``, which defaults to `MAIL_ROOT`. The one home of
@@ -345,7 +352,7 @@ def map_path(env_var: str, filename: str, mail_root: Path | None = None) -> Path
     override = os.environ.get(env_var)
     if override:
         return Path(override).expanduser()
-    return (mail_root or MAIL_ROOT) / filename
+    return (mail_root or MAIL_ROOT) / MAPPINGS_DIRNAME / filename
 
 
 def read_json_map(path: Path) -> object:
@@ -363,7 +370,7 @@ def read_json_map(path: Path) -> object:
 
 
 def account_aliases_path(mail_root: Path | None = None) -> Path:
-    """The account-alias file (``<mail-root>/account-aliases.json``; `map_path`)."""
+    """The account-alias file (``<mail-root>/mappings/account-aliases.json``; `map_path`)."""
     return map_path(ACCOUNT_ALIASES_ENV_VAR, ACCOUNT_ALIASES_FILENAME, mail_root)
 
 
@@ -372,7 +379,7 @@ def load_account_aliases(path: Path | None = None) -> dict[str, str]:
 
     Keys are concrete addresses and ``*@domain`` wildcards; a primary is an
     account address or a bucket name. Only exceptions appear: an address that
-    already names a store resolves to itself, and listing it refuses
+    already names an account resolves to itself, and listing it refuses
     (`parse_account_aliases`, against `known_accounts`). Missing file is
     silent (the map is optional); a malformed one raises.
     """
@@ -385,10 +392,10 @@ def parse_account_aliases(
 ) -> dict[str, str]:
     """The account-alias rule over a map already in memory; ``path`` names it in errors.
 
-    `load_account_aliases` reads the file through this, and `wicket.store` checks a map it
+    `load_account_aliases` reads the file through this, and `wicket.account.routes` checks a map it
     is about to write through it, so a file the writer saves is one the reader accepts.
     Every primary and alias is normalized first (`_normalized`), as the lookups are, so
-    the conflict check sees what a lookup sees. ``accounts`` is the stores that exist
+    the conflict check sees what a lookup sees. ``accounts`` is the accounts that exist
     (`known_accounts`); an alias that normalizes to one of them is refused.
     """
     return flatten_aliases(
@@ -442,7 +449,7 @@ def alias_target(address: str, aliases: dict[str, str]) -> str | None:
 
     An address that is not an exception returns None even when it plainly names an
     account: that "clear line" is not the alias map's business, and resolving it
-    is `account_of`'s job, which knows which stores exist.
+    is `account_of`'s job, which knows which accounts exist.
     """
     canonical = normalize_account(address)
     if canonical in aliases:
@@ -455,9 +462,9 @@ def account_of(address: str, aliases: dict[str, str], accounts: set[str]) -> str
     """The account an address belongs to, or None if nothing claims it.
 
     Two rules, in order: the alias map (the exceptions), then the clear line — an
-    address that names an existing store *is* that account. ``accounts`` is what
+    address that names an existing account *is* that account. ``accounts`` is what
     exists on disk, so an alias pointing at a bucket you never created resolves to
-    nothing rather than conjuring a store.
+    nothing rather than conjuring an account.
     """
     target = alias_target(address, aliases)
     if target is not None:
@@ -467,17 +474,20 @@ def account_of(address: str, aliases: dict[str, str], accounts: set[str]) -> str
 
 
 def require_mail_root(mail_root: Path | None = None) -> Path:
-    """Return the mail root, or raise if it is not there. **Writers FAIL CLOSED.**
+    """Return the mail root, or raise if it, its ``accounts/`` or its ``mappings/`` folder
+    is not there. **Writers FAIL CLOSED.**
 
     The mail tree is designed to live inside an encrypted (Cryptomator) vault. A
     LOCKED vault leaves its mount point as an ordinary empty directory — or no
-    directory at all. If wicket treated that as "a fresh, empty store" it would
+    directory at all. If wicket treated that as "a fresh, empty account" it would
     cheerfully `mkdir` an account and write your mail **in the clear**, underneath
     the vault, where it would sit unencrypted and invisible to the vault forever.
 
-    So the root is never created implicitly. It must already exist, which is also
-    consistent with the rest of the design: creating a destination (an account, a
-    bucket) is always an explicit owner `mkdir`, never something a verb infers.
+    So the root is never created implicitly, and neither are the two folders inside it
+    that every verb reads, ``accounts/`` and ``mappings/``: a root without them is not
+    the tree wicket writes into. Each must already exist, which is also consistent with
+    the rest of the design: creating an account (or a bucket) is the explicit act of
+    ``wicket account create``, never something another verb infers.
     """
     root = mail_root or MAIL_ROOT
     if not root.exists():
@@ -486,19 +496,24 @@ def require_mail_root(mail_root: Path | None = None) -> Path:
             f"not mounted. wicket will not create it: writing to an unmounted "
             f"vault's mount point would leave your mail in plaintext underneath it."
         )
+    for name in (ACCOUNTS_DIRNAME, MAPPINGS_DIRNAME):
+        if not (root / name).is_dir():
+            raise NoMailRoot(
+                f"mail root {root} has no {name}/ folder. wicket will not create it: "
+                f"a mail root without it is not the tree wicket writes into."
+            )
     return root
 
 
 def known_accounts() -> set[str]:
-    """Accounts that exist: a store directory under the mail root. Nothing else.
+    """Accounts that exist: a folder under ``<mail-root>/accounts/``. Nothing else.
 
-    A bucket or an alias primary that has no directory is deliberately absent: the
-    `mkdir` is the owner's explicit act of creating a destination, and without it
-    mail for that primary stays unrouted instead of minting a store.
+    A bucket or an alias primary that has no folder is deliberately absent: making it
+    (``wicket account create``) is the owner's explicit act of creating a destination,
+    and without it mail for that primary stays unrouted instead of minting an account.
     """
-    root = require_mail_root()
-    # Skip dotted directories: the store is often a git repo, and `.git` is not an
-    # account. Nothing hidden is a destination.
+    root = require_mail_root() / ACCOUNTS_DIRNAME
+    # Skip dotted folders: nothing hidden is a destination.
     return {
         normalize_account(p.name)
         for p in root.iterdir()
@@ -516,19 +531,19 @@ def resolve_account(account: str | None) -> str:
     raises, naming how many. The result is canonicalized with
     `normalize_account` and then mapped through the account-alias file, so an
     address you merely *receive* at (a burner, a forwarder) resolves to the
-    account that owns it instead of minting a store of its own.
+    account that owns it instead of minting an account of its own.
 
-    The account set is closed: an account with no store is a hard error rather than
+    The account set is closed: an account with no data folder is a hard error rather than
     a new directory, because a mistyped ``--mail-account`` is otherwise
-    indistinguishable from a real one and silently files mail into a store that
+    indistinguishable from a real one and silently files mail into an account that
     should not exist. An empty mail root accepts no account either: a locked vault
-    leaves exactly that, an empty mount point, and the first store is the owner's
+    leaves exactly that, an empty mount point, and the first account is the owner's
     ``mkdir`` like every other. Raises `NoMailRoot`,
     `NoAccount` or `UnknownAccount` (each a ``ValueError``) with a face-neutral message;
     the caller turns it into an exit.
     """
     require_mail_root()  # before anything else: an absent root is a locked vault,
-    # not an empty store, and must not read as "no account".
+    # not an empty account, and must not read as "no account".
     chosen = account or os.environ.get(ACCOUNT_ENV_VAR)
     if not chosen:
         found = account_dirs()
@@ -543,8 +558,9 @@ def resolve_account(account: str | None) -> str:
     resolved = account_of(resolved, load_account_aliases(), existing) or resolved
     if resolved not in existing:
         raise UnknownAccount(
-            f"unknown account {resolved!r}: it has no store under {MAIL_ROOT} and "
-            f"is not listed in {account_aliases_path().name}."
+            f"unknown account {resolved!r}: it has no folder under "
+            f"{MAIL_ROOT / ACCOUNTS_DIRNAME} and is not listed in "
+            f"{account_aliases_path().name}."
         )
     return resolved
 
@@ -621,50 +637,61 @@ def account_dirs(override: str | os.PathLike[str] | None = None) -> list[Path]:
     ]
 
 
-def resolve_store_dir(account: str) -> Path:
-    """Per-store manifest dir (``<mail-root>/<store>/manifest``).
+def resolve_account_dir(account: str) -> Path:
+    """The account's data folder (``<mail-root>/accounts/<account>``), an account's or a
+    bucket's. Never created here; ``wicket account create`` makes it.
+
+    The one home for this path: every per-account path below is a folder in it. The
+    account is canonicalized so `+tag` aliases resolve to the same folder.
+    """
+    return MAIL_ROOT / ACCOUNTS_DIRNAME / normalize_account(account)
+
+
+def resolve_manifest_dir(account: str) -> Path:
+    """Per-account manifest dir (``<mail-root>/accounts/<account>/manifest``).
 
     The one home for this path, shared by `wicket.root.lib.catalog` (writes
-    shards) and `wicket.root.lib.fetch` (reads + settles them, ADR 0002). The
-    account is canonicalized so `+tag` aliases resolve to the same directory.
+    shards) and `wicket.root.lib.fetch` (reads + settles them, ADR 0002).
     """
-    return MAIL_ROOT / normalize_account(account) / "manifest"
+    return resolve_account_dir(account) / "manifest"
 
 
 def resolve_messages_dir(account: str) -> Path:
-    """Per-store message files (``<mail-root>/<store>/messages``).
+    """Per-account message files (``<mail-root>/accounts/<account>/messages``).
 
     Holds the ``YYYY/MM/<stem>.eml`` tree `wicket.root.lib.ingest` writes, one
     file per message (`manifest.message_file`; ADR-MAIL, 2026-11-14); sibling to
-    the manifest store under one mail root. Never created here.
+    the manifest in the account's folder. Never created here.
     """
-    return MAIL_ROOT / normalize_account(account) / "messages"
+    return resolve_account_dir(account) / "messages"
 
 
 def resolve_staging_dir(account: str) -> Path:
-    """Per-store staging dir (``<mail-root>/<store>/staging``), where `fetch` gets bodies.
+    """Per-account staging dir (``<mail-root>/accounts/<account>/staging``), where `fetch`
+    gets bodies.
 
     The one home for this path: `wicket.root.lib.fetch` writes
     its provider's staged name here (`Provider.staged_name`) and
     `wicket.root.lib.ingest` files them from here into the archive. Never created
     here.
     """
-    return MAIL_ROOT / normalize_account(account) / STAGING_DIRNAME
+    return resolve_account_dir(account) / STAGING_DIRNAME
 
 
 def resolve_summary_path(account: str) -> Path:
-    """Per-store summary (``<mail-root>/<store>/summary.txt``): its counts and newest file.
+    """Per-account summary (``<mail-root>/accounts/<account>/summary.txt``): its counts and
+    newest file.
 
     The one home for this path: `wicket.summary` writes it, and `report` with no view
     reads it (`report.read_summary`). Never created here.
     """
-    return MAIL_ROOT / normalize_account(account) / SUMMARY_FILENAME
+    return resolve_account_dir(account) / SUMMARY_FILENAME
 
 
 def resolve_duplicates_dir(account: str) -> Path:
-    """Per-store duplicates dir (``<mail-root>/.duplicates/<store>``).
+    """Per-account duplicates dir (``<mail-root>/.duplicates/<account>``).
 
-    The one home for a body set aside as a copy of mail the store already archives,
+    The one home for a body set aside as a copy of mail the account already archives,
     kept as ``YYYY-MM/<name>.eml`` under it (the provider's name for the message,
     `Provider.file_stem`), never unlinked. `wicket.root.lib.fetch` counts what is here
     as got. Never created here.
@@ -883,10 +910,10 @@ def is_folder_name(name: str) -> bool:
     )
 
 
-class StoreBusy(RuntimeError):
-    """Another process holds the store's lock. A face reports it as a refusal, exit 2.
+class AccountBusy(RuntimeError):
+    """Another process holds the account's lock. A face reports it as a refusal, exit 2.
 
-    ``facts`` are the refusal's: the store (``account``) and the holder's pid
+    ``facts`` are the refusal's: the account (``account``) and the holder's pid
     (``lock_pid``, absent when the lock file names none).
     """
 
@@ -894,7 +921,7 @@ class StoreBusy(RuntimeError):
 
     def __init__(self, manifest_dir: Path, pid: str) -> None:
         super().__init__(
-            f"store {manifest_dir.parent.name} is busy: pid {pid or '?'} holds "
+            f"account {manifest_dir.parent.name} is busy: pid {pid or '?'} holds "
             f"{manifest_dir / LOCK_FILENAME}."
         )
         self.manifest_dir = manifest_dir
@@ -906,14 +933,14 @@ class StoreBusy(RuntimeError):
 
 
 @contextmanager
-def store_lock(manifest_dir: Path) -> Iterator[None]:
-    """Hold ``<manifest_dir>/.lock`` for the block: one writer per store at a time.
+def account_lock(manifest_dir: Path) -> Iterator[None]:
+    """Hold ``<manifest_dir>/.lock`` for the block: one writer per account at a time.
 
-    ``fcntl.flock``, non-blocking: a held lock raises `StoreBusy` naming the pid the
+    ``fcntl.flock``, non-blocking: a held lock raises `AccountBusy` naming the pid the
     holder wrote into the file. The kernel drops the lock when the holder dies, so a
     crash leaves nothing to clean up. Not re-entrant: a second take in one process
     fails like any other (flock locks the open file, and this opens a new one), so an
-    api takes each store's lock once and nothing nests. The manifest dir is made as
+    api takes each account's lock once and nothing nests. The manifest dir is made as
     ``write_shard`` makes it; the mail root itself is checked by `resolve_account`
     before any verb gets here.
     """
@@ -926,7 +953,7 @@ def store_lock(manifest_dir: Path) -> Iterator[None]:
             if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
                 raise
             holder = os.pread(fd, 32, 0).decode("ascii", "replace").strip()
-            raise StoreBusy(manifest_dir, holder) from exc
+            raise AccountBusy(manifest_dir, holder) from exc
         os.ftruncate(fd, 0)
         os.pwrite(fd, f"{os.getpid()}\n".encode("ascii"), 0)
         try:

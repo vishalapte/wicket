@@ -4,8 +4,8 @@ Every surface (this noun's cli, an MCP tool, a REST route) calls these functions
 nothing below them. Each verb is one function returning one result type from
 ``lib.results``, plain JSON. A request the api cannot run raises ``ApiError``.
 
-It edits ``excluded-lists.json`` at the mail root: no ``mail_account`` is ``"*"``, every
-account (owner, 2026-10-29); an account is a folder holding ``imap.json`` in
+It edits ``excluded-lists.json`` in the mail root's ``mappings/``: no ``mail_account`` is
+``"*"``, every account (owner, 2026-10-29); an account is a folder holding ``imap.json`` in
 ``~/.config/wicket/accounts``. Each edit is checked with the reader's own rule
 (`exclusions.parse_excluded_lists`) before it is written, so a file this writes is one
 ``fetch`` and ``ingest`` accept. An account's entry goes under the key that already names

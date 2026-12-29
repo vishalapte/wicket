@@ -22,7 +22,7 @@ import wicket.root.lib.catalog as catalog_lib
 import wicket.root.lib.fetch as fetch_lib
 from tests.conftest import link_account, mail_root
 from wicket import auth, env
-from wicket.manifest import load_store
+from wicket.manifest import load_account
 from wicket.message import message_stem
 from wicket.provider import (
     FASTMAIL,
@@ -133,8 +133,8 @@ def _imap(fake: FakeFastmail) -> imaplib.IMAP4_SSL:
 
 @pytest.fixture(name="account")
 def _account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The you@enine.com shape: an account folder named for its store, linked into
-    ``fastmail/<login>/``; a store of that name."""
+    """The you@enine.com shape: an account folder named for its account, linked into
+    ``fastmail/<login>/``; an account of that name."""
     mail_root(tmp_path, monkeypatch, ME)
     return link_account(tmp_path, ME, provider="fastmail", login=LOGIN)
 
@@ -287,7 +287,7 @@ def test_catalog_refuses_mailbox_on_fastmail(
             ME,
             "--mailbox",
             "INBOX",
-            "--store-dir",
+            "--manifest-dir",
             str(env.MAIL_ROOT / "inbox"),
         ],
     )
@@ -298,11 +298,11 @@ def test_catalog_refuses_mailbox_on_fastmail(
 
 
 def _ctx() -> fetch_lib.FetchRun:
-    mail = env.MAIL_ROOT / ME
+    mail = env.MAIL_ROOT / "accounts" / ME
     return fetch_lib.FetchRun(
         dest=mail / "messages",
         dry_run=False,
-        store_dir=mail / "manifest",
+        manifest_dir=mail / "manifest",
         staging_dir=mail / "staging",
         duplicates_dir=env.MAIL_ROOT / ".duplicates" / ME,
         provider=FASTMAIL,
@@ -322,8 +322,8 @@ def test_fetch_stages_each_body_under_fastmail_from_its_own_folder(
     )
     assert stats["downloaded"] == 2 and not stats["halted"]
     staged = sorted(
-        p.relative_to(env.MAIL_ROOT / ME / "staging").as_posix()
-        for p in (env.MAIL_ROOT / ME / "staging").rglob("*.eml")
+        p.relative_to(env.MAIL_ROOT / "accounts" / ME / "staging").as_posix()
+        for p in (env.MAIL_ROOT / "accounts" / ME / "staging").rglob("*.eml")
     )
     read = [parse_staged(s) for s in staged]
     assert sorted(r.msgid for r in read if r is not None) == [
@@ -380,7 +380,7 @@ def test_ingest_files_a_staged_fastmail_body_at_its_message_stem() -> None:
     the row keeps Fastmail's id and thread."""
     when = datetime(2026, 1, 30, 17, 26, 16, tzinfo=timezone.utc)
     rel = FASTMAIL.staged_name("AlN-Somskwhs", "Str0hkL1JFLB", when)
-    staged = env.MAIL_ROOT / ME / "staging" / rel
+    staged = env.MAIL_ROOT / "accounts" / ME / "staging" / rel
     staged.parent.mkdir(parents=True)
     raw = (
         b"Message-ID: <m1@uber.com>\r\nFrom: shop@uber.com\r\nTo: you@enine.com\r\n"
@@ -388,11 +388,11 @@ def test_ingest_files_a_staged_fastmail_body_at_its_message_stem() -> None:
     )
     staged.write_bytes(raw)
     root_api.ingest(ME, options=root_api.IngestOptions(staged=True))
-    rows: dict[str, Row] = load_store(env.MAIL_ROOT / ME / "manifest")
+    rows: dict[str, Row] = load_account(env.MAIL_ROOT / "accounts" / ME / "manifest")
     row = rows["m1@uber.com"]
     assert (row["msgid"], row["thread_id"]) == ("Str0hkL1JFLB", "AlN-Somskwhs")
     stem = message_stem(raw)
     assert row["stem"] == stem and "path" not in row
-    filed = env.MAIL_ROOT / ME / "messages" / "2026" / "01" / f"{stem}.eml"
+    filed = env.MAIL_ROOT / "accounts" / ME / "messages" / "2026" / "01" / f"{stem}.eml"
     assert filed.read_bytes() == raw
     assert not staged.exists()

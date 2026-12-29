@@ -9,9 +9,9 @@ wildcard ``*.parent.com``, which folds the subdomains of ``parent.com`` into the
 primary (an owner-authorized subdomain strip, scoped to that parent), except at and
 below a name the map holds, by RFC 4592's closest encloser (`env.closest_key`).
 
-Consumers: fetch, ingest and report, through ``wicket.root.api``, and the alias and
-store nouns, which check a map through its ``parse_*`` rule before they write it. It
-imports only `wicket.env`, so it sits in the shared layer below the tools.
+Consumers: fetch, ingest and report, through ``wicket.root.api``, and the alias noun and
+the account routes sub-noun, which check a map through its ``parse_*`` rule before they
+write it. It imports only `wicket.env`, so it sits in the shared layer below the tools.
 """
 
 from __future__ import annotations
@@ -34,12 +34,13 @@ from wicket.env import (
 
 
 def domain_routes_path(mail_root: Path) -> Path:
-    """The counterparty-routing file (``<mail-root>/domain-routes.json``; `env.map_path`)."""
+    """The counterparty-routing file, ``<mail-root>/mappings/domain-routes.json``
+    (`env.map_path`)."""
     return map_path(DOMAIN_ROUTES_ENV_VAR, DOMAIN_ROUTES_FILENAME, mail_root)
 
 
 def domain_aliases_path(mail_root: Path) -> Path:
-    """The one home for the subdomain-folding file (``<mail-root>/domain-aliases.json``).
+    """The one home for the subdomain-folding file (``<mail-root>/mappings/domain-aliases.json``).
 
     At the mail root, not under a per-account state dir: a *bucket* (``travel``)
     has no mailbox and therefore no credentials directory, yet it is exactly where
@@ -54,7 +55,7 @@ def load_domain_routes(path: Path) -> dict[str, str]:
 
     A *different* rule from the account-alias map, and the distinction is load
     bearing. The alias map lists addresses that are **you**; this lists domains
-    that are **not** you, and says which store their mail belongs in:
+    that are **not** you, and says which account their mail belongs in:
 
         {"shopping": ["ikea.com", "llbean.com", "*.thuma.co"]}
 
@@ -72,9 +73,9 @@ def load_domain_routes(path: Path) -> dict[str, str]:
 def parse_domain_routes(raw: object, path: Path) -> dict[str, str]:
     """The routes rule over a map already in memory; ``path`` names it in errors.
 
-    `load_domain_routes` reads the file through this, and `wicket.store` checks a map it is
-    about to write through it. A domain listed under two stores is refused here. Each
-    domain is lowercased, as `route_of` lowercases the address it looks up; a store name
+    `load_domain_routes` reads the file through this, and `wicket.account.routes` checks a map it is
+    about to write through it. A domain listed under two accounts is refused here. Each
+    domain is lowercased, as `route_of` lowercases the address it looks up; an account name
     is kept as written.
     """
     return flatten_aliases(
@@ -170,7 +171,7 @@ def _lowercase(raw: object, *, keys: bool) -> object:
     """``raw`` with every listed domain lowercased, and every key too when ``keys``.
 
     A domain name does not depend on case, and every lookup lowercases first. This runs
-    before `flatten_aliases`, so ``Example.net`` and ``example.net`` under two stores are
+    before `flatten_aliases`, so ``Example.net`` and ``example.net`` under two accounts are
     refused there, and two keys that meet in lowercase share one list. A value that is
     not a list, or an entry that is not a string, is passed on for the rule to refuse.
     """
