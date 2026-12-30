@@ -996,6 +996,8 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.cron switch   [subcommand] OK
   python -m wicket.admin   [Pattern 3 (leaf)] OK
     python -m wicket.admin serve   [subcommand] OK
+  python -m wicket.benchmark   [Pattern 3 (leaf)] OK
+    python -m wicket.benchmark run   [subcommand] OK
   python -m wicket catalog   [subcommand] OK
   python -m wicket fetch   [subcommand] OK
   python -m wicket report   [subcommand] OK

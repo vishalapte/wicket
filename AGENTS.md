@@ -35,7 +35,12 @@ flags, never its bytes), and `python -m wicket.mailjobs` starts the handlers of 
 packages `~/.config/wicket/mailjobs/settings.json` lists, detached, on the mail wicket filed
 within `--last` (each `.eml`'s modified time; wicket keeps no record of what it handed out)
 that their `mailjobs.json` rows match, logs each handler's exit, and names the ones
-that failed (docs/MAILJOBS.md; wicket runs them as executables and never imports an app). `wicket init` sets one account up end to end (its config folder, password, data folder on a yes, and
+that failed (docs/MAILJOBS.md; wicket runs them as executables and never imports an app).
+`wicket benchmark run --suite filter` starts a timing of filter on the stored mail, detached,
+and returns: each query of a query file it is given, or of one it picks from the archive and
+saves (`0600`), timed through the CLI and in process, then checked against an independent
+evaluator; it writes only under `$XDG_STATE_HOME/wicket/benchmark/`, and no real value outside
+the query file. `wicket init` sets one account up end to end (its config folder, password, data folder on a yes, and
 cron), and `python -m wicket.cron` lists, installs and runs the cron jobs: it owns wicket's
 one crontab block, runs wicket's four jobs inside the package and racecar's snapshot and
 syncdata from racecar's own job files (`make cron` calls it).

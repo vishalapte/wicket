@@ -128,6 +128,13 @@ def commands() -> list[tuple[str, str]]:
                 "127.0.0.1 only while `wicket admin serve` runs."
             ),
         ),
+        (
+            "benchmark",
+            (
+                "Time a wicket suite on the stored mail and check its "
+                "results; read-only."
+            ),
+        ),
     ]
 
 

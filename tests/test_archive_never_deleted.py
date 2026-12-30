@@ -49,6 +49,10 @@ REVIEWED = Counter(
         # holds anything, and delete_account refuses a data folder that is not empty.
         ("account/api.py", "delete_account"): 2,
         ("auth.py", "clear_halt"): 1,  # the HALT file
+        # A run's results file and output file under <state>/wicket/benchmark/, removed
+        # when the run cannot start; and the results file's temp file, renamed into place.
+        ("benchmark/lib/launch.py", "start"): 2,
+        ("benchmark/lib/launch.py", "write"): 1,
         ("manifest.py", "write_atomic"): 2,  # its own temp file, renamed into place
         ("manifest.py", "_write_temp"): 1,  # its own temp file, on a failed write
         ("manifest.py", "write_eml"): 1,  # its temp file's second name, once linked
