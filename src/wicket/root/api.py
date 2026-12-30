@@ -114,7 +114,7 @@ from wicket.env import (
 from wicket.errors import ApiError, refusals, refused, refusing
 from wicket.exclusions import account_excluded
 from wicket.filing import AccountFor, build_domain_query
-from wicket.log import event, set_process_account
+from wicket.log import caught, event, set_process_account
 from wicket.manifest import load_account
 from wicket.provider import (
     PROVIDERS,
@@ -127,7 +127,17 @@ from wicket.provider import (
     year_span,
 )
 from wicket.records import Row
-from wicket.search import QuerySet, build_tree, flag_fields, held, parse_query
+from wicket.search import (
+    QuerySet,
+    build_tree,
+    flag_fields,
+    held,
+    index_plan,
+    parse_query,
+)
+from wicket.sqlindex import IndexBusy
+from wicket.sqlindex import Search as IndexSearch  # provider's Search is a query
+from wicket.sqlindex import refresh as refresh_index
 
 from .lib import init as init_lib
 from .lib import report as report_lib
@@ -901,6 +911,7 @@ def ingest_root(  # pylint: disable=too-many-arguments
     tags: list[str] | None = None,
     no_delete: bool = False,
     dry_run: bool = False,
+    no_index: bool = False,
 ) -> IngestRoot:
     """Additively file what fetch staged, or a local .eml folder, into the manifest and
     messages/.
@@ -912,6 +923,11 @@ def ingest_root(  # pylint: disable=too-many-arguments
     summary names each file, and each is logged (``ingest.file``). A run that skips both
     is ``busy``. Every warning's event is logged here (`log_ingest`), never by the
     renderer, so the log is the same with or without ``--json``.
+
+    A run that is no dry run then refreshes the search index once, after every account and
+    batch it filed, a partial run's included (`sqlindex.refresh`), unless ``no_index``
+    (cron's per-account runs, which refresh once after their loop). A refresh that fails
+    is a warning and its event; ingest's own result, refusal and exit stand.
     """
     _named(mail_account)
     if staged:
@@ -929,6 +945,8 @@ def ingest_root(  # pylint: disable=too-many-arguments
             tags=tuple(tags or ()),
         )
         stats = ingest(mail_account, options=options)
+    if not dry_run and not no_index:
+        _refresh_after_ingest()
     result = cast(
         IngestRoot,
         {
@@ -960,6 +978,27 @@ def ingest_root(  # pylint: disable=too-many-arguments
     return result
 
 
+def _refresh_after_ingest() -> None:
+    """Refresh the search index; a failure is said and logged, never raised, so what
+    ingest filed and how it ends are unchanged (the next refresh retries)."""
+    try:
+        refresh_index()
+    except IndexBusy as exc:
+        caught(exc)
+        logger.warning(
+            "index: another refresh is running; this ingest did not refresh the index",
+            extra=event("index.refresh", outcome="busy"),
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        caught(exc)
+        logger.warning(
+            "index: the refresh failed (%s); searches scan the manifests it did not "
+            "update until python -m wicket.index refresh succeeds",
+            type(exc).__name__,
+            extra=event("index.refresh", outcome="failed"),
+        )
+
+
 @refusals
 def resolve_root(ids: list[str]) -> ResolveRoot:
     """Each Message-ID's normalized form and its stored file, or none (`lookup.resolve`:
@@ -983,12 +1022,17 @@ def filter_root(  # pylint: disable=too-many-arguments
     attachment: list[str | None] | None = None,
     after: str | None = None,
     before: str | None = None,
+    no_index: bool = False,
 ) -> FilterRoot:
     """The stored messages the one tree of ``query`` and the field flags matches
     (`search.build_tree`), newest first, in each account ``mail_account`` names, else every
     account. ``after`` and ``before`` are ``after:`` and ``before:``: the row's ``date``, the
-    UTC time the message was received. Read-only. Refuses a refused query, an empty value,
-    no search, an account with no account, and an absent mail root (a locked vault)."""
+    UTC time the message was received. Each manifest the search index vouches for is read
+    by its candidate lines (`search.index_plan`, `sqlindex.Search`), every other one as
+    before; ``no_index`` reads every one as before. The result is the same either way; how
+    it was read is logged (``filter.index``). Read-only. Refuses a refused query, an empty
+    value, no search, an account with no account, and an absent mail root (a locked vault).
+    """
     for named in mail_account or []:
         _named(named)
     with refusing():
@@ -1005,7 +1049,10 @@ def filter_root(  # pylint: disable=too-many-arguments
         )
         aliases = load_domain_aliases(domain_aliases_path(env.MAIL_ROOT))
         tree = build_tree(query, fields, aliases)
-        found = newest_first(message_rows(resolve_accounts(mail_account or []), tree))
+        accounts = resolve_accounts(mail_account or [])
+        index = IndexSearch(index_plan(tree), accounts, use=not no_index)
+        found = newest_first(message_rows(accounts, tree, index))
+    index.report()
     return {"object": "list", "data": found, "has_more": False}
 
 

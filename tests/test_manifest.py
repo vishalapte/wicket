@@ -11,6 +11,7 @@ from typing import cast
 
 import pytest
 
+from wicket import manifest
 from wicket.manifest import (
     EML_MODE,
     load_account,
@@ -20,6 +21,7 @@ from wicket.manifest import (
     shard_path,
     write_eml,
     write_shard,
+    year_files,
 )
 from wicket.records import Row
 
@@ -356,3 +358,76 @@ def test_a_failed_write_leaves_the_old_file_and_no_temp(
     else:
         assert list(read_shard(path)) == [old]
         assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def _messages(tmp_path: Path) -> Path:
+    """A messages dir: 2025/03 and 2026/{01,07,11}, each holding its own stems, and
+    a year dir's stray entries that are no month dir."""
+    messages = tmp_path / "messages"
+    for year, month, stem in [
+        ("2025", "03", "a" * 16),
+        ("2026", "01", "b" * 16),
+        ("2026", "07", "c" * 16),
+        ("2026", "07", "d" * 16),
+        ("2026", "11", "e" * 16),
+    ]:
+        (messages / year / month).mkdir(parents=True, exist_ok=True)
+        (messages / year / month / f"{stem}.eml").write_bytes(b"Subject: s\n\nbody\n")
+    (messages / "2026" / ".DS_Store").write_bytes(b"")
+    (messages / "2026" / "7").mkdir()
+    return messages
+
+
+# racecar: pins-existing the listing finder already gave these three results
+def test_year_files_finds_its_own_month_another_month_and_nothing(
+    tmp_path: Path,
+) -> None:
+    messages = _messages(tmp_path)
+    find = year_files(messages)
+    assert find(2026, "c" * 16, "07") == messages / "2026" / "07" / f"{'c' * 16}.eml"
+    assert find(2026, "e" * 16, "07") == messages / "2026" / "11" / f"{'e' * 16}.eml"
+    assert find(2026, "f" * 16, "07") is None
+
+
+@pytest.mark.parametrize("limit", [0, 1, 1000])
+def test_year_files_finds_the_same_files_by_stat_or_by_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """Every lookup by stat (a high limit), by listing (0) or switching after one (1)
+    finds the same file, in its own month, in another month, or none."""
+    monkeypatch.setattr(manifest, "STATS_BEFORE_LISTING", limit)
+    messages = _messages(tmp_path)
+    find = year_files(messages)
+    for _ in range(3):
+        assert (
+            find(2026, "c" * 16, "07") == messages / "2026" / "07" / f"{'c' * 16}.eml"
+        )
+        assert (
+            find(2026, "e" * 16, "07") == messages / "2026" / "11" / f"{'e' * 16}.eml"
+        )
+        assert find(2026, "f" * 16, "07") is None
+
+
+def test_year_files_lists_a_month_dir_once_after_its_stats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A month dir is asked by stat for its first STATS_BEFORE_LISTING lookups, then
+    listed once, and never again for that search."""
+    monkeypatch.setattr(manifest, "STATS_BEFORE_LISTING", 2)
+    messages = _messages(tmp_path)
+    month_dir = messages / "2026" / "07"
+    listed: list[str] = []
+    real = os.listdir
+
+    def counting(path: object) -> list[str]:
+        listed.append(str(path))
+        return real(path)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(manifest.os, "listdir", counting)
+    find = year_files(messages)
+    for _ in range(2):
+        find(2026, "c" * 16, "07")
+    assert str(month_dir) not in listed
+    for _ in range(5):
+        assert find(2026, "c" * 16, "07") == month_dir / f"{'c' * 16}.eml"
+    assert listed.count(str(month_dir)) == 1

@@ -44,6 +44,10 @@ QUALIFIED = frozenset(
 # replaces a file under <account>/messages/.
 REVIEWED = Counter(
     {
+        # The search index's own files, in its own folder beside the accounts: a crashed
+        # refresh's leftovers, a failed refresh's own copy, and the rename that publishes.
+        ("sqlindex.py", "refresh"): 1,
+        ("sqlindex.py", "_publish"): 2,
         ("account/api.py", "_take_imap_json"): 2,  # the account's imap.json link
         # The emptied config folder and the empty data folder: rmdir refuses a folder that
         # holds anything, and delete_account refuses a data folder that is not empty.

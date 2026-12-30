@@ -4,10 +4,11 @@ wicket's four jobs are the steps their scripts in ``scripts/cron/`` took, kept a
 
 - ``fetch_last2d``: clear every HALT older than 720 minutes, then for each account in
   ``~/.config/wicket/accounts`` with an ``imap.json``, ``fetch --last 2d --non-interactive``
-  then ``ingest --staged``, each logged as ``cron.run`` and ``cron.exit`` in ``wicket.log``
-  and its output dropped; then ``wicket.summary refresh``, its output in ``cron.log``. One
-  account's failure does not stop the next. On macOS each fetch runs under
-  ``caffeinate -i``.
+  then ``ingest --staged --no-index``, each logged as ``cron.run`` and ``cron.exit`` in
+  ``wicket.log`` and its output dropped; then, once, ``wicket.index refresh`` (the search
+  index, refreshed after the last account and never per account), then ``wicket.summary
+  refresh``, each with its output in ``cron.log``. One step's failure does not stop the
+  next. On macOS each fetch runs under ``caffeinate -i``.
 - ``fetch_full``: the same, with no ``--last``.
 - ``mailjobs``: ``wicket.mailjobs run --last 2d --apply``, its output dropped (it names the
   messages it matched) and its errors in ``cron.log``.
@@ -105,10 +106,14 @@ def _fetch(steps: list[CronStep], last: Sequence[str], cron_log: IO[str]) -> boo
         )
         if _logged(steps, account, "fetch", " ".join(last), awake + fetch) != 0:
             ok = False
-        staged = _wicket("wicket", "ingest", "--staged", "--mail-account", account)
+        staged = _wicket(
+            "wicket", "ingest", "--staged", "--mail-account", account, "--no-index"
+        )
         if _logged(steps, account, "ingest --staged", "", staged) != 0:
             ok = False
     cron_log.flush()
+    if _step(steps, _wicket("wicket.index", "refresh"), cron_log, cron_log) != 0:
+        ok = False
     if _step(steps, _wicket("wicket.summary", "refresh"), cron_log, cron_log) != 0:
         ok = False
     return ok

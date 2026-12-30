@@ -185,21 +185,40 @@ def manifest_shards(manifest_dir: Path) -> list[Path]:
     return sorted(manifest_dir.glob("[0-9][0-9][0-9][0-9].jsonl"))
 
 
+def generation(st: os.stat_result) -> str:
+    """A shard file's generation: its inode, size, modified and changed times (ns).
+
+    Every `write_shard` is a new file renamed into place, so each write is a new inode and
+    a new change time; a copy that keeps the size and resets the modified time still has a
+    change time of its own, which no user call sets. `wicket.sqlindex` trusts a shard's
+    rows only while the file's generation is the one they were read from.
+    """
+    return f"{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+
+
 def scan_account(
     manifest_dir: Path,
     lines: Callable[[bytes], set[int] | None],
     years: Callable[[int], bool] | None = None,
+    indexed: Callable[[int, Path], list[Row] | None] | None = None,
 ) -> Iterator[tuple[int, Row]]:
     """Each row on a line ``lines`` picks, with its shard's UTC year, oldest shard first.
 
     ``lines`` is given the whole shard, lower-cased as bytes, and returns the offset
     where each line it picks starts, or None for every line; no other line is decoded
     (`wicket.search.shard_lines`). With ``years``, a shard whose year it refuses is not
-    read (`wicket.search.shard_years`).
+    read (`wicket.search.shard_years`). With ``indexed``, a shard it gives rows for (its
+    year and path in, its candidate rows in line order out) is not read here: those rows
+    are the shard's; None reads it as above (`wicket.sqlindex.Search.rows`).
     """
     for path in manifest_shards(manifest_dir):
         year = int(path.stem)
         if years is not None and not years(year):
+            continue
+        given = None if indexed is None else indexed(year, path)
+        if given is not None:
+            for row in given:
+                yield year, row
             continue
         data = path.read_bytes()
         picked = lines(data.lower())
@@ -216,22 +235,38 @@ def scan_account(
                 yield year, json.loads(line)
 
 
+#: How many files a search looks for one at a time (one stat each) in one month dir before it
+#: lists that dir once and answers the rest from the listing. Measured on the owner's archive
+#: (2026-12-30): a stat costs about 3 us, a listing about 0.5 us per file, and a month dir
+#: holds a median 232 files (p90 908), so listing pays off after about 37 to 150 lookups;
+#: 32 lists a little early, which costs a broad search least and a narrow one nothing.
+STATS_BEFORE_LISTING = 32
+
+
 def year_files(messages_dir: Path) -> Callable[[int, str, str], Path | None]:
     """A finder of a stem's file under ``<messages_dir>/<year>/MM/``, looked for in that
     one year, ``month`` first and then the others in order; None when absent.
 
     ``month`` is the row's own month (``MM``), where nearly every file is: it decides only which
-    month dir is read first, never which year is searched. Each month dir is listed
-    once, when it is first looked in.
+    month dir is looked in first, never which year is searched. Each year dir is listed once.
+    A month dir is asked for one file at a time, by one stat each, for its first
+    `STATS_BEFORE_LISTING` lookups, then listed once and answered from the listing: a narrow
+    search pays a few stats, a broad one a listing per dir. Either way the same file is found;
+    on a case-insensitive filesystem a stat also finds a name differing only in case, and
+    wicket writes every stem, so none does.
     """
     months: dict[int, list[str]] = {}
+    looked: dict[tuple[int, str], int] = {}
     files: dict[tuple[int, str], set[str]] = {}
 
-    def listed(year: int, month: str) -> set[str]:
-        if (year, month) not in files:
-            month_dir = messages_dir / f"{year:04d}" / month
-            files[(year, month)] = set(os.listdir(month_dir))
-        return files[(year, month)]
+    def holds(year: int, month: str, name: str) -> bool:
+        key = (year, month)
+        month_dir = messages_dir / f"{year:04d}" / month
+        looked[key] = looked.get(key, 0) + 1
+        if looked[key] <= STATS_BEFORE_LISTING:
+            return (month_dir / name).is_file()
+        files[key] = set(os.listdir(month_dir))
+        return name in files[key]
 
     def find(year: int, stem: str, month: str) -> Path | None:
         if not stem:
@@ -242,7 +277,8 @@ def year_files(messages_dir: Path) -> Callable[[int, str, str], Path | None]:
             months[year] = sorted(n for n in names if len(n) == 2 and n.isdigit())
         name = f"{stem}.eml"
         for mm in sorted(months[year], key=lambda n: n != month):
-            if name in listed(year, mm):
+            listing = files.get((year, mm))
+            if name in listing if listing is not None else holds(year, mm, name):
                 return messages_dir / f"{year:04d}" / mm / name
         return None
 

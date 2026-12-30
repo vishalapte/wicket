@@ -25,6 +25,8 @@ SRC = Path(wicket.__file__).parent
 # (module, function): how many such handlers it holds, and why each is no silent failure.
 REVIEWED = Counter(
     {
+        # No failure: the folder is there already, which is all a refresh needs.
+        ("sqlindex.py", "_make_folder"): 1,
         # Recorded another way: a line the handler's result already writes.
         ("account/__main__.py", "_show"): 1,  # a refusal: errors.refusals logged it
         ("lib/cli.py", "run"): 1,  # a refusal: errors.refusals logged it

@@ -167,7 +167,8 @@ eighth, `python -m wicket.mailjobs <failures|list|run>`, hands the mail wicket f
 `--last` to the packages `~/.config/wicket/mailjobs/settings.json` lists whose `mailjobs.json` rows match
 it, and names the handlers that failed ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). A ninth,
 `python -m wicket.contacts harvest`, is a census of the addresses in the stored mail
-`wicket filter`'s params select.
+`wicket filter`'s params select. A tenth, `python -m wicket.index <refresh|check>`, keeps the
+search index `wicket filter` reads ([`docs/INDEX.md`](docs/INDEX.md)).
 
 | Verb | What it does |
 |---|---|
@@ -184,6 +185,7 @@ it, and names the handlers that failed ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)).
 | `python -m wicket.account` | List, create or delete an account: its config folder `~/.config/wicket/accounts/<name>/`, holding an `imap.json` link (a bucket has none), and its data folder `<mail-root>/accounts/<name>/`. `create` is the one verb that makes an account (`wicket init` asks first); `delete` refuses one whose data folder holds anything. No IMAP. |
 | `python -m wicket.account.routes` | Edit which account mail goes to: a sender domain (`--from`, `domain-routes.json`) or one of your addresses (`--to`, `account-aliases.json`). No IMAP. |
 | `python -m wicket.pin` | `set`, `clear` or `check` the user-immutable flag (`chflags uchg`) on each Message-ID's stored file, as `wicket resolve` finds it. set and clear act at once and keep the file's other flags; check writes nothing. Each exits 1 when an ID has no stored file or its flag is not what the verb asks. No IMAP. |
+| `python -m wicket.index` | `refresh` the search index, a SQLite database of where each address sits in the manifests, which `wicket filter` reads to skip scanning them; `check` it. Filter answers the same without it ([`docs/INDEX.md`](docs/INDEX.md)). No IMAP. |
 | `python -m wicket.summary refresh` | Rewrite each account's `summary.txt` whole, from its manifest and `messages/`: the counts and the newest message file. No IMAP; never creates an account. |
 | `python -m wicket.mailjobs` | `list` each listed package's rows, `run` the dispatch: test the mail wicket filed within `--last` (each `.eml`'s modified time, required) against the `mailjobs.json` rows of every package `~/.config/wicket/mailjobs/settings.json` lists and start each matching row's handler once, detached, through a waiter that logs its exit (`mailjobs.exit`); and `failures`, each row whose handler exited non-zero in the last day ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). `run` is a dry run unless `--apply`. No IMAP. |
 
@@ -394,6 +396,7 @@ is a search.
 | `--attachment [EXT]` | With no value, a message with any attachment (`has:attachment`); with an extension, `pdf` or `.pdf`, an attachment of that type (`attachment:pdf`). |
 | `--after TIME`, `--before TIME` | Received at or after `TIME` (`after:TIME`), or before it (`before:TIME`): the manifest's `date`, in UTC. `TIME` is an ISO 8601 date-time with its offset (`2026-12-29T09:00+05:30`, or `Z`), or a date (`2026-12-29` or `2026/12/29`), the start of that day in UTC. A date-time with no offset exits 2. |
 | `--mail-account ACCOUNT` | Search only this account (a mailbox or a bucket); repeatable. Absent: every account. A name with no folder under `accounts/` exits 2. |
+| `--no-index` | Scan every manifest, as with no search index ([`docs/INDEX.md`](docs/INDEX.md)). The result is the same; it is the reference the index is checked against. |
 | `--json` | A list object of `message` rows: every key of the manifest row as stored, and `object`, `account` (the account) and `file`. |
 
 **`wicket contacts harvest`** is the census of the addresses in stored mail: the harvest
@@ -470,7 +473,8 @@ written (plain text), or as empty, and the message is filed; each header it rais
 | `--mail-account ACCOUNT` | Send **every** thread to this one account instead of routing each. A *destination, not a filter*: it does not select which messages are ingested, so naming the wrong one files the whole folder into the wrong account. Omit it to route. |
 | `--tag TAG` | A tag recorded in the manifest `labels` for every newly-added message (a flat export carries no provider labels); repeatable (`--tag a --tag b`). Applied only to mail filed this run; archived rows are untouched. |
 | `--no-delete` | Leave the source folder untouched (do not move archived `.eml` to `~/.Trash`). |
-| `--dry-run` | Parse and report what would be added; write nothing, trash nothing. |
+| `--no-index` | Do not refresh the search index after filing ([`docs/INDEX.md`](docs/INDEX.md)). Cron's per-account runs pass it and refresh once after the last account. |
+| `--dry-run` | Parse and report what would be added; write nothing, trash nothing, refresh nothing. |
 | `--json` | Print the result as JSON instead of text: `mode` (`staged`, `routed`, `single`), `dry_run`, `to_trash`, and that mode's stats. |
 
 The run summary lists each filed `.eml` grouped by its directory (`YYYY/MM/`), so you
@@ -508,7 +512,7 @@ when it failed; no job sends mail, because its line sends what it prints there t
 
 | Job | Schedule | What it does |
 |---|---|---|
-| `fetch_last2d` | hourly at :00 | clear every HALT older than 720 minutes, then for each account `fetch --last 2d --non-interactive` and `ingest --staged`, then `python -m wicket.summary refresh`. |
+| `fetch_last2d` | hourly at :00 | clear every HALT older than 720 minutes, then for each account `fetch --last 2d --non-interactive` and `ingest --staged --no-index`, then `python -m wicket.index refresh` once, then `python -m wicket.summary refresh`. |
 | `fetch_full` | daily at 07:30 | the same, with no `--last`. |
 | `summary` | hourly at :40 | `python -m wicket.summary refresh`. |
 | `mailjobs` | hourly at :30 | `python -m wicket.mailjobs run --last 2d --apply`, its stdout to `/dev/null`: each match reaches its handler on every run whose window covers its filing time, so every handler must be idempotent ([`docs/MAILJOBS.md`](docs/MAILJOBS.md)). |
@@ -621,6 +625,7 @@ The variables wicket owns; renaming one is a breaking change to wicket:
 | `WICKET_DOMAIN_ALIASES` | Where `domain-aliases.json` is. | `<mail-root>/mappings/domain-aliases.json` | `wicket.domains.domain_aliases_path` |
 | `WICKET_EXCLUDED_LISTS` | Where `excluded-lists.json` is. | `<mail-root>/mappings/excluded-lists.json` | `wicket.exclusions.excluded_lists_path` |
 | `WICKET_EXCLUDED_SENDERS` | Where `excluded-senders.json` is. | `<mail-root>/mappings/excluded-senders.json` | `wicket.exclusions.excluded_senders_path` |
+| `WICKET_INDEX` | Where the search index's database is ([`docs/INDEX.md`](docs/INDEX.md)): any name, any path. | `<mail-root>/.index/search.sqlite3` | `wicket.sqlindex.database_path` |
 
 ### Dependencies
 
@@ -759,6 +764,7 @@ writes are the **halt dir** and the **log dir**, which hold no mail:
 | `<mail-root>/accounts/<account>/summary.txt` | The account's counts and newest message file, written whole by `python -m wicket.summary refresh`; a plain `wicket report` reads only these. |
 | `<mail-root>/accounts/<account>/messages/YYYY/MM/<stem>.eml` | Filed messages, one file per message, named by its stem and filed under its own month; never moved. Written only by `ingest`. |
 | `<mail-root>/accounts/<account>/staging/<thread-id>/<msgid>@<INTERNALDATE>.eml` | What `fetch` got and `ingest --staged` has not yet filed. |
+| `<mail-root>/.index/search.sqlite3` | The search index: where each address sits in the manifests, rebuilt from them whenever it cannot be read; `wicket filter` answers the same without it. Written only by a refresh (`ingest`, `python -m wicket.index refresh`); its folder holds a `.gitignore` of `*` ([`docs/INDEX.md`](docs/INDEX.md)). |
 | `<mail-root>/.duplicates/<account>/<label>/YYYY-MM/<msgid>.eml` | Copies of mail the account already holds. Never unlinked; `fetch` counts them as got. |
 | `~/.local/state/wicket/halt/<account>` | The account's HALT (`$XDG_STATE_HOME/wicket/halt/`): present means halted. Written and removed only by `wicket.auth`. |
 | `~/.local/state/wicket/log/<account>.log` | The account's log: fetch's counts and years, what each ingest filed, and every HALT set and cleared. Never a subject, another address, a path or a secret. |
@@ -980,6 +986,9 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.contacts harvest   [subcommand] OK
   python -m wicket.summary   [Pattern 3 (leaf)] OK
     python -m wicket.summary refresh   [subcommand] OK
+  python -m wicket.index   [Pattern 3 (leaf)] OK
+    python -m wicket.index refresh   [subcommand] OK
+    python -m wicket.index check   [subcommand] OK
   python -m wicket.pin   [Pattern 3 (leaf)] OK
     python -m wicket.pin set   [subcommand] OK
     python -m wicket.pin clear   [subcommand] OK

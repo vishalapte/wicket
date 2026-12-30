@@ -100,6 +100,13 @@ def commands() -> list[tuple[str, str]]:
             ),
         ),
         (
+            "index",
+            (
+                "The search index: a SQLite database of where each address sits in the "
+                "manifests, which wicket filter reads to skip scanning them."
+            ),
+        ),
+        (
             "pin",
             (
                 "Lock a stored message's file against deletion (the macOS "
@@ -201,6 +208,7 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
         tags=args.tag,
         no_delete=args.no_delete,
         dry_run=args.dry_run,
+        no_index=args.no_index,
     )
     return json_renderer.show(args, result, plaintext.print_ingest)
 
@@ -217,6 +225,7 @@ def _cmd_filter(args: argparse.Namespace) -> int:
         attachment=args.attachment,
         after=args.after,
         before=args.before,
+        no_index=args.no_index,
     )
     return json_renderer.show(args, result, plaintext.print_filter)
 
@@ -550,6 +559,12 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         "volatile inbox. A message whose thread could not be routed always keeps "
         "its file, and nothing is ever unlinked: the Trash is the undo.",
     )
+    p_ingest.add_argument(
+        "--no-index",
+        action="store_true",
+        help="Leave the search index alone: do not refresh it after filing. Cron's "
+        "per-account runs pass it and refresh once after the last account.",
+    )
     p_ingest.set_defaults(func=_cmd_ingest)
 
     p_filter = sub.add_parser(
@@ -565,6 +580,12 @@ def parser() -> argparse.ArgumentParser:  # pylint: disable=too-many-statements
         ),
     )
     add_search_flags(p_filter)
+    p_filter.add_argument(
+        "--no-index",
+        action="store_true",
+        help="Leave the search index alone: scan every manifest, as with no index. "
+        "The result is the same; it is the reference the index is checked against.",
+    )
     p_filter.set_defaults(func=_cmd_filter)
 
     p_resolve = sub.add_parser(

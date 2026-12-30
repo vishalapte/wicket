@@ -25,3 +25,5 @@
 {"reason": "needs_setting", "exit": 2, "when": "cron set would switch snapshot or syncdata on while its file lacks a line the job needs", "fix": "Add <lines> to <file>, then run cron set again. Nothing was written."}
 {"reason": "crontab_refused", "exit": 1, "when": "the user crontab could not be read, holds a wicket BEGIN with no END, or ~/.config/wicket/cronjobs is a file", "fix": "Correct what the message names, then run python -m wicket.cron install again. The crontab was not modified."}
 {"reason": "needs_admin_extra", "exit": 2, "when": "admin serve ran where Jinja, which the admin page draws with, is not installed", "fix": "Install the admin extra: pip install 'wicket[admin]' (pipx: pipx inject wicket jinja2). Nothing was served."}
+{"reason": "index_busy", "exit": 2, "when": "another refresh of the search index is running", "fix": "Wait for it to finish; the next refresh indexes whatever it did not."}
+{"reason": "index_damaged", "exit": 1, "when": "a check of the search index found damage", "fix": "Run python -m wicket.index refresh, which rebuilds a damaged database from the manifests; filter scans the manifests meanwhile."}

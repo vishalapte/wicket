@@ -38,6 +38,12 @@ from wicket.exclusions import account_excluded, is_excluded
 from wicket.manifest import row_file, scan_account, year_files
 from wicket.message import addresses
 from wicket.records import Row
+from wicket.sqlindex import Plan, Search
+from wicket.sqlindex import address as address_plan
+from wicket.sqlindex import any_of
+from wicket.sqlindex import below as below_plan
+from wicket.sqlindex import domain as domain_plan
+from wicket.sqlindex import every_of
 
 ADDRESS_FIELDS = ("from", "to", "cc", "bcc")
 TEXT_FIELDS = (*ADDRESS_FIELDS, "subject", "attachments")
@@ -578,6 +584,44 @@ def _year_start(year: int) -> str:
     return f"{year:04d}-01-01T00:00:00+00:00"
 
 
+def index_plan(tree: Query) -> Plan | None:
+    """Step 2 by the search index (`wicket.sqlindex`, docs/INDEX.md): the messages that
+    could hold a row `row_test` keeps, or None when the index cannot narrow the tree.
+
+    An address, domain or below-domain term is its messages (a local part pattern is
+    narrowed by its domain alone, and `row_test` tests the pattern). ``AND`` is the
+    messages all its narrowed parts name (a part the index cannot narrow narrows nothing),
+    ``OR`` the messages any part names, None when one part cannot be narrowed, and ``NOT``
+    None: a set of candidates is never negated.
+    """
+    if isinstance(tree, Term):
+        return _term_plan(tree)
+    if tree.op == "not":
+        return None
+    plans = [index_plan(part) for part in tree.parts]
+    if tree.op == "and":
+        known = [plan for plan in plans if plan is not None]
+        return every_of(known) if known else None
+    if any(plan is None for plan in plans):
+        return None
+    return any_of([plan for plan in plans if plan is not None])
+
+
+def _term_plan(term: Term) -> Plan | None:
+    """An address, domain or below term's plan, split as `_matches` reads an address (at
+    its last ``@``); None for every other term."""
+    if term.field is not None and term.field not in ADDRESS_FIELDS:
+        return None
+    if term.kind == "address":
+        local, _at, name = term.value.rpartition("@")
+        return address_plan(term.field, local, name)
+    if term.kind == "domain":
+        return domain_plan(term.field, term.value)
+    if term.kind == "below":
+        return below_plan(term.field, term.value)
+    return None
+
+
 # --- step 3: the exact test on a decoded row ---------------------------------
 
 
@@ -692,7 +736,10 @@ def _texts(row: Row) -> list[str]:
 
 
 def held(
-    account: str, tree: Query | None, stems: Collection[str] | None = None
+    account: str,
+    tree: Query | None,
+    stems: Collection[str] | None = None,
+    index: Search | None = None,
 ) -> QuerySet:
     """Yield ``(row, eml_path)`` for every stored message of ``account`` (a mailbox or a
     bucket, as resolved) that ``tree`` matches (every one when None), in manifest order;
@@ -702,7 +749,9 @@ def held(
     as they are now; a malformed map raises ``ValueError``), and has its file under
     ``messages/<its shard's year>/`` (`manifest.row_file`). Only the shards of the years
     `shard_years` keeps are read, only the lines `shard_lines` keeps, and with ``stems``
-    only the lines holding one, are decoded. Read-only: no IMAP, no credentials.
+    only the lines holding one, are decoded. With ``index`` (`wicket.sqlindex.Search`), a
+    shard the index vouches for gives only its candidate lines, and every other shard is
+    read as above; the rows kept are the same. Read-only: no IMAP, no credentials.
     """
     find = year_files(resolve_messages_dir(account))
     excluded = account_excluded(account)
@@ -713,7 +762,13 @@ def held(
         lines, keep_row, years = shard_lines(tree), row_test(tree), shard_years(tree)
     if stems is not None:
         lines, keep_row = _stem_lines(stems, lines), _stem_test(stems, keep_row)
-    for year, row in scan_account(resolve_manifest_dir(account), lines, years):
+    indexed: Callable[[int, Path], list[Row] | None] | None = None
+    if index is not None:
+
+        def indexed(year: int, path: Path) -> list[Row] | None:
+            return index.rows(account, year, path)
+
+    for year, row in scan_account(resolve_manifest_dir(account), lines, years, indexed):
         if not row.get("downloaded") or is_excluded(row, excluded):
             continue
         if not keep_row(row):

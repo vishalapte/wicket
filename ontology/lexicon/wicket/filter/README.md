@@ -2,7 +2,7 @@
 name: filter
 kind: verb
 summary: "Read-only: the stored messages a search matches, newest first; no IMAP."
-invocations: ["--query \"from:example.com subject:invoice\"", "--from example.com", "--from a.com --from b.com", "--subject \"do not reply\"", "--attachment", "--attachment pdf", "--after 2026-12-29T09:00+05:30", "--from example.com --after 2026-12-01 --before 2026-12-02", "--mail-account you@example.com --to example.org", "--from example.com --json"]
+invocations: ["--query \"from:example.com subject:invoice\"", "--from example.com", "--from a.com --from b.com", "--subject \"do not reply\"", "--attachment", "--attachment pdf", "--after 2026-12-29T09:00+05:30", "--from example.com --after 2026-12-01 --before 2026-12-02", "--mail-account you@example.com --to example.org", "--from example.com --json", "--from example.com --no-index"]
 pnode: [../README.md]
 bearing: draft
 ---

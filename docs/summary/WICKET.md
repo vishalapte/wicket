@@ -204,6 +204,14 @@ in the record: mail neither catalogued nor filed is mail the report does not
 know about, and a plain report is only as fresh as the last `summary refresh`. It
 has no full-text search — it reads rows, not bodies.
 
+**The search index.** `wicket filter` may read a SQLite database at the mail root
+(`<mail-root>/.index/search.sqlite3`) of where each address sits in the manifests, so an
+address or domain search reads only its candidate lines instead of every shard. It is a
+derived copy, never a record: `ingest` refreshes it once after it files, the manifest line
+is still read and tested by the scan's own code, and a database that is absent, damaged,
+stale or of another version only sends filter back to the scan, with the same result and
+exit code (docs/INDEX.md).
+
 ### The destination model — accounts, and the owner's maps
 <!-- {version: "0.31.0", sources: {"src/wicket/domains.py": "9faad51a620a", "src/wicket/env.py": "1196b39b65b2", "src/wicket/root/api.py": "9af95adf5048", "src/wicket/root/lib/init.py": "70a38c5f2373"}} -->
 
@@ -426,6 +434,9 @@ consequence attached:
   messages is then filed in that account's `messages/` by its own date.
 - **Unrouted** — a thread no account claims. It is *not* filed, and its source file
   is left alone.
+- **Search index** — a SQLite database of where each address sits in the manifests,
+  derived from them and rebuilt at will. It only narrows which lines `filter` reads; the
+  manifest stays the record.
 
 ## Confidence
 

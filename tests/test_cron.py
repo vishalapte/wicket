@@ -297,10 +297,13 @@ def test_fetch_last2d_runs_each_accounts_steps_and_fails_when_one_does(
         [py, "-m", "wicket.halt", "clear", "--all", "--min", "720"],
         [py, "-m", "wicket", "fetch", "--mail-account", "bad@gmail.com",
          "--non-interactive", "--last", "2d"],
-        [py, "-m", "wicket", "ingest", "--staged", "--mail-account", "bad@gmail.com"],
+        [py, "-m", "wicket", "ingest", "--staged", "--mail-account", "bad@gmail.com",
+         "--no-index"],
         [py, "-m", "wicket", "fetch", "--mail-account", "you@gmail.com",
          "--non-interactive", "--last", "2d"],
-        [py, "-m", "wicket", "ingest", "--staged", "--mail-account", "you@gmail.com"],
+        [py, "-m", "wicket", "ingest", "--staged", "--mail-account", "you@gmail.com",
+         "--no-index"],
+        [py, "-m", "wicket.index", "refresh"],
         [py, "-m", "wicket.summary", "refresh"],
     ]  # fmt: skip
     assert result["code"] == 1

@@ -459,7 +459,7 @@ def test_a_busy_routed_ingest_logs_ingest_busy_per_account_then_the_refusal(
     }
     monkeypatch.setattr(root_api, "ingest_routed", lambda **_k: stats)
     with pytest.raises(ApiError) as refused:
-        root_api.ingest_root(src=tmp_path, no_delete=True)
+        root_api.ingest_root(src=tmp_path, no_delete=True, no_index=True)
     assert refused.value.reason == "busy"
     assert _bodies() == [
         f"account={ME} level=warning event=ingest.busy lock_pid=4242 left=1",

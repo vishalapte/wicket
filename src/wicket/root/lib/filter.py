@@ -11,15 +11,19 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from wicket.search import MessageRow, Query, held, message_row
+from wicket.sqlindex import Search
 
 
-def rows(accounts: Iterable[str], tree: Query | None) -> list[MessageRow]:
+def rows(
+    accounts: Iterable[str], tree: Query | None, index: Search | None = None
+) -> list[MessageRow]:
     """Every stored message of each account that ``tree`` matches (every one when None),
-    in account order."""
+    in account order; with ``index``, each shard it vouches for read by its candidates.
+    """
     return [
         message_row(account, row, path)
         for account in accounts
-        for row, path in held(account, tree)
+        for row, path in held(account, tree, index=index)
     ]
 
 
