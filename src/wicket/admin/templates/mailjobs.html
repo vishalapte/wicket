@@ -2,9 +2,10 @@
 {% import "_macros.html" as m %}
 {% block content %}
     {{ m.heading("Packages and their rows") }}{{ m.block(rows, token) }}
-    {{ m.heading("Failures, last " ~ last) }}
-    <form method="get" action="/mailjobs/" class="row g-2 align-items-end mb-2">
-        <div class="col-auto"><label class="form-label small text-body-secondary mb-0">Failures in the last<input type="text" class="form-control form-control-sm" name="last" value="{{ last }}"></label></div>
+    {{ m.heading("Handler failures") }}
+    <form method="get" action="/mailjobs/" class="row g-2 align-items-center mb-2" data-window>
+        <div class="col-auto small text-body-secondary">Failures in the last</div>
+        <div class="col-auto"><select class="form-select form-select-sm" name="last" aria-label="Window">{% for value, label in windows %}<option value="{{ value }}"{% if value == last %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
         {% if advanced %}<input type="hidden" name="{{ advanced_flag }}" value="1">{% endif %}
         <div class="col-auto"><button class="btn btn-sm btn-primary">Show</button></div>
     </form>

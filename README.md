@@ -561,9 +561,25 @@ Courier Prime, for code) over Bootstrap 5.3.9, all shipped inside the package an
 loads nothing from the internet, and no page carries an inline style or script. Its colours follow the system's light or dark setting until the
 navbar's Light, Dark or Auto button picks one, which the browser remembers. It prints an address with a new random token in it, opens it (`--no-open`
 prints it only), and serves until Ctrl-C; `--port N` picks the port (default: a free one).
-The home page shows each account's counts and last download, the HALTs, the cron jobs and
-the mailjobs failures of the last 7 days; the navbar leads to one page per config area:
-accounts, cron jobs, mailjobs, aliases, routes, excludes and HALTs.
+The navbar has four places. Overview says in one line whether anything needs you, then lists
+what needs you, what is paused and what is not known, each linked to the page that holds
+it, then each account's state, every mailbox first, then every bucket. Accounts shows each account's state, its last successful
+check and its last download, with Pause now or Resume now and Delete in its row. Filing
+rules has one page per map, named for what it edits: `/domain/routes/` (a sender domain's
+account, `domain-routes.json`), `/domain/aliases/` (`domain-aliases.json`),
+`/account/aliases/` (your addresses per account, `account-aliases.json`) and
+`/lists/excluded/` (`excluded-lists.json`). Jobs holds the Cron jobs and Mailjobs tabs:
+each cron job's switch, time and recent runs, with Run now in its row. An old address
+(`/account/routes/`, `/alias/`, `/exclude/`, `/halt/`) sends the browser on to its new page.
+
+The verdict and every account state come from `python -m wicket.health check`, which reads
+what wicket already writes: `wicket.log` (each cron step's `cron.run` and `cron.exit`, each
+request's `wicket.end`, each HALT), `cron.log`, each account's `summary.txt`, the HALTs and
+the cron job files. Last download is not last successful check: a mailbox with no new mail
+is checked and downloads nothing. A check is healthy only on a recorded, successful, on-time
+fetch and filing for every mailbox that is not paused; a missing log or a mailbox with no
+record is "not known", never healthy. A pause you set is no failure. A pause wicket set (an
+app password refused, for example) needs you.
 
 Every page calls the same api functions the CLI verbs call, and every button posts to one, so a
 button refuses, or writes, exactly as its verb does. A button whose verb needs `--apply` shows
@@ -572,10 +588,14 @@ A cron job's on or off is a switch: flipping it runs `cron set --switch --apply`
 `cron install --apply`, and a refused set installs nothing. Pages name each job in words and
 say when it runs in words; the Advanced link at the top of a page adds file paths, raw cron
 times and whose code a job runs, and keeps them on across the navbar. The Mailjobs page shows a
-row's accounts only when the row names its own list. A request without the token, or for a host other than
+row's accounts only when the row names its own list. Run now first shows what the job will do and to which accounts, then starts the job's own
+crontab line in the background, as cron would, and returns to the Jobs page; its result
+shows there once it ends. A change that is done returns to the updated page with a Done line,
+so a reload never posts it again. A request without the token, or for a host other than
 127.0.0.1 or localhost, is refused, and a write must be a POST carrying the token, so another
 site open in the browser cannot reach it. The page takes no app password (`wicket init` asks for
-it at a terminal) and opens no IMAP connection.
+it at a terminal) and opens no IMAP connection itself; a fetch job started by Run now opens
+one, read-only, as it does under cron.
 
 ## Settings
 
@@ -1003,6 +1023,8 @@ python -m wicket   [Pattern 2 (discovery + own CLI)] OK
     python -m wicket.cron run   [subcommand] OK
     python -m wicket.cron set   [subcommand] OK
     python -m wicket.cron switch   [subcommand] OK
+  python -m wicket.health   [Pattern 3 (leaf)] OK
+    python -m wicket.health check   [subcommand] OK
   python -m wicket.admin   [Pattern 3 (leaf)] OK
     python -m wicket.admin serve   [subcommand] OK
   python -m wicket.benchmark   [Pattern 3 (leaf)] OK

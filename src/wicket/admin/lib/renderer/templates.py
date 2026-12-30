@@ -52,6 +52,10 @@ TONES: dict[str, str] = {
     "unavailable": "warning",
     "ready": "success",
     "skip": "warning",
+    "ok": "success",
+    "failed": "danger",
+    "never ended": "danger",
+    "running": "info",
 }
 
 
@@ -87,11 +91,11 @@ def render(name: str, nav: Sequence[tuple[str, str]], **context: object) -> str:
 
 
 def when(value: object) -> str:
-    """An ISO-8601 time as ``YYYY-MM-DD HH:MM`` in UTC, or a dash. A time with an offset
+    """An ISO-8601 time as ``YYYY-MM-DD HH:MM`` in UTC, or nothing. A time with an offset
     (a HALT's set time, a handler's start) is turned to UTC first; one without is shown
     as written."""
     if not isinstance(value, str) or not value:
-        return "-"
+        return ""
     moment = datetime.fromisoformat(value)
     if moment.tzinfo is not None:
         value = moment.astimezone(timezone.utc).isoformat()
@@ -101,7 +105,7 @@ def when(value: object) -> str:
 def ago(seconds: object) -> str:
     """An age in seconds, in the largest whole unit: 45 s, 12 min, 3 h, 2 d."""
     if not isinstance(seconds, int):
-        return "-"
+        return ""
     for size, unit in ((86400, "d"), (3600, "h"), (60, "min")):
         if seconds >= size:
             return f"{seconds // size} {unit}"
@@ -111,7 +115,7 @@ def ago(seconds: object) -> str:
 def home(value: object) -> str:
     """A path as the owner types it: the home folder written as ``~``."""
     if not value:
-        return "-"
+        return ""
     path, mine = str(value), str(Path.home())
     if path == mine or path.startswith(mine + "/"):
         return "~" + path[len(mine) :]
@@ -119,14 +123,14 @@ def home(value: object) -> str:
 
 
 def text(value: object) -> str:
-    """A value as a person reads it: a dash for nothing, yes or no, a list joined, a number
-    with its thousands marked."""
+    """A value as a person reads it: nothing for nothing (an empty cell stays blank), yes
+    or no, a list joined, a number with its thousands marked."""
     if value is None or value == "":
-        return "-"
+        return ""
     if isinstance(value, bool):
         return "yes" if value else "no"
     if isinstance(value, (list, tuple)):
-        return ", ".join(str(item) for item in value) or "-"
+        return ", ".join(str(item) for item in value)
     if isinstance(value, int):
         return f"{value:,}"
     return str(value)
@@ -140,9 +144,35 @@ Column = tuple[str, str, Callable[[object], "str | Cell"] | None]
 ROW = ""
 
 
+#: The show functions whose cells are times: right-aligned, never wrapped (`time_show`).
+_TIME_SHOWS: list[object] = []
+
+
+def time_show(
+    show: Callable[[object], "str | Cell"],
+) -> Callable[[object], "str | Cell"]:
+    """Mark ``show`` as a time column's: its cells read as numbers do (`_numeric`)."""
+    _TIME_SHOWS.append(show)
+    return show
+
+
+def stamp(age_text: str, exact: str) -> Cell:
+    """A time as its age with its exact time beside it (``12 min ago``, ``2026-12-30 13:20
+    UTC``), or a blank cell when it has none."""
+    return {"text": age_text, "exact": exact} if exact else {"text": ""}
+
+
+def chips(items: Sequence[tuple[str, dict[str, object]]]) -> Cell:
+    """A cell of chips, each its text and the remove button (`button`) it posts."""
+    return {"text": "", "chips": [{"text": t, "remove": b} for t, b in items]}
+
+
 def badge(value: object) -> Cell:
-    """A state as a badge: on, off, unavailable, ready, skip (`TONES`)."""
-    return {"text": text(value), "badge": TONES.get(str(value), "light")}
+    """A state as a badge in its tone (`TONES`), any other in grey; nothing, a blank
+    cell."""
+    if value is None or value == "":
+        return {"text": ""}
+    return {"text": text(value), "badge": TONES.get(str(value), "secondary")}
 
 
 def _number(value: object) -> bool:
@@ -153,7 +183,7 @@ def _numeric(rows: Sequence[Mapping[str, object]], key: str, show: object) -> bo
     """Whether a column reads as numbers: a time (`when`, `ago`), or every value a number.
     Such a column is right-aligned in tabular figures, its header too, and never wraps.
     """
-    if show in (when, ago):
+    if show in (when, ago) or show in _TIME_SHOWS:
         return True
     values = [row.get(key) for row in rows if row.get(key) is not None]
     return bool(values) and all(_number(v) for v in values)
@@ -187,20 +217,28 @@ def table(
     }
 
 
-def button(
+def button(  # pylint: disable=too-many-arguments
     action: str,
     submit: str,
     hidden: Mapping[str, str],
     *,
     fields: Sequence[tuple[str, str]] = (),
+    picker: Sequence[dict[str, object]] = (),
+    tone: str = "outline-secondary",
+    fold: str = "",
 ) -> dict[str, object]:
     """One row's button that posts ``hidden`` and the token to ``action``, after a small
-    text field per (name, placeholder) in ``fields``."""
+    text field per (name, placeholder) in ``fields`` and each input (`text_input`,
+    `select_input`) in ``picker``; drawn in ``tone``, a Bootstrap ``btn-*`` name. With
+    ``fold``, the inputs and the button stay folded under a button of those words."""
     return {
+        "fold": fold,
         "action": action,
         "submit": submit,
         "hidden": dict(hidden),
         "fields": list(fields),
+        "picker": list(picker),
+        "tone": tone,
     }
 
 
@@ -233,8 +271,9 @@ def form(  # pylint: disable=too-many-arguments
 Input = dict[str, object]
 
 
-def text_input(name: str, label: str) -> Input:
-    return {"kind": "text", "name": name, "label": label}
+def text_input(name: str, label: str, kind: str = "text") -> Input:
+    """A text input; ``kind`` ``time`` is the browser's HH:MM picker."""
+    return {"kind": kind, "name": name, "label": label}
 
 
 def select_input(

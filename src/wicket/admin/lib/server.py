@@ -18,8 +18,8 @@ import hmac
 import re
 import secrets
 import sys
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -58,14 +58,22 @@ ActionAnswer = Callable[[Mapping[str, str], str], tuple[HTTPStatus, str]]
 class Routes:
     """What each path shows: ``pages`` by GET path, each its title and a function of the
     query and the token that writes its whole document; ``actions`` by POST path, each a
-    function of the form and the token that returns the status and the document."""
+    function of the form and the token that returns the status and the document, or
+    303 (See Other) and the local path the browser goes to next; ``menu``, when given,
+    is the navbar; ``moved``, an old page path and the page that replaced it, which a GET
+    of the old path is sent on to, its query kept."""
 
     pages: Mapping[str, tuple[str, PageBody]]
     actions: Mapping[str, ActionAnswer]
+    menu: Sequence[tuple[str, str]] = ()
+    moved: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def nav(self) -> list[tuple[str, str]]:
-        """The navbar: each page's path and title, in the order ``pages`` lists them."""
+        """The navbar: ``menu``'s paths and titles, else each page's, in the order
+        ``pages`` lists them."""
+        if self.menu:
+            return list(self.menu)
         return [(path, title) for path, (title, _) in self.pages.items()]
 
 
@@ -191,6 +199,11 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN, "no token: open the address serve printed"
             )
             return
+        moved = self.server.routes.moved.get(parts.path)
+        if moved is not None:
+            rest = f"?{urlencode(query)}" if query else ""
+            self._send(HTTPStatus.FOUND, "", {"Location": moved + rest})
+            return
         if parts.path not in self.server.routes.pages:
             self._refuse(HTTPStatus.NOT_FOUND, f"no page {parts.path}")
             return
@@ -237,4 +250,13 @@ class Handler(BaseHTTPRequestHandler):
             self._refuse(HTTPStatus.NOT_FOUND, f"no button {path}")
             return
         status, document = action(form, self.server.token)
+        if (
+            status == HTTPStatus.SEE_OTHER
+            and document.startswith("/")
+            and not document.startswith("//")
+        ):
+            # A change done: the browser loads the updated page, so a reload never posts
+            # the form again.
+            self._send(status, "", {"Location": document})
+            return
         self._send(status, document)

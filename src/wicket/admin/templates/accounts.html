@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block tools %}
+    <div class="d-flex flex-wrap gap-2" data-halt-toolbar>
+        <form method="post" action="/halt/set/">{{ m.hidden(token, {"all": "1", "back": "/account/"}) }}<button class="btn btn-sm btn-outline-secondary">Pause all mailboxes now</button></form>
+        {% if in_force %}
+            <form method="post" action="/halt/clear/">{{ m.hidden(token, {"all": "1", "back": "/account/"}) }}<button class="btn btn-sm btn-outline-secondary">Resume all now</button></form>
+            <form method="post" action="/halt/clear/">{{ m.hidden(token, {"all": "1", "back": "/account/"}) }}<div class="input-group input-group-sm flex-nowrap"><span class="input-group-text">Resume pauses older than</span><input type="number" min="0" class="form-control" name="min" aria-label="minutes" required><span class="input-group-text">min</span><button class="btn btn-outline-secondary">Resume now</button></div></form>
+        {% endif %}
+    </div>
+{% endblock %}
+{% block content %}
+    {{ m.block(rows, token) }}
+{% endblock %}

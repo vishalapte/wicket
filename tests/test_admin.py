@@ -23,10 +23,10 @@ from urllib.parse import urlsplit
 import pytest
 
 import wicket
-from tests.conftest import ME, admin_request, mail_root, stored
+from tests.conftest import ME, admin_request, link_account, mail_root, stored
 from wicket import env
 from wicket.admin import __main__ as admin_cli
-from wicket.admin import web
+from wicket.admin import rules, views, web
 from wicket.admin.lib import server as admin_server
 from wicket.admin.lib.renderer import templates
 from wicket.cron.lib import crontab as cron_crontab
@@ -50,20 +50,28 @@ _CHECKS = [
         id="a_host_other_than_this_machine_is_refused",
     ),
     pytest.param(
-        ("POST", "/alias/create/", True, None, False, None, 403),
+        ("POST", "/domain/aliases/create/", True, None, False, None, 403),
         id="a_post_without_the_form_token_is_refused",
     ),
     pytest.param(
-        ("POST", "/alias/create/", True, None, True, "http://evil.example", 403),
+        (
+            "POST",
+            "/domain/aliases/create/",
+            True,
+            None,
+            True,
+            "http://evil.example",
+            403,
+        ),
         id="a_post_from_another_origin_is_refused",
     ),
     # what no-referrer made a browser send: refused, so the same-origin policy must hold
     pytest.param(
-        ("POST", "/alias/create/", True, None, True, "null", 403),
+        ("POST", "/domain/aliases/create/", True, None, True, "null", 403),
         id="a_button_posts_with_the_headers_a_browser_sends_under_that_policy-null",
     ),
     pytest.param(
-        ("POST", "/alias/create/", True, None, True, "own", 200),
+        ("POST", "/domain/aliases/create/", True, None, True, "own", 303),
         id="a_button_posts_with_the_headers_a_browser_sends_under_that_policy-own",
     ),
 ]
@@ -95,8 +103,8 @@ def test_a_request_is_answered_only_when_it_passes_every_check(
     )
     assert got == status
     written = (tmp_path / "mail" / "mappings" / "domain-aliases.json").exists()
-    assert written == (method == "POST" and status == 200)
-    assert status == 200 or "Cron jobs</h2>" not in text
+    assert written == (method == "POST" and status == 303)
+    assert status in (200, 303) or "Accounts</h2>" not in text
 
 
 def test_the_printed_address_sets_the_cookie_and_drops_the_token(
@@ -140,11 +148,14 @@ def test_every_page_renders_with_the_navbar_and_its_headers(
         assert "style=" not in text and "<style" not in text
 
 
-def test_the_home_page_shows_each_section(server: admin_server.AdminServer) -> None:
+def test_the_home_page_shows_the_verdict_then_the_accounts_and_no_copied_table(
+    server: admin_server.AdminServer,
+) -> None:
     _, _, text = admin_request(server, "GET", "/")
-    for title in ("Accounts", "HALTs", "Cron jobs"):
-        assert f">{title}</h2>" in text
-    assert ME in text
+    assert text.index("data-verdict=") < text.index(">Accounts</h2>")
+    for title in ("HALTs", "Cron jobs", "Mailjobs failures"):
+        assert f">{title}</h2>" not in text
+    assert ME in text and ">Not known</h2>" in text
 
 
 def test_the_home_page_counts_each_account_and_hides_the_api_bookkeeping(
@@ -156,8 +167,8 @@ def test_the_home_page_counts_each_account_and_hides_the_api_bookkeeping(
     summary_api.refresh_summary()
     _, _, text = admin_request(server, "GET", "/")
     row = text.split(f"<td>{ME}</td>", 1)[1].split("</tr>", 1)[0]
-    number = '<td class="text-end text-nowrap">'
-    assert row.startswith(f"{number}2</td>{number}1</td>{number}1</td>")
+    numbers = re.findall(r'<td class="text-end text-nowrap">([^<]+)</td>', row)
+    assert numbers == ["1", "1"]
     for key in ("object", "has_more", "view"):
         assert f">{key}<" not in text and f"{key}:" not in text
 
@@ -165,10 +176,9 @@ def test_the_home_page_counts_each_account_and_hides_the_api_bookkeeping(
 def test_an_empty_account_says_what_is_missing_and_the_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    mail_root(tmp_path, monkeypatch, ME)
+    mail_root(tmp_path, monkeypatch)
     body = web.PAGES["/"][1]({}, "t")
     assert "No accounts yet." in body and "wicket init" in body
-    assert "No HALTs" in body
 
 
 # racecar: pins-existing a GET never wrote; the test now asks real pages, not a 404
@@ -193,7 +203,7 @@ def _post_with_length(
     request and the fixture can shut it down."""
     conn = http.client.HTTPConnection(admin_server.HOST, server.port, timeout=5)
     try:
-        conn.putrequest("POST", "/alias/create/", skip_accept_encoding=True)
+        conn.putrequest("POST", "/domain/aliases/create/", skip_accept_encoding=True)
         conn.putheader("Host", f"{admin_server.HOST}:{server.port}")
         conn.putheader("Cookie", f"{server.cookie}={server.token}")
         for name, value in headers.items():
@@ -240,27 +250,37 @@ def test_a_form_length_is_refused_unless_a_count_within_the_limit(
 
 
 # One button: its path, its form, the file --apply writes (under the scratch home), a check
-# of what the file then holds, and the page its answer links back to.
+# of what the file then holds, and the page its answer links back to and Apply returns to.
 _BUTTONS = [
     pytest.param(
         (
-            "/alias/create/",
+            "/domain/aliases/create/",
             {"primary": "a.com", "item": "b.com c.com"},
             "mail/mappings/domain-aliases.json",
             lambda text: json.loads(text) == {"a.com": ["b.com", "c.com"]},
-            ("/alias/", "Aliases"),
+            ("/domain/aliases/", "Domain aliases"),
         ),
         id="a_button_is_its_api_dry_run_until_apply+a_button_answer_links_back_to_its_page",
     ),
     pytest.param(
         (
-            "/account/routes/create/",
-            {"account": "travel", "kind": "from", "value": "x.com"},
+            "/domain/routes/create/",
+            {"account": "travel", "value": "x.com"},
             "mail/mappings/domain-routes.json",
             lambda text: "x.com" in json.loads(text)["travel"],
-            ("/account/routes/", "Routes"),
+            ("/domain/routes/", "Routes"),
         ),
         id="posting_a_route_previews_it",
+    ),
+    pytest.param(
+        (
+            "/account/aliases/create/",
+            {"account": ME, "value": "me@a.example"},
+            "mail/mappings/account-aliases.json",
+            lambda text: "me@a.example" in json.loads(text)[ME],
+            ("/account/aliases/", "Account aliases"),
+        ),
+        id="posting_an_account_alias_writes_only_account_aliases",
     ),
     pytest.param(
         (
@@ -287,10 +307,15 @@ def test_a_button_is_its_api_dry_run_until_apply(
     form = {**fields, "token": server.token}
     status, _, text = admin_request(server, "POST", path, form=form)
     assert status == 200 and "Dry run" in text and 'value="1"' in text
-    assert f'<a href="{page}">back to {title}</a>' in text
+    assert f'<a href="{page}">Back to {title}</a>' in text
     assert not written.exists()
-    status, _, _ = admin_request(server, "POST", path, form={**form, "apply": "1"})
-    assert status == 200 and holds(written.read_text(encoding="utf-8"))
+    status, headers, _ = admin_request(
+        server, "POST", path, form={**form, "apply": "1"}
+    )
+    assert status == 303 and headers["location"].startswith(f"{page}?done=")
+    assert holds(written.read_text(encoding="utf-8"))
+    _, _, text = admin_request(server, "GET", headers["location"])
+    assert "data-done>Done: " in text or "data-done>Done:" in text
 
 
 def test_a_refusal_is_shown_with_400(
@@ -309,7 +334,7 @@ def test_a_refusal_is_shown_with_400(
     status, _, text = admin_request(
         server,
         "POST",
-        "/exclude/create/",
+        "/lists/excluded/create/",
         form={
             "list": "x.example",
             "account": "nobody@example.com",
@@ -354,13 +379,14 @@ def test_serve_prints_the_address_and_stops_on_ctrl_c(
     assert opened.getvalue() == ""
 
 
-def test_the_overview_shows_six_figures_under_the_last_download(
+def test_the_overview_shows_six_linked_figures_under_the_verdict(
     server: admin_server.AdminServer,
 ) -> None:
     _, _, text = admin_request(server, "GET", "/")
-    assert text.count("data-figure") == 6
-    assert text.index('id="last-download"') < text.index("data-figure")
-    assert "Last download:" in text
+    cards = re.findall(r'<a class="card[^"]*" href="([^"]+)" data-figure>', text)
+    assert len(cards) == 6 and set(cards) <= set(web.PAGES)
+    assert text.index("data-verdict=") < text.index("data-figure")
+    assert "border-danger" not in text
 
 
 # racecar: pins-existing a stylesheet-literal assert dropped; the page assert kept
@@ -380,7 +406,7 @@ def test_number_and_time_columns_are_right_aligned_and_never_wrap(
     head = text.split("<thead>", 1)[1].split("</thead>", 1)[0]
     right = '<th class="text-end text-nowrap">'
     assert f"{right}Downloaded</th>" in head
-    assert f"{right}Last download (UTC)</th>" in head
+    assert f"{right}Last download</th>" in head
     assert "<th>Account</th>" in head
 
 
@@ -401,9 +427,13 @@ def test_each_cron_row_has_its_buttons_flush_right(
     assert table.count(RIGHT) == rows
     assert '<th class="text-end text-nowrap"></th>' in table
     assert table.count('action="/cron/set/"') == rows
-    assert table.count('name="schedule"') == rows and "Change time (dry run)" in table
+    assert table.count('action="/cron/run/"') == rows
+    assert table.count('name="repeat"') == rows and table.count('type="time"') == rows
+    assert table.count(">Change time</summary>") == rows
+    assert 'name="schedule"' not in table and 'action="/cron/install/"' not in text
+    _, _, text = admin_request(server, "GET", "/cron/?advanced=1")
+    table = text[text.index("<table") : text.index("</table>")]
     assert table.count('placeholder="mm hh dom mon dow"') == rows
-    assert "M H DOM MON DOW" not in text
     assert 'name="job" value="summary"' in text and 'action="/cron/install/"' in text
 
 
@@ -416,6 +446,7 @@ def test_each_account_row_has_its_dry_run_button_in_the_last_column(
     last = row[row.rindex("<td") :]
     assert last.startswith(RIGHT) and 'action="/account/delete/"' in last
     assert f'name="name" value="{ME}"' in last and "Delete (dry run)" in last
+    assert 'action="/halt/set/"' in last and ">Pause now</button>" in last
 
 
 def test_the_cron_page_hides_paths_code_and_commands_unless_advanced(
@@ -438,11 +469,11 @@ def test_the_cron_page_hides_paths_code_and_commands_unless_advanced(
         ("*/15 * * * *", "every 15 minutes"),
         ("0 6 * * 1", "weekly on Monday at 06:00"),
         ("0 6 1 * *", "custom schedule"),
-        (None, "-"),
+        (None, ""),
     ],
 )
 def test_a_schedule_reads_in_words(value: object, words: str) -> None:
-    assert web.plain_schedule(value) == words
+    assert views.plain_schedule(value) == words
 
 
 class _Crontab:
@@ -478,8 +509,10 @@ def test_a_switch_click_sets_the_job_and_installs_the_crontab(
     status, _, _ = admin_request(server, "GET", "/cron/toggle/")
     assert status == 404 and "switch = off" in job.read_text(encoding="utf-8")
     form = {"job": "summary", "switch": "on", "token": server.token}
-    status, _, text = admin_request(server, "POST", "/cron/toggle/", form=form)
-    assert status == 200 and "Account summaries switched on" in text
+    status, headers, _ = admin_request(server, "POST", "/cron/toggle/", form=form)
+    assert status == 303 and headers["location"] == "/cron/?done=cron-toggle-on"
+    _, _, text = admin_request(server, "GET", headers["location"])
+    assert "Switched on. The crontab is written." in text
     assert job.read_text(encoding="utf-8") == "switch = on\nschedule = 40 * * * *\n"
     assert fake_crontab.writes == 1 and "run summary" in fake_crontab.text
 
@@ -518,14 +551,14 @@ def test_a_jobs_note_comes_from_its_cause_code_never_its_words(
         "reason": "no words to read",
         "cause": cause,
     }
-    assert web.plain_reason(row) == note
+    assert views.plain_reason(row) == note
 
 
 def test_each_jobs_name_on_the_page_is_its_label_in_the_cron_jobs_list() -> None:
-    assert [web.job_label(job.name) for job in cron_jobs.JOBS] == [
+    assert [views.job_label(job.name) for job in cron_jobs.JOBS] == [
         job.label for job in cron_jobs.JOBS
     ]
-    assert web.job_label("nope") == "nope"
+    assert views.job_label("nope") == "nope"
 
 
 # One listing: its view, the api's result, each row's cells, and one hidden value each row's
@@ -533,30 +566,39 @@ def test_each_jobs_name_on_the_page_is_its_label_in_the_cron_jobs_list() -> None
 _LISTINGS = [
     pytest.param(
         (
-            web._excludes,  # pylint: disable=protected-access
+            rules._excludes,  # pylint: disable=protected-access
             {"object": "exclusion", "account": ME, "lists": ["b.example", "a.example"]},
-            [[ME, "a.example"], [ME, "b.example"]],
+            [[ME, "a.example"], ["", "b.example"]],
             ("list", ["a.example", "b.example"]),
         ),
         id="two_excluded_lists_of_one_account_are_two_rows_in_order",
     ),
     pytest.param(
         (
-            web._aliases,  # pylint: disable=protected-access
+            rules._aliases,  # pylint: disable=protected-access
             {"primary": "a.com", "domains": ["b.com", "c.com"]},
-            [["a.com", "b.com"], ["a.com", "c.com"]],
-            ("item", ["b.com", "c.com"]),
+            [["a.com", ""]],
+            ("primary", ["a.com"]),
         ),
-        id="aliases_and_routes_are_one_row_per_item-aliases",
+        id="a_domain_is_one_row_its_aliases_chips",
     ),
     pytest.param(
         (
-            web._route_rows,  # pylint: disable=protected-access
-            {"account": "travel", "domains": ["x.com"], "addresses": [ME]},
-            [["travel", "sender domain", "x.com"], ["travel", "your address", ME]],
+            rules._route_rows("from"),  # pylint: disable=protected-access
+            {"account": "travel", "domains": ["x.com", "y.com"], "addresses": [ME]},
+            [["travel", "x.com"], ["", "y.com"]],
             ("account", ["travel", "travel"]),
         ),
         id="aliases_and_routes_are_one_row_per_item-routes",
+    ),
+    pytest.param(
+        (
+            rules._route_rows("to"),  # pylint: disable=protected-access
+            {"account": "travel", "domains": ["x.com"], "addresses": [ME]},
+            [["travel", ME]],
+            ("to", [ME]),
+        ),
+        id="the_account_aliases_page_lists_only_addresses",
     ),
 ]
 
@@ -591,10 +633,10 @@ def _add_row(text: str) -> tuple[int, int, str]:
     ("page", "action", "names"),
     [
         ("/account/", "/account/create/", ["name"]),
-        ("/alias/", "/alias/create/", ["primary", "item"]),
-        ("/exclude/", "/exclude/create/", ["account", "list"]),
-        ("/halt/", "/halt/set/", ["account"]),
-        ("/account/routes/", "/account/routes/create/", ["account", "kind", "value"]),
+        ("/domain/aliases/", "/domain/aliases/create/", ["primary", "item"]),
+        ("/lists/excluded/", "/lists/excluded/create/", ["account", "list"]),
+        ("/domain/routes/", "/domain/routes/create/", ["account", "value"]),
+        ("/account/aliases/", "/account/aliases/create/", ["account", "value"]),
     ],
 )
 def test_the_add_row_sits_in_the_tables_own_columns(
@@ -612,19 +654,19 @@ def test_the_add_row_sits_in_the_tables_own_columns(
     assert text.count(f'action="{action}"') == 1 and "Add an account" not in text
 
 
-def test_the_excludes_page_says_every_account_as_star_as_the_halts_page_does(
+def test_the_excludes_page_says_every_account_for_star(
     server: admin_server.AdminServer,
 ) -> None:
-    _, _, text = admin_request(server, "GET", "/exclude/")
+    _, _, text = admin_request(server, "GET", "/lists/excluded/")
     _, _, row = _add_row(text)
-    assert f'<option value="*">{web.EVERY_ACCOUNT}</option>' in row
+    assert f'<option value="*">{views.EVERY_ACCOUNT}</option>' in row
     assert f"<option>{ME}</option>" in row and 'placeholder="List-Id"' in row
     head = text[text.index("<thead>") : text.index("</thead>")]
     assert head.index(">Account<") < head.index(">List-Id<")
     form = {"list": "a.example", "account": "*", "apply": "1", "token": server.token}
-    status, _, _ = admin_request(server, "POST", "/exclude/create/", form=form)
-    _, _, text = admin_request(server, "GET", "/exclude/")
-    assert status == 200 and "<td>*</td><td>a.example</td>" in text
+    status, _, _ = admin_request(server, "POST", "/lists/excluded/create/", form=form)
+    _, _, text = admin_request(server, "GET", "/lists/excluded/")
+    assert status == 303 and f"<td>{views.EVERY}</td><td>a.example</td>" in text
     assert '<input type="hidden" name="account" value="*">' in text
 
 
@@ -645,7 +687,7 @@ class _Inputs(HTMLParser):
 
 BOOTSTRAP = {
     "select": ("form-select",),
-    "button": ("btn",),
+    "button": ("btn", "btn-close"),
     "checkbox": ("form-check-input",),
     "input": ("form-control",),
 }
@@ -657,7 +699,7 @@ def test_every_input_select_and_button_carries_a_bootstrap_class(
     _halt(ME)
     texts = [admin_request(server, "GET", path)[2] for path in web.PAGES]
     form = {"primary": "a.com", "item": "b.com", "token": server.token}
-    texts.append(admin_request(server, "POST", "/alias/create/", form=form)[2])
+    texts.append(admin_request(server, "POST", "/domain/aliases/create/", form=form)[2])
     for text in texts:
         parser = _Inputs()
         parser.feed(text)
@@ -688,7 +730,7 @@ def test_a_time_with_an_offset_is_shown_in_utc() -> None:
     assert templates.when("2026-12-28T10:39:05+05:30") == "2026-12-28 05:09"
     assert templates.when("2026-12-27T23:44:00-05:00") == "2026-12-28 04:44"
     assert templates.when("2026-12-28T05:09:00+00:00") == "2026-12-28 05:09"
-    assert templates.when("") == "-"
+    assert templates.when("") == ""
 
 
 # racecar: pins-existing the page showed UTC before; it now renders a known time
@@ -698,8 +740,8 @@ def test_a_halts_set_time_is_labelled_and_shown_in_utc(
     halt = _halt(ME)
     stamp = datetime(2026, 12, 28, 4, 40, tzinfo=timezone.utc).timestamp()
     os.utime(halt, (stamp, stamp))
-    text = admin_request(server, "GET", "/halt/")[2]
-    assert "Set at (UTC)" in text and ">2026-12-28 04:40<" in text
+    text = admin_request(server, "GET", "/account/")[2]
+    assert ">Paused since</th>" in text and ">2026-12-28 04:40 UTC<" in text
 
 
 def _primary_only_on_buttons(text: str) -> bool:
@@ -735,19 +777,19 @@ def test_every_page_keeps_to_the_sites_look(
         assert keeps(admin_request(server, "GET", path)[2]), path
 
 
-def test_the_default_accounts_page_shows_the_linked_folder_with_its_input(
+def test_the_linked_folder_and_its_input_are_advanced(
     server: admin_server.AdminServer,
 ) -> None:
     _, _, text = admin_request(server, "GET", "/account/")
     head = text[text.index("<thead>") : text.index("</tr>", text.index("<thead>"))]
-    assert re.findall(r"<th[ >][^<]*", head)[:2] == [
-        "<th>Account",
-        "<th>Linked imap.json folder",
-    ]
+    assert re.findall(r"<th[ >][^<]*", head)[:2] == ["<th>Account", "<th>Kind"]
+    assert "Linked imap.json folder" not in text and 'name="config"' not in text
+    _, _, text = admin_request(server, "GET", "/account/?advanced=1")
+    head = text[text.index("<thead>") : text.index("</tr>", text.index("<thead>"))]
+    column = re.findall(r"<th[ >][^<]*", head).index("<th>Linked imap.json folder")
     _, _, row = _add_row(text)
     tds = row.split("<td")[1:]
-    assert 'name="name"' in tds[0] and 'name="config"' in tds[1]
-    assert 'name="config"' not in tds[-1]
+    assert 'name="name"' in tds[0] and 'name="config"' in tds[column]
 
 
 def test_a_path_under_the_home_folder_is_written_with_a_tilde(
@@ -758,7 +800,7 @@ def test_a_path_under_the_home_folder_is_written_with_a_tilde(
         templates.home("/Users/me/.config/gmail/a@b.com") == "~/.config/gmail/a@b.com"
     )
     assert templates.home("/Users/meter/x") == "/Users/meter/x"
-    assert templates.home(None) == "-"
+    assert templates.home(None) == ""
 
 
 # racecar: pins-existing the dummy advanced argument is gone; the view is unchanged
@@ -766,8 +808,11 @@ def test_a_path_under_the_home_folder_is_written_with_a_tilde(
 @pytest.mark.parametrize(
     ("page", "labels"),
     [
-        ("/account/", {"name": "Account", "config": "Linked imap.json folder"}),
-        ("/alias/", {"primary": "Domain", "item": "Also called"}),
+        (
+            "/account/?advanced=1",
+            {"name": "Account", "config": "Linked imap.json folder"},
+        ),
+        ("/domain/aliases/", {"primary": "Domain", "item": "Also called"}),
     ],
 )
 def test_each_add_rows_input_is_labelled_with_its_columns_heading(
@@ -786,22 +831,28 @@ def test_each_add_rows_input_is_labelled_with_its_columns_heading(
     ("view", "empty"),
     [
         pytest.param(
-            web._jobs,  # pylint: disable=protected-access
+            lambda r: views._jobs(r, {}),  # pylint: disable=protected-access
             "No cron jobs.",
             id="no_cron_jobs_name_the_command_that_writes_them",
         ),
         pytest.param(
-            web._folders,  # pylint: disable=protected-access
-            "No account folders yet.",
-            id="no_account_folders_name_wicket_init",
+            lambda r: views._accounts_view(  # pylint: disable=protected-access
+                {"accounts": []}, r, False
+            ),
+            "No accounts yet.",
+            id="no_accounts_name_wicket_init",
         ),
     ],
 )
 def test_an_empty_listing_names_wicket_init(
     view: Callable[[dict[str, object]], dict[str, object]], empty: str
 ) -> None:
-    assert view({"data": []}) == {"empty": empty, "command": web.INIT}
-    assert web.INIT.startswith("wicket init ")
+    block = view({"data": []})
+    table = cast(dict[str, Any], block.get("table", {}))
+    assert block == {"empty": empty, "command": views.INIT} or (
+        table["none"] == empty and table["command"] == views.INIT
+    )
+    assert views.INIT.startswith("wicket init ")
 
 
 def test_a_mailjobs_row_on_the_default_accounts_shows_none() -> None:
@@ -809,86 +860,76 @@ def test_a_mailjobs_row_on_the_default_accounts_shows_none() -> None:
         return {"app": "a", "query": "q", "accounts": ["x@y.com"], "own_accounts": own}
 
     def texts(own: bool) -> list[object]:
-        block = web._rows({"data": [job(own)]})  # pylint: disable=protected-access
+        block = views._rows({"data": [job(own)]})  # pylint: disable=protected-access
         table = cast(dict[str, Any], block["table"])
         return [cell["text"] for row in table["rows"] for cell in row["cells"]]
 
-    assert "x@y.com" not in texts(False) and "-" in texts(False)
+    assert "x@y.com" not in texts(False) and "" in texts(False)
     assert "x@y.com" in texts(True)
 
 
-def test_the_halts_page_with_none_in_force_keeps_its_set_row_and_says_so(
+def test_accounts_with_no_pause_offers_pause_all_and_says_what_it_does(
     server: admin_server.AdminServer,
 ) -> None:
-    _, _, text = admin_request(server, "GET", "/halt/")
-    assert "data-halt-toolbar" not in text
-    assert "A HALT pauses fetching for an account" in text
-    heads, _, row = _add_row(text)
-    span = (
-        f'<td colspan="{heads}" class="text-center text-body-secondary py-3" data-none>'
-    )
-    assert span + "No HALTs in force. Fetching runs normally.</td>" in text
-    assert '<option value="*">' in row and f"<option>{ME}</option>" in row
-    form = {"account": "*", "token": server.token}
-    status, _, _ = admin_request(server, "POST", "/halt/set/", form=form)
-    assert status == 200 and env.resolve_halt_path(ME).exists()
-    _, _, text = admin_request(server, "GET", "/halt/")
-    title = text[text.index("<h1") : text.index("<table")]
-    assert "data-halt-toolbar" in title and ">Clear all</button>" in title
+    _, _, text = admin_request(server, "GET", "/account/")
+    toolbar = text[text.index("data-halt-toolbar") : text.index("<table")]
+    assert ">Pause all mailboxes now</button>" in toolbar
+    assert "Resume all now" not in toolbar
+    assert "Pause and Resume take effect at once." in text
+    form = {"all": "1", "back": "/account/", "token": server.token}
+    status, headers, _ = admin_request(server, "POST", "/halt/set/", form=form)
+    assert status == 303 and headers["location"] == "/account/?done=halt-set"
+    assert env.resolve_halt_path(ME).exists()
+    _, _, text = admin_request(server, "GET", headers["location"])
+    assert "Paused. Fetching stops at once." in text
+    toolbar = text[text.index("data-halt-toolbar") : text.index("<table")]
+    assert ">Resume all now</button>" in toolbar
 
 
-def test_the_halts_page_shows_one_row_per_halt_each_with_its_clear(
-    server: admin_server.AdminServer,
+def test_each_paused_account_has_its_resume_in_its_own_row(
+    server: admin_server.AdminServer, tmp_path: Path
 ) -> None:
     other = "other@example.com"
+    link_account(tmp_path, other)
     for account in (ME, other):
         _halt(account)
-    _, _, text = admin_request(server, "GET", "/halt/")
+    _, _, text = admin_request(server, "GET", "/account/")
     table = text[text.index("<table") : text.index("</table>")]
-    assert table.count("<tr>") - 1 == 2 and table.count(">Clear</button>") == 2
+    assert table.count(">Resume now</button>") == 2
     for account in (ME, other):
         assert f"<td>{account}</td>" in table
         assert f'name="account" value="{account}"' in table
 
 
-_OLDER = "the_halts_page_clears_only_halts_older_than_its_minutes"
+_OLDER = "the_toolbar_resumes_only_pauses_older_than_its_minutes"
 
 
 # racecar: pins-existing a fold of the two clear-HALTs tests; each of their cases is a row
 @pytest.mark.parametrize(
     ("minutes", "age", "kept"),
     [
-        pytest.param(
-            None, 0, False, id="the_halts_page_clears_every_halt_above_the_table"
-        ),
+        pytest.param(None, 0, False, id="the_toolbar_resumes_every_pause"),
         pytest.param("60", 0, True, id=f"{_OLDER}-new"),
         pytest.param("60", 7200, False, id=f"{_OLDER}-old"),
     ],
 )
-def test_the_halts_toolbar_clears_each_halt_older_than_its_minutes(
+def test_the_toolbar_resumes_each_pause_older_than_its_minutes(
     server: admin_server.AdminServer, minutes: str | None, age: int, kept: bool
 ) -> None:
     halt = _halt(ME)
     os.utime(halt, (time.time() - age, time.time() - age))
-    _, _, text = admin_request(server, "GET", "/halt/")
+    _, _, text = admin_request(server, "GET", "/account/")
     toolbar = text[text.index("data-halt-toolbar") : text.index("<table")]
-    assert ">Clear all</button>" in toolbar and "Clear older than" in toolbar
+    assert (
+        ">Resume all now</button>" in toolbar and "Resume pauses older than" in toolbar
+    )
     assert 'name="min"' in toolbar
     assert 'min="0"' in toolbar  # the api's own lowest: halt clear --min 0
     form = {"all": "1", "token": server.token}
     if minutes is not None:
         form["min"] = minutes
     status, _, _ = admin_request(server, "POST", "/halt/clear/", form=form)
-    assert status == 200 and halt.exists() == kept
-
-
-def test_the_navbar_is_the_pages_and_names_the_home_page_overview(
-    server: admin_server.AdminServer,
-) -> None:
-    assert web.ROUTES.nav == [(path, title) for path, (title, _) in web.PAGES.items()]
-    _, _, text = admin_request(server, "GET", "/cron/")
-    assert '<a class="nav-link" href="/">Overview</a>' in text
-    assert ">Home<" not in text
+    assert status == 303 and halt.exists() == kept
 
 
 def test_autoescape_escapes_markup_in_a_value() -> None:

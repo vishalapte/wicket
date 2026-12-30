@@ -21,7 +21,9 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     and so are the HALT (`wicket/halt/__main__.py`), the account
     (`wicket/account/__main__.py`, whose `main` hands `routes` its words as the root's
     `main` hands a noun its words), each account's summary
-    (`wicket/summary/__main__.py`), the search index (`wicket/index/__main__.py`), the pin (`wicket/pin/__main__.py`), the
+    (`wicket/summary/__main__.py`), the search index (`wicket/index/__main__.py`), the health check
+    (`wicket/health/__main__.py`: one read-only assessment, `health.api.check_health`,
+    which the admin page's Overview, Accounts and Jobs also read), the pin (`wicket/pin/__main__.py`), the
     contacts (`wicket/contacts/__main__.py`) and the
     mail jobs (`wicket/mailjobs/__main__.py`), all listed by `commands()`;
     a bare `python -m wicket` prints the nouns and

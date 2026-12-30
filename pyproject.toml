@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wicket"
-version = "0.32.1"
+version = "0.35.0"
 description = "Portable, read-only mail tooling over IMAP: catalog a mailbox into a year-sharded manifest, fetch matching .eml into staging, ingest them into the account, and report over the manifest. Gmail and Fastmail."
 requires-python = ">=3.12,<3.15"
 authors = [{ name = "Vishal Apte", email = "vishal@enine.com" }]
@@ -174,10 +174,12 @@ name = "wicket layering (the root noun's verbs and the nouns over the shared acc
 type = "layers"
 layers = [
   "wicket.__main__",
-  "wicket.alias.__main__ | wicket.account.routes.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__ | wicket.contacts.__main__ | wicket.benchmark.__main__ | wicket.benchmark.runner | wicket.summary.__main__ | wicket.pin.__main__ | wicket.mailjobs.__main__ | wicket.mailjobs.exit | wicket.cron.__main__ | wicket.admin.__main__ | wicket.index.__main__",
+  "wicket.alias.__main__ | wicket.account.routes.__main__ | wicket.halt.__main__ | wicket.account.__main__ | wicket.exclude.__main__ | wicket.contacts.__main__ | wicket.benchmark.__main__ | wicket.benchmark.runner | wicket.summary.__main__ | wicket.pin.__main__ | wicket.mailjobs.__main__ | wicket.mailjobs.exit | wicket.cron.__main__ | wicket.health.__main__ | wicket.admin.__main__ | wicket.index.__main__",
   "wicket.admin.web",
-  "wicket.root.api | wicket.alias.api | wicket.account.routes.api | wicket.halt.api | wicket.account.api | wicket.exclude.api | wicket.contacts.api | wicket.benchmark.api | wicket.summary.api | wicket.pin.api | wicket.mailjobs.api | wicket.cron.api | wicket.admin.api | wicket.index.api",
-  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.root.lib.resolve | wicket.root.lib.filter | wicket.root.lib.init | wicket.alias.lib | wicket.account.routes.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib | wicket.contacts.lib | wicket.benchmark.lib | wicket.summary.lib | wicket.pin.lib | wicket.mailjobs.lib | wicket.cron.lib | wicket.admin.lib | wicket.index.lib",
+  "wicket.admin.rules",
+  "wicket.admin.views",
+  "wicket.root.api | wicket.alias.api | wicket.account.routes.api | wicket.halt.api | wicket.account.api | wicket.exclude.api | wicket.contacts.api | wicket.benchmark.api | wicket.summary.api | wicket.pin.api | wicket.mailjobs.api | wicket.cron.api | wicket.health.api | wicket.admin.api | wicket.index.api",
+  "wicket.root.lib.catalog | wicket.root.lib.fetch | wicket.root.lib.staged | wicket.root.lib.report | wicket.root.lib.renderer | wicket.root.lib.events | wicket.root.lib.resolve | wicket.root.lib.filter | wicket.root.lib.init | wicket.alias.lib | wicket.account.routes.lib | wicket.halt.lib | wicket.account.lib | wicket.exclude.lib | wicket.contacts.lib | wicket.benchmark.lib | wicket.summary.lib | wicket.pin.lib | wicket.mailjobs.lib | wicket.cron.lib | wicket.health.lib | wicket.admin.lib | wicket.index.lib",
   "wicket.root.lib.ingest | wicket.root.lib.fetch_imap",
   "wicket.root.lib.results | wicket.root.options",
   "wicket.reconcile",

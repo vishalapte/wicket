@@ -8,5 +8,5 @@
     {% endfor %}
     {% if refused %}{{ m.refused(refused) }}{% endif %}
     {% if apply %}{{ m.form(apply, token) }}{% endif %}
-    {% if back %}<p class="mt-3"><a href="{{ back[0] }}">back to {{ back[1] }}</a></p>{% endif %}
+    {% if back %}<p class="mt-3"><a href="{{ back[0] }}">Back to {{ back[1] }}</a></p>{% endif %}
 {% endblock %}

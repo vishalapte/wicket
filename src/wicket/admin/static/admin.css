@@ -1,9 +1,10 @@
 /* wicket's own rules beside Bootstrap 5.3.9, matched to wicket.xcv.org: its colours
    over Bootstrap's variables, Newsreader for headings, Inter for text and Monaco, then
    Courier Prime, for code (all but Monaco shipped in fonts/), 1px rules, no shadows. The
-   body keeps the admin page's own 13px. Every control is rounded-1 (.25rem); a visual,
-   such as a card, rounded-3 (.5rem). The site has no dark theme: the dark colours are the
-   admin page's own. */
+   body keeps the admin page's own 13px. Every corner is rounded-1 (.25rem) at most: the
+   controls, the visuals (cards, chips, badges, alerts, lists) and the switch alike; every
+   one of Bootstrap's radius sizes is .25rem here. The site has no dark theme: the dark
+   colours are the admin page's own. */
 @font-face {
   font-family: "Inter";
   font-style: normal;
@@ -62,8 +63,15 @@
   --bs-box-shadow-sm: none;
   --bs-border-radius: 0.25rem;
   --bs-border-radius-sm: 0.25rem;
-  --bs-border-radius-lg: 0.5rem;
+  --bs-border-radius-lg: 0.25rem;
+  --bs-border-radius-xl: 0.25rem;
+  --bs-border-radius-xxl: 0.25rem;
+  --bs-border-radius-2xl: 0.25rem;
+  --bs-border-radius-pill: 0.25rem;
 }
+/* Bootstrap draws the switch's track at 2em; here it is rounded-1 like every corner. */
+.form-switch .form-check-input,
+.form-switch .form-check-input:focus { border-radius: 0.25rem; }
 
 [data-bs-theme="dark"] {
   --bs-body-bg: #0a0d18;
@@ -146,12 +154,40 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .navbar-brand {
 .table-scroll { max-height: 70vh; overflow-y: auto; }
 .table-scroll thead { position: sticky; top: 0; z-index: 1; }
 
-/* Cards (the Overview's figures): 1px rule, rounded-3 corners, no shadow. */
+/* Cards (the Overview's figures): 1px rule, rounded-1 corners, no shadow. */
 .card {
   --bs-card-border-color: var(--bs-border-color);
-  --bs-card-border-radius: var(--bs-border-radius-lg);
+  --bs-card-border-radius: var(--bs-border-radius);
   --bs-card-spacer-y: 20px;
   --bs-card-spacer-x: 22px;
   box-shadow: none;
 }
-.card:hover { border-color: #1240e0; }
+/* Only a card that leads somewhere is a link, and only it answers the pointer. */
+a.card { color: inherit; }
+a.card:hover { border-color: #1240e0; }
+
+/* The verdict: one line of plain text, no border, box or background; its colour its
+   meaning (healthy, attention, no failures known), the theme's own in light and dark. */
+.verdict-healthy .verdict-text { color: var(--bs-success-text-emphasis); }
+.verdict-attention .verdict-text { color: var(--bs-danger-text-emphasis); }
+.verdict-no_failures .verdict-text { color: var(--bs-warning-text-emphasis); }
+
+/* A notice list (Needs you, Paused, Not known): its tone on its left edge only. */
+.notice-danger .list-group-item { border-left: 3px solid var(--bs-danger); }
+.notice-warning .list-group-item { border-left: 3px solid var(--bs-warning); }
+
+/* An alias chip: its text and its remove button, rounded-1 as every corner. */
+.chip {
+  background: var(--bs-tertiary-bg);
+  color: var(--bs-body-color);
+  border: 1px solid var(--bs-border-color);
+  font-weight: 400;
+  font-size: 0.8125rem;
+}
+.chip .btn-close { width: 0.5em; height: 0.5em; padding: 0; vertical-align: middle; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* A folded row control (a job's Change time): its summary is a button, without a marker. */
+details.fold > summary { list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold[open] > summary { margin-bottom: 0.25rem; }

@@ -129,6 +129,14 @@ def commands() -> list[tuple[str, str]]:
             ),
         ),
         (
+            "health",
+            (
+                "Whether wicket ran and what needs you: one read-only assessment over "
+                "wicket.log, cron.log, each account's summary.txt, the HALTs and the cron "
+                "job files."
+            ),
+        ),
+        (
             "admin",
             (
                 "The admin page: wicket's settings and state in a browser, served on "

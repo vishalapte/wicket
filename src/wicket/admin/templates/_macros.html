@@ -18,20 +18,33 @@
 {% endmacro %}
 
 {% macro button(b, token) -%}
-    <form method="post" action="{{ b.action }}">{{ hidden(token, b.hidden) }}
-        {%- if b.fields -%}
-            <div class="input-group input-group-sm flex-nowrap">{% for name, placeholder in b.fields %}<input type="text" class="form-control" name="{{ name }}" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}">{% endfor %}<button class="btn btn-outline-secondary">{{ b.submit }}</button></div>
+    {%- set tone = b.tone if b.tone is defined else "outline-secondary" -%}
+    {%- if b.fold is defined and b.fold %}<details class="fold"><summary class="btn btn-sm btn-outline-secondary">{{ b.fold }}</summary>{% endif -%}
+    <form method="post" action="{{ b.action }}"{% if b.fold is defined and b.fold %} class="mt-1"{% endif %}>{{ hidden(token, b.hidden) }}
+        {%- if b.fields or b.picker -%}
+            <div class="input-group input-group-sm flex-nowrap">{% for i in b.picker %}{{ input(i, "") }}{% endfor %}{% for name, placeholder in b.fields %}<input type="text" class="form-control" name="{{ name }}" placeholder="{{ placeholder }}" aria-label="{{ placeholder }}">{% endfor %}<button class="btn btn-{{ tone }}">{{ b.submit }}</button></div>
         {%- else -%}
-            <button class="btn btn-sm btn-outline-secondary">{{ b.submit }}</button>
+            <button class="btn btn-sm btn-{{ tone }}">{{ b.submit }}</button>
         {%- endif -%}
     </form>
+    {%- if b.fold is defined and b.fold %}</details>{% endif -%}
+{%- endmacro %}
+
+{% macro chip(c, token) -%}
+    <form class="d-inline-block me-1 mb-1" method="post" action="{{ c.remove.action }}">{{ hidden(token, c.remove.hidden) }}<span class="badge chip">{{ c.text }}<button class="btn-close btn-close-sm ms-1" aria-label="{{ c.remove.submit }}" title="{{ c.remove.submit }}"></button></span></form>
 {%- endmacro %}
 
 {% macro cell(c, token) -%}
     {%- if c.toggle is defined -%}
         <form class="d-inline" method="post" action="{{ c.toggle.action }}">{{ hidden(token, {"job": c.toggle.job, "switch": c.toggle.switch}) }}<div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" data-submit{% if c.toggle.on %} checked{% endif %} aria-label="{{ c.toggle.label }}"><span class="form-check-label">{{ c.text }}</span></div></form>
     {%- elif c.badge is defined -%}
-        <span class="badge text-bg-{{ c.badge }}">{{ c.text }}</span>
+        <span class="badge text-bg-{{ c.badge }}">{{ c.text }}</span>{% if c.words is defined %} <span class="ms-1">{{ c.words }}</span>{% endif %}
+    {%- elif c.chips is defined -%}
+        {% for ch in c.chips %}{{ chip(ch, token) }}{% endfor %}
+    {%- elif c.href is defined -%}
+        <a href="{{ c.href }}">{{ c.text }}</a>
+    {%- elif c.exact is defined -%}
+        <span class="text-nowrap">{{ c.text }}</span> <span class="text-body-secondary text-nowrap ms-1" data-exact>{{ c.exact }}</span>
     {%- else -%}
         {{ c.text }}
     {%- endif -%}
@@ -57,12 +70,13 @@
 {% endmacro %}
 
 {% macro input(i, form) -%}
+    {%- set owner = (' form="' ~ form ~ '"') if form else "" -%}
     {%- if i.kind == "select" -%}
-        <select class="form-select form-select-sm" name="{{ i.name }}" form="{{ form }}" aria-label="{{ i.label }}"><option value="">{{ i.label }}</option>{% for o in i.options %}{% if o is string %}<option>{{ o }}</option>{% else %}<option value="{{ o[0] }}">{{ o[1] }}</option>{% endif %}{% endfor %}</select>
+        <select class="form-select form-select-sm" name="{{ i.name }}"{{ owner | safe }} aria-label="{{ i.label }}"><option value="">{{ i.label }}</option>{% for o in i.options %}{% if o is string %}<option>{{ o }}</option>{% else %}<option value="{{ o[0] }}">{{ o[1] }}</option>{% endif %}{% endfor %}</select>
     {%- elif i.kind == "suggest" -%}
-        <input type="text" class="form-control form-control-sm" name="{{ i.name }}" form="{{ form }}" placeholder="{{ i.label }}" aria-label="{{ i.label }}" list="{{ form }}-{{ i.name }}-list"><datalist id="{{ form }}-{{ i.name }}-list">{% for o in i.options %}<option value="{{ o }}"></option>{% endfor %}</datalist>
+        <input type="text" class="form-control form-control-sm" name="{{ i.name }}"{{ owner | safe }} placeholder="{{ i.label }}" aria-label="{{ i.label }}" list="{{ form }}-{{ i.name }}-list"><datalist id="{{ form }}-{{ i.name }}-list">{% for o in i.options %}<option value="{{ o }}"></option>{% endfor %}</datalist>
     {%- else -%}
-        <input type="text" class="form-control form-control-sm" name="{{ i.name }}" form="{{ form }}" placeholder="{{ i.label }}" aria-label="{{ i.label }}">
+        <input type="{{ 'time' if i.kind == 'time' else 'text' }}" class="form-control form-control-sm" name="{{ i.name }}"{{ owner | safe }} placeholder="{{ i.label }}" aria-label="{{ i.label }}">
     {%- endif -%}
 {%- endmacro %}
 
@@ -105,4 +119,18 @@
     {% else %}
         {{ empty("Done.") }}
     {% endfor %}
+{% endmacro %}
+
+{% macro items(title, rows, token, tone="", id="") %}
+    {% if rows %}
+        {{ heading(title) }}
+        <ul class="list-group mb-3 notice{% if tone %} notice-{{ tone }}{% endif %}"{% if id %} id="{{ id }}"{% endif %}>
+            {% for r in rows %}
+                <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span>{{ r.text }}{% if r.more %} <span class="text-body-secondary">{{ r.more }}</span>{% endif %}</span>
+                    <span class="d-flex gap-2 align-items-center">{% if r.href %}<a class="btn btn-sm btn-outline-secondary" href="{{ r.href }}">{{ r.link }}</a>{% endif %}{% for b in r.buttons %}{{ button(b, token) }}{% endfor %}</span>
+                </li>
+            {% endfor %}
+        </ul>
+    {% endif %}
 {% endmacro %}

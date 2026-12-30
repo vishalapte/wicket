@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -136,6 +137,14 @@ def by_year(
 # the path relative to the account folder (summary.txt's own), so it reads the same anywhere.
 COUNT_KEYS = ("cataloged", "downloaded", "excluded", "deleted_on_server")
 SUMMARY_KEYS = (*COUNT_KEYS, "last_downloaded", "last_message")
+
+
+def not_downloaded(values: Mapping[str, Any] | None) -> int | None:
+    """An account's messages not downloaded, by its summary.txt values (`read_summary`):
+    cataloged less the other three counts; None with no summary."""
+    if not values:
+        return None
+    return int(values["cataloged"]) - sum(int(values[key]) for key in COUNT_KEYS[1:])
 
 
 def account_counts(manifest_dir: Path, excluded: Excluded = NOTHING) -> dict[str, int]:

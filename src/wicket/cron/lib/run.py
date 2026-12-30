@@ -45,6 +45,12 @@ logger = logging.getLogger(__name__)
 
 #: macOS's keep-awake, used where it exists.
 CAFFEINATE = Path("/usr/bin/caffeinate")
+#: The window the hourly fetch reads: ``--last 2d``.
+FETCH_LAST = "2d"
+#: The window the mailjobs job hands to its handlers: ``--last 2d``.
+MAILJOBS_LAST = "2d"
+#: The age in minutes past which a fetch job clears a HALT before it fetches.
+RESUME_AFTER_MIN = 720
 #: The folders a racecar job's PATH starts with, as racecar's cron wrappers set it.
 _PATH_FIRST = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")
 
@@ -93,8 +99,8 @@ def _fetch(steps: list[CronStep], last: Sequence[str], cron_log: IO[str]) -> boo
             steps,
             None,
             "halt clear",
-            "--all --min 720",
-            _wicket("wicket.halt", "clear", "--all", "--min", "720"),
+            f"--all --min {RESUME_AFTER_MIN}",
+            _wicket("wicket.halt", "clear", "--all", "--min", str(RESUME_AFTER_MIN)),
         )
         == 0
     )
@@ -147,11 +153,11 @@ def run(job: str, racecar: Path | None) -> RunCron:
         cron_log.write(f"{stamp} {job}\n")
         cron_log.flush()
         if job == "fetch_last2d":
-            ok = _fetch(steps, ["--last", "2d"], cron_log)
+            ok = _fetch(steps, ["--last", FETCH_LAST], cron_log)
         elif job == "fetch_full":
             ok = _fetch(steps, [], cron_log)
         elif job == "mailjobs":
-            argv = _wicket("wicket.mailjobs", "run", "--last", "2d", "--apply")
+            argv = _wicket("wicket.mailjobs", "run", "--last", MAILJOBS_LAST, "--apply")
             ok = _step(steps, argv, subprocess.DEVNULL, cron_log) == 0
         elif job == "summary":
             argv = _wicket("wicket.summary", "refresh")

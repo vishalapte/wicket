@@ -10,6 +10,17 @@ All notable changes to this project are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.35.0 - 2026-12-30
+
+Covers 0.32.2, 0.33.0 and 0.34.0, released as tags only, and 0.35.0.
+
+### Added
+
+- feat(benchmark): time filter on the stored mail, detached, reusably (`201e7ee`, 0.32.2)
+- feat(filter): read an address search's lines from a SQLite index (`f3caa1c`, 0.33.0)
+- feat(filter): read date and subject searches from the SQLite index (`8ec5eff`, 0.34.0)
+- feat(admin): redesign the admin page on one health check (0.35.0)
+
 ## 0.32.1 - 2026-12-30
 
 ### Fixed

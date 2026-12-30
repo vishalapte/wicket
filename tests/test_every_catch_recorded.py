@@ -31,7 +31,12 @@ REVIEWED = Counter(
         ("account/__main__.py", "_show"): 1,  # a refusal: errors.refusals logged it
         ("lib/cli.py", "run"): 1,  # a refusal: errors.refusals logged it
         ("admin/lib/renderer/templates.py", "<module>"): 1,  # no Jinja: serve refuses
-        ("admin/web.py", "_call"): 1,  # a refusal: errors.refusals logged it
+        ("admin/views.py", "call_api"): 1,  # a refusal: errors.refusals logged it
+        # No failure: a signal 0 probe's answer, no such process or not ours to signal.
+        ("health/api.py", "_alive"): 2,
+        # No failure: an absent log is the health check's gap (no_log, no_cron_log).
+        ("health/lib/evidence.py", "read_lines"): 1,
+        ("health/lib/evidence.py", "job_runs"): 1,
         (
             "admin/web.py",
             "toggle",

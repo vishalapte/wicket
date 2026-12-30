@@ -36,11 +36,19 @@
       <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
           <h1 class="h4 mb-0">{{ title }}</h1>
-          {%- set lede %}{% block lede %}{% endblock %}{% endset %}
-          {% if lede %}<p class="text-body-secondary small mb-0" data-lede>{{ lede }}</p>{% endif %}
+          {%- set lede_text %}{% block lede %}{% if lede is defined %}{{ lede }}{% endif %}{% endblock %}{% endset %}
+          {% if lede_text %}<p class="text-body-secondary small mb-0" data-lede>{{ lede_text }}</p>{% endif %}
         </div>
         {% block tools %}{% endblock %}
       </div>
+      {% if tabs is defined and tabs %}
+        <ul class="nav nav-underline mb-3" data-tabs>
+          {% for path, label in tabs %}
+            <li class="nav-item"><a class="nav-link{% if path == self_path %} active{% endif %}"{% if path == self_path %} aria-current="page"{% endif %} href="{{ path }}{% if advanced %}?{{ advanced_flag }}=1{% endif %}">{{ label }}</a></li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      {% if done is defined and done %}<div class="alert alert-success py-2" role="status" data-done>{{ done }}</div>{% endif %}
       {% block content %}{% endblock %}
     </main>
   </body>

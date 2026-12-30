@@ -1,0 +1,90 @@
+"""CLI entry: python -m wicket.health
+
+Whether wicket ran and what needs you: one read-only assessment over what wicket already
+writes (wicket.log, cron.log, each account's summary.txt, the HALTs and the cron job files).
+The admin page shows the same assessment. No verb here opens an IMAP connection.
+
+A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
+and hands its result to a renderer. It decides nothing and prints nothing itself. Every
+verb takes ``--json``: the api result as JSON, the shape ``output()`` publishes, instead of
+the text view. ``main()`` is ``lib.cli.run``: an ``ApiError`` the api raises is printed on
+stderr and its ``exit_code`` returned.
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from wicket.errors import ApiError
+from wicket.health import api
+from wicket.health.lib.renderer import plaintext
+from wicket.lib.cli import NounParser, print_commands, run
+from wicket.lib.renderer import json as json_renderer
+from wicket.log import configure_logging
+from wicket.schema import returns
+
+
+def commands() -> list[tuple[str, str]]:
+    """This node's sub-nouns, as (name, summary); its verbs are declared in subcommands()."""
+    return []
+
+
+def _print_commands() -> None:
+    """This node's listing: its sub-nouns, then its verbs. The body is lib/cli.py's."""
+    print_commands(__package__ or "wicket.health", commands(), subcommands())
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    result = api.check_health()
+    return json_renderer.show(args, result, plaintext.print_check)
+
+
+def subcommands() -> list[tuple[str, str]]:
+    """One (verb, summary) per verb: the one home of each verb's help text."""
+    return [
+        (
+            "check",
+            (
+                "Say whether wicket ran and what needs you: each account's latest "
+                "scheduled check, each cron job's last result, every problem and every "
+                "gap, and one verdict. Read-only."
+            ),
+        ),
+    ]
+
+
+def parser() -> argparse.ArgumentParser:
+    """Build the parser without parsing: the audit and --help both read this."""
+    p = NounParser(
+        module="wicket.health",
+        description=(
+            "Whether wicket ran and what needs you: one read-only assessment over "
+            "wicket.log, cron.log, each account's summary.txt, the HALTs and the cron "
+            "job files."
+        ),
+        nodes=commands(),
+    )
+    sub = p.verbs(subcommands(), dest="phase")
+
+    p_check = sub.add_parser("check")
+    p_check.set_defaults(func=_cmd_check)
+
+    for verb_parser in sub.choices.values():
+        json_renderer.add_flag(verb_parser)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one verb; with none, list the sub-nouns, or print the help when there are none."""
+    listing = _print_commands if commands() else None
+    configure_logging()
+    return run(parser(), argv, refusal=ApiError, error=plaintext.error, listing=listing)
+
+
+def output() -> list[tuple[dict[str, object], dict[str, object]]]:
+    """(params, schema) per verb, generated from each api function's return type."""
+    return [({"phase": verb}, returns(fn)) for verb, fn in sorted(api.VERBS.items())]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

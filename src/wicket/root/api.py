@@ -726,11 +726,7 @@ def _accounts_view() -> AccountsView:
         found = report_lib.read_summary(resolve_summary_path(folder.name)) or {}
         row: dict[str, Any] = {"account": folder.name}
         row.update({key: found.get(key) for key in (*report_lib.SUMMARY_KEYS, "as_of")})
-        row["not_downloaded"] = (
-            found["cataloged"] - sum(found[key] for key in report_lib.COUNT_KEYS[1:])
-            if found
-            else None
-        )
+        row["not_downloaded"] = report_lib.not_downloaded(found)
         rows.append(row)
     totals = {
         key: sum(row[key] or 0 for row in rows)

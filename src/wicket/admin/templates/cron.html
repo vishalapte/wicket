@@ -2,5 +2,11 @@
 {% import "_macros.html" as m %}
 {% block content %}
     {{ m.block(jobs, token) }}
-    {{ m.form(install, token) }}
+    {{ m.heading("Recent runs") }}
+    {{ m.block(recent, token) }}
+    {% if advanced %}
+        {{ m.heading("Crontab") }}
+        <p class="small text-body-secondary">A switch writes the crontab itself. A time changed here is saved in the job's file, and takes effect once the crontab is written.</p>
+        {{ m.form(install, token) }}
+    {% endif %}
 {% endblock %}

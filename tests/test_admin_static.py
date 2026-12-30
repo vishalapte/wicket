@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import tomllib
 from fnmatch import fnmatch
 from pathlib import Path
@@ -116,3 +117,32 @@ def test_every_page_sets_its_theme_before_it_paints(
         for choice in ("light", "dark", "auto"):
             assert f'data-theme-set="{choice}"' in text, (path, choice)
         assert "bg-white" not in text and "bg-light" not in text, path
+
+
+def test_no_corner_is_rounded_past_rounded_1(server: admin_server.AdminServer) -> None:
+    """admin.css says every corner is .25rem at most: each radius it sets is .25rem or 0,
+    it sets every one of Bootstrap's radius sizes, and no page asks for a larger one."""
+    sheet = STATIC_DIR.joinpath("admin.css").read_text()
+    values = re.findall(r"radius[\w-]*:\s*([^;]+);", sheet)
+    assert values and set(values) <= {"0", "0.25rem", "var(--bs-border-radius)"}, values
+    for size in ("", "-sm", "-lg", "-xl", "-xxl", "-2xl", "-pill"):
+        assert f"--bs-border-radius{size}: 0.25rem;" in sheet, size
+    assert ".form-switch .form-check-input" in sheet
+    for path in web.PAGES:
+        _, _, text = admin_request(server, "GET", path + "?advanced=1")
+        found = re.findall(r"\brounded-(?:pill|circle|[2-5])\b", text)
+        assert not found, (path, found)
+
+
+def test_the_verdict_is_plain_text_with_no_box(
+    server: admin_server.AdminServer,
+) -> None:
+    _, _, text = admin_request(server, "GET", "/")
+    start = text.rindex("<div", 0, text.index("data-verdict="))
+    tag = text[start : text.index(">", start)]
+    assert 'class="verdict ' in tag
+    for box in ("card", "border", "alert", "bg-", "shadow"):
+        assert box not in tag, box
+    sheet = STATIC_DIR.joinpath("admin.css").read_text()
+    rules = re.findall(r"\.verdict[^{]*\{([^}]*)\}", sheet)
+    assert rules and all("border" not in r and "background" not in r for r in rules)
