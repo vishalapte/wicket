@@ -663,3 +663,80 @@ def test_a_regex_is_one_term_from_a_flag_or_a_quoted_tag() -> None:
     )
     both = build_tree(None, {"to": ["/a\"'b/@*"]}, ALIASES)
     assert both == search.Term("to", "every", "", "a\"'b")
+
+
+# --- step 2 and Unicode case: every code point the exact test takes is looked for --------
+
+#: Every code point but the surrogates whose lowering, alone or after a letter, is not
+#: itself, found one by one here (not by `search`'s own scan).
+_LOWERING = [
+    chr(cp)
+    for cp in range(0x110000)
+    if not 0xD800 <= cp <= 0xDFFF
+    and (chr(cp).lower() != chr(cp) or ("a" + chr(cp)).lower()[1:] != chr(cp))
+]
+
+
+def _found(term: search.Query, row: Row) -> bool:
+    picked = shard_lines(term)(_line(row))
+    return picked is None or 0 in picked
+
+
+def test_step_2_finds_every_code_point_whose_lowering_the_text_holds() -> None:
+    """For each code point that lowers to something else, a subject holding it (alone,
+    after a letter, between two) is found by step 2 for every piece of its lowering that
+    step 3 matches: KELVIN SIGN for "k", U+1E9E for "ß", U+0130 for "i", for U+0307, and
+    for "i" and U+0307 together, the final sigma after a letter."""
+    missed = []
+    for char in _LOWERING:
+        for stored in (char, "a" + char, "x" + char + "y"):
+            lowered, row = stored.lower(), _row(subject=stored)
+            for start in range(len(lowered)):
+                for end in range(start + 1, len(lowered) + 1):
+                    term = search.Term("subject", "subject", lowered[start:end])
+                    assert row_test(term)(row)
+                    if not _found(term, row):
+                        missed.append((hex(ord(char)), stored.lower()[start:end]))
+    assert not missed
+
+
+def test_step_2_finds_what_an_every_pattern_matches_case_ignored() -> None:
+    """``x*@*`` is matched with ``re.IGNORECASE``, which takes U+017F for "s" and U+0131
+    for "i": for every pair of lowered characters sre takes as one letter (asked of sre
+    itself), a local part holding the one, or any code point lowering to it, is found by
+    step 2 when its text holds the other."""
+    lowered = sorted({c for char in _LOWERING for c in char.lower()} | {
+        c for char in _LOWERING for c in char.upper().lower()
+    })  # fmt: skip
+    every = "".join(lowered)
+    to_it: dict[str, list[str]] = {}
+    for char in _LOWERING:
+        if len(char.lower()) == 1:
+            to_it.setdefault(char.lower(), []).append(char)
+    missed = []
+    for char in lowered:
+        term = search.Term("from", "every", char, f".*{re.escape(char)}.*")
+        for same in re.finditer(re.escape(char), every, re.IGNORECASE):
+            for stored in (same.group(), *to_it.get(same.group(), [])):
+                row = _row(**{"from": f"a{stored}b@example.com"})
+                if row_test(term)(row) and not _found(term, row):
+                    missed.append((hex(ord(char)), hex(ord(stored))))
+    assert not missed
+
+
+def test_step_2_finds_a_two_code_point_lowering_in_an_or_of_texts() -> None:
+    """U+0130 lowers to "i" and U+0307: an OR of two texts that start inside it, and texts
+    that end inside it, still find a stored U+0130."""
+    row = _row(subject="\u0130st TAX\u0130")
+    for tree in (
+        search.Node(
+            "or",
+            (
+                search.Term("subject", "subject", "\u0307st"),
+                search.Term("subject", "subject", "\u0307sx"),
+            ),
+        ),
+        search.Term("subject", "subject", "taxi"),
+        search.Term("subject", "subject", "\u0307st tax"),
+    ):
+        assert row_test(tree)(row) and _found(tree, row), tree

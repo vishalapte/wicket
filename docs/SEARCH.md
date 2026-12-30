@@ -144,7 +144,12 @@ newest first; under `--json` each is a `message` row
    `search.build_tree` adds the field flags).
 2. Search each manifest shard as one block of text for the lines that could hold a
    match (`search.shard_lines`). Each term is looked for as the shard writes it
-   (`json.dumps`: `"` and `\` escaped, non-ASCII as `\uXXXX`, either case):
+   (`json.dumps`: `"` and `\` escaped, non-ASCII as `\uXXXX`), each character also as
+   every code point step 3 takes for it: one whose `str.lower` is that character (`k` is
+   also KELVIN SIGN U+212A, `ß` also U+1E9E, and `i` followed by U+0307 also U+0130), and
+   for `dmarc*@*`'s run, which step 3 matches case ignored, every lowercase character of
+   the same uppercase (`s` is also U+017F). Python's own case data, read over every code
+   point when wicket starts, is the list:
    `subject:V` as `V`, `attachment:EXT` as `.EXT`, `john@*` as `john@`, and
    `has:attachment` as the raw bytes `"attachments": ["`. A local part pattern (`/RE/`,
    or one holding `*`) is no text: `/RE/@delta.com` and `dmarc*@delta.com` are looked

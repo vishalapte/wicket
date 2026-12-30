@@ -125,8 +125,33 @@ def _fixture(mail: Path) -> None:
     path.write_text(line + "\n" + line + json.dumps(odd) + "\n")
     _file(mail, ME, "2024-01-02T00:00:00+00:00", "a20")
     _file(mail, ME, "2024-01-02T00:00:00+00:00", "a17")
-    _shard(mail, BUCKET, 2025, [_row("r1", d25, "b01", **{"from": "alice@acme.com"})])
-    _file(mail, BUCKET, d25, "b01")
+    unicode = [
+        _row(f"u{n}", d25, f"c0{n}", **fields) for n, fields in enumerate(UNICODE)
+    ]
+    _shard(
+        mail,
+        BUCKET,
+        2025,
+        [_row("r1", d25, "b01", **{"from": "alice@acme.com"}), *unicode],
+    )
+    for stem in ("b01", *(str(row["stem"]) for row in unicode)):
+        _file(mail, BUCKET, d25, stem)
+
+
+#: Stored text whose `str.lower` holds a search's text through a code point that lowers
+#: across scripts or into two code points (`search.LOWERED_BY`), and the query each answers.
+UNICODE: list[dict[str, object]] = [
+    {"subject": "MA\u1e9eE"},  # LATIN CAPITAL LETTER SHARP S
+    {"subject": "\u212aelp"},  # KELVIN SIGN
+    {"subject": "\u0130stanbul"},  # LATIN CAPITAL LETTER I WITH DOT ABOVE
+    {"from": "\u212aim@acme.com"},
+]
+UNICODE_QUERIES = [
+    "subject:ma\u00dfe",
+    "subject:kelp",
+    "subject:i\u0307st",
+    "from:kim@acme.com",
+]
 
 
 @pytest.fixture(name="mail")
@@ -273,6 +298,20 @@ def test_a_manifest_whose_every_row_is_a_candidate_is_scanned_whole(
     assert indexed == scanned
     used = _events(caplog, "filter.index")[0]
     assert (used["indexed"], used["whole"], used["stale"]) == (1, 1, 1)
+
+
+@pytest.mark.parametrize(("n", "query"), enumerate(UNICODE_QUERIES))
+def test_a_unicode_lowering_is_found_by_the_scan_and_the_index_alike(
+    mail: Path, run: Run, n: int, query: str
+) -> None:
+    """The exact test keeps the row; the scan and the index each answer it."""
+    del mail
+    run(index_cli.main, "refresh")
+    row = _row(f"u{n}", "2025-03-04T05:06:07+00:00", f"c0{n}", **UNICODE[n])
+    assert search.row_test(search.parse_query(query, {}))(row)
+    indexed, scanned = _both(run, "--query", query, "--mail-account", BUCKET)
+    assert indexed == scanned and indexed[0] == 0
+    assert [r["id"] for r in json.loads(indexed[1])["data"]] == [f"u{n}"]
 
 
 def test_duplicates_keep_their_multiplicity(mail: Path, run: Run) -> None:

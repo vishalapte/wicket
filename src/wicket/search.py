@@ -13,14 +13,22 @@ query and the field flags.
 
 A line holding a row `row_test` keeps is always one `shard_lines` finds: each term's
 text is written the way the shard writes it (`json.dumps`, non-ASCII as ``\\uXXXX``),
-and every field a term reads is on the line. A date term (``after:``, ``before:``) has no
-text to look for, nor has a regex local part at any domain (``to:/RE/@*``) or a local
-part of ``*`` alone (``to:*@*``), so step 2 keeps every line for each, as it does for
-``NOT``; ``to:dmarc*@*`` is looked for by its longest run between ``*``s, ``dmarc``.
+each character as every code point the exact test takes for it (one whose ``str.lower``
+is it, and for an ``every`` term's text, matched case ignored, every lowercase one of its
+uppercase: `LOWERED_BY`, `SAME_UPPER`), and every field a term reads is on the line. A
+date term (``after:``, ``before:``) has no text to look for, nor has a regex local part
+at any domain (``to:/RE/@*``) or a local part of ``*`` alone (``to:*@*``), so step 2
+keeps every line for each, as it does for ``NOT``; ``to:dmarc*@*`` is looked for by its
+longest run between ``*``s, ``dmarc``.
 
 Pure stdlib over the alias map (`wicket.domains`), the row (`wicket.records`), the account
 (`wicket.manifest`) and the exclusion rule (`wicket.exclusions`).
 """
+
+# Step 2 needs the code points Python's case rules take for each character, and they are
+# read here, beside the one test that uses them (`_case_maps`, `_branches`); that took the
+# module past pylint's 1000 lines.
+# pylint: disable=too-many-lines
 
 from __future__ import annotations
 
@@ -29,6 +37,7 @@ import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import groupby
 from pathlib import Path
 from typing import Literal
 
@@ -458,12 +467,7 @@ def shard_lines(tree: Query) -> Callable[[bytes], set[int] | None]:
     """
     texts = _texts_of(tree)
     if texts is not None:
-        patterns = _patterns(texts)
-        return lambda data: {
-            data.rfind(b"\n", 0, found.start()) + 1
-            for pattern in patterns
-            for found in pattern.finditer(data)
-        }
+        return _TextSearch.of(texts).lines
     if isinstance(tree, Term) or tree.op == "not":
         return lambda _data: None
     tests = [shard_lines(part) for part in tree.parts]
@@ -483,17 +487,20 @@ def _any_of(found: list[set[int] | None]) -> set[int] | None:
     return set().union(*found)  # type: ignore[arg-type]
 
 
-def _texts_of(tree: Query) -> list[str | bytes] | None:
+def _texts_of(tree: Query) -> list[str | bytes | Folded] | None:
     """The texts a line holding a term, or any term of an ``OR`` of terms, contains;
     None for ``AND``, ``NOT``, a date term and a pattern at any domain with no literal
     run (``/RE/@*``, ``*@*``), or an ``OR`` holding one. A text is a ``str`` written as
-    the shard writes it, or ``bytes`` matched as they are."""
+    the shard writes it (a `Folded` one for an ``every`` term, matched case ignored), or
+    ``bytes`` matched as they are."""
     if isinstance(tree, Term):
         text = _line_text(tree)
+        if isinstance(text, str) and tree.kind == "every":
+            text = Folded(text)
         return None if text is None else [text]
     if tree.op != "or":
         return None
-    texts: list[str | bytes] = []
+    texts: list[str | bytes | Folded] = []
     for part in tree.parts:
         found = _texts_of(part)
         if found is None:
@@ -502,25 +509,81 @@ def _texts_of(tree: Query) -> list[str | bytes] | None:
     return texts
 
 
-def _patterns(texts: list[str | bytes]) -> list[re.Pattern[bytes]]:
-    """One pattern per first character for the ASCII texts, so the search skips to each
-    place that character occurs; one each for a text with non-ASCII letters, and for
-    raw bytes."""
+@dataclass(frozen=True)
+class _TextSearch:
+    """The search of a shard for any of some texts (`_texts_of`). ``literal`` holds the
+    patterns of raw bytes and of each text no other code point can stand in for, one per
+    leading character. ``anchored`` holds, for each other text, the longest run of it that
+    every way of holding it writes as it is (empty when none does) and the pattern of every
+    way (`_branches`): the run is searched as a literal, and only the lines holding it are
+    tested with the pattern, so a text with an alternative costs what a literal costs.
+    """
+
+    literal: tuple[re.Pattern[bytes], ...]
+    anchored: tuple[tuple[bytes, re.Pattern[bytes]], ...]
+
+    @classmethod
+    def of(cls, texts: list[str | bytes | Folded]) -> _TextSearch:
+        """The search of ``texts``: raw bytes as they are, each text by `_branches`."""
+        raw = [
+            re.compile(re.escape(t))
+            for t in dict.fromkeys(texts)
+            if isinstance(t, bytes)
+        ]
+        plain: list[tuple[bytes, bytes]] = []
+        anchored = []
+        for text in texts:  # not deduplicated: a Folded text equals its plain string
+            if isinstance(text, bytes):
+                continue
+            branches, anchor = _branches(text)
+            if anchor == text:
+                plain.extend(branches)
+                continue
+            whole = re.compile(_either([head + tail for head, tail in branches]))
+            run = _written_run(anchor)  # b"" when no run is fixed
+            anchored.append((run, whole))
+        return cls((*raw, *_grouped(plain)), tuple(dict.fromkeys(anchored)))
+
+    def lines(self, data: bytes) -> set[int]:
+        """The start of each line of ``data`` that holds a text."""
+        found = {
+            data.rfind(b"\n", 0, hit.start()) + 1
+            for pattern in self.literal
+            for hit in pattern.finditer(data)
+        }
+        for run, whole in self.anchored:
+            if not run:
+                found.update(
+                    data.rfind(b"\n", 0, hit.start()) + 1
+                    for hit in whole.finditer(data)
+                )
+                continue
+            at = data.find(run)  # bytes.find: faster than a pattern's search for a run
+            while at != -1:
+                start = data.rfind(b"\n", 0, at) + 1
+                end = data.find(b"\n", at)
+                end = len(data) if end == -1 else end
+                if whole.search(data, start, end):
+                    found.add(start)
+                at = data.find(run, end)  # the next line: this one is decided
+        return found
+
+
+def _grouped(branches: list[tuple[bytes, bytes]]) -> list[re.Pattern[bytes]]:
+    """One pattern per leading character, so the search skips to each place it occurs:
+    each branch that starts with it is one alternative of its pattern."""
     by_first: dict[bytes, set[bytes]] = {}
-    patterns: list[re.Pattern[bytes]] = []
-    for text in dict.fromkeys(texts):
-        if isinstance(text, bytes):
-            patterns.append(re.compile(re.escape(text)))
-            continue
-        if not text.isascii():
-            patterns.append(re.compile(_escaped(text)))
-            continue
-        written = json.dumps(text)[1:-1].lower().encode("ascii")
-        by_first.setdefault(written[:1], set()).add(written[1:])
-    for first, rests in sorted(by_first.items()):
-        alternatives = b"|".join(re.escape(rest) for rest in sorted(rests))
-        patterns.append(re.compile(re.escape(first) + b"(?:" + alternatives + b")"))
-    return patterns
+    for head, tail in branches:
+        by_first.setdefault(head, set()).add(tail)
+    return [
+        re.compile(head + _either(sorted(tails)) if tails != {b""} else head)
+        for head, tails in sorted(by_first.items())
+    ]
+
+
+def _written_run(run: str) -> bytes:
+    """``run`` as a lower-cased shard line holds it (`_form`, each character)."""
+    return b"".join(_form(c) for c in run)
 
 
 def _line_text(term: Term) -> str | bytes | None:
@@ -542,23 +605,132 @@ def _line_text(term: Term) -> str | bytes | None:
     return term.value
 
 
-def _escaped(text: str) -> bytes:
-    """A pattern for ``text`` as the shard writes it (`json.dumps`, so ``"``, ``\\`` and
-    non-ASCII are escaped) in a line lower-cased as bytes; a non-ASCII letter in either
-    case."""
-    return "".join(
-        (
-            re.escape(json.dumps(char)[1:-1].lower())
-            if char.isascii()
-            else "(?:"
-            + "|".join(
-                re.escape(json.dumps(form)[1:-1].lower())
-                for form in dict.fromkeys((char.lower(), char.upper()))
-            )
-            + ")"
+class Folded(str):
+    """An ``every`` term's text (`_line_text`), which the exact test finds with
+    ``re.IGNORECASE`` (`_pattern_matches`), wider than ``str.lower``: each character also
+    accepts every lowercase one of its uppercase (s and U+017F, i and U+0131)."""
+
+
+def _every_code_point() -> str:
+    """Every code point but the surrogates, in order, as one string (one decode)."""
+    count = 0x110000
+    buf = bytearray(4 * count)
+    buf[0::4] = bytes(range(256)) * (count // 256)
+    buf[1::4] = b"".join(bytes([v]) * 256 for v in range(256)) * (count // 65536)
+    buf[2::4] = b"".join(bytes([v]) * 65536 for v in range(count // 65536))
+    text = buf.decode("utf-32-le", "surrogatepass")
+    return text[:0xD800] + text[0xE000:]
+
+
+def _cased() -> Iterator[str]:
+    """Each code point whose ``lower`` or ``upper`` is not itself. A run of code points
+    whose lower and upper are the run itself holds none (only the final sigma lowers by
+    context, and it always changes), so 1024 at a time, then 16, are skipped whole."""
+    every = _every_code_point()
+    for start in range(0, len(every), 1024):
+        block = every[start : start + 1024]
+        if block.lower() == block == block.upper():
+            continue
+        for at in range(0, len(block), 16):
+            part = block[at : at + 16]
+            if part.lower() != part or part.upper() != part:
+                yield from (c for c in part if c.lower() != c or c.upper() != c)
+
+
+def _case_maps() -> tuple[dict[str, frozenset[str]], dict[str, frozenset[str]]]:
+    """Read from Python's own ``str.lower`` and ``str.upper`` over every code point: each
+    lowering (alone, and after a letter: the final sigma's) and the code points that lower
+    to it; and each uppercase and the lowercase code points (``c.lower() == c``) that have
+    it, which ``re.IGNORECASE`` takes as one letter."""
+    lowered: dict[str, set[str]] = {}
+    upper: dict[str, set[str]] = {}
+    for char in _cased():
+        for form in dict.fromkeys((char.lower(), ("a" + char).lower()[1:])):
+            if form != char:
+                lowered.setdefault(form, set()).add(char)
+        if char.lower() == char:
+            upper.setdefault(char.upper(), set()).add(char)
+    return (
+        {form: frozenset(chars) for form, chars in lowered.items()},
+        {form: frozenset(chars) for form, chars in upper.items()},
+    )
+
+
+#: Each lowering, and the code points whose ``str.lower`` is it; each uppercase, and the
+#: lowercase code points that have it. Computed once, at import (about 12 ms).
+LOWERED_BY, SAME_UPPER = _case_maps()
+#: The lowerings longer than one code point (U+0130's, today), with what lowers to each.
+_LONGER = tuple(sorted((f, c) for f, c in LOWERED_BY.items() if len(f) > 1))
+
+
+def _accepted(text: str) -> Callable[[str], frozenset[str]]:
+    """The characters of a lowered string the exact test takes for one of ``text``'s: the
+    character itself, and for a `Folded` text every lowercase one of its uppercase."""
+    if isinstance(text, Folded):
+        return lambda char: frozenset((char,)) | SAME_UPPER.get(
+            char.upper(), frozenset()
         )
-        for char in text
-    ).encode("ascii")
+    return lambda char: frozenset((char,))
+
+
+def _form(char: str) -> bytes:
+    """``char`` as a lower-cased shard line holds it: as `json.dumps` writes it (``"`` and
+    ``\\`` escaped, non-ASCII as ``\\uXXXX``), lower-cased."""
+    return json.dumps(char)[1:-1].lower().encode("ascii")
+
+
+def _written(chars: Collection[str]) -> bytes:
+    """A pattern of any of ``chars`` as a lower-cased shard line holds it (`_form`)."""
+    return _either(sorted({re.escape(_form(c)) for c in chars}))
+
+
+def _either(alternatives: Sequence[bytes]) -> bytes:
+    unique = list(dict.fromkeys(alternatives))
+    return unique[0] if len(unique) == 1 else b"(?:" + b"|".join(unique) + b")"
+
+
+def _holds(
+    form: str, text: str, at: int, accepted: Callable[[str], frozenset[str]]
+) -> bool:
+    """Whether ``form``'s characters stand in ``text`` from ``at``, as far as it goes."""
+    return all(f in accepted(t) for f, t in zip(form, text[at:]))
+
+
+def _branches(text: str) -> tuple[list[tuple[bytes, bytes]], str]:
+    """Every way a lower-cased shard line can hold a stored string the exact test finds
+    ``text`` in, each as its leading unit and the rest: a stored code point for each
+    character, any whose lowering is a character it accepts (`LOWERED_BY`, `_accepted`), or
+    one whose lowering is several code points standing in the text, or running past its
+    start or its end (U+0130, "i" and U+0307). A superset: the exact test decides. Also the
+    longest run of ``text`` that every way writes as it is (``text`` itself when no other
+    code point can stand in for any of it; "" when none)."""
+    accepted, size = _accepted(text), len(text)
+    after: list[list[tuple[bytes, bytes]]] = [[] for _ in range(size + 1)]
+    fixed = [True] * size  # only the character itself, written as it is, stands here
+
+    def rest(at: int) -> bytes:
+        return _either([head + tail for head, tail in after[at]]) if at < size else b""
+
+    for at in range(size - 1, -1, -1):
+        chars = {c for d in accepted(text[at]) for c in (d, *LOWERED_BY.get(d, ()))}
+        fixed[at] = {_form(c) for c in chars} == {_form(text[at])}
+        after[at] = [(_written(chars), rest(at + 1))]
+        for form, by in _LONGER:
+            if _holds(form, text, at, accepted):
+                fixed[at : at + len(form)] = [False] * len(fixed[at : at + len(form)])
+                after[at].append((_written(by), rest(min(size, at + len(form)))))
+    found = list(after[0])
+    for form, by in _LONGER:
+        for cut in range(1, len(form)):
+            if _holds(form[cut:], text, 0, accepted):
+                fixed[: len(form) - cut] = [False] * len(fixed[: len(form) - cut])
+                found.append((_written(by), rest(min(size, len(form) - cut))))
+    runs = [
+        "".join(c for c, _ in group)
+        for keep, group in groupby(zip(text, fixed), key=lambda pair: pair[1])
+        if keep
+    ]
+    return list(dict.fromkeys(found)), max(runs, key=len, default="")
 
 
 def shard_years(tree: Query) -> Callable[[int], bool]:
