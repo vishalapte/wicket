@@ -89,10 +89,15 @@ closes it. Then, per shard:
    reads. Then each line takes steps 2, 3 and 4 of the scan: the text search on that line,
    the decoded row's test, and the file check. So a row the scan's text search would drop
    (a hand-written line it cannot find) is dropped here too.
-2. Every other shard is scanned, as with no index.
+2. A shard whose every row is a candidate (one grouped count per search: its candidates
+   equal its stored row count) is read whole by the scan, once, and searched as one text:
+   cheaper than its every line one by one. The answer is the same, since a scan is always
+   correct. No fraction of the rows decides it, only all of them.
+3. Every other shard is scanned, as with no index.
 
 **Every fallback is reported.** The search logs one `filter.index` event: `indexed` (the
-shards the index answered), `scanned`, and why: for the whole search `why=query` (no term
+shards the index answered), `whole` (the shards read whole because every row was a
+candidate, no fault), `scanned`, and why: for the whole search `why=query` (no term
 the index narrows), `bypass` (`--no-index`), `absent`, `incompatible` or `damaged`; per
 shard `stale`, `not_indexed` or `changed`. Each fault (every reason but `query` and
 `bypass`) is also one line on stderr, apart from the results on stdout, naming the
@@ -105,9 +110,11 @@ refresh that sets it right.
   `OR` with a branch it cannot narrow, and a shorter subject are scanned. Attachments are
   not indexed: `has:attachment` and `attachment:pdf` match tens of thousands of messages,
   and reading each candidate line measured slower than the scan.
-- A date range that holds most of the archive is slower through the index than the scan
-  (measured: `after:` the first year, 7.9 s against 5.8 s): each candidate line is read
-  and tested one by one. A range of a month or two is faster (101 ms against 190 ms).
+- A date range that holds whole years reads those years' shards whole, as the scan does,
+  so it costs what the scan costs (measured 2026-12-30: the whole archive 3.87 s through
+  the index, 3.80 s scanned; one year 121 ms and 116 ms). A range that holds part of most
+  shards still reads each candidate line one by one and can be slower than the scan; a
+  range of a month or two is faster (101 ms against 190 ms).
 - Building the database needs SQLite with FTS5, the trigram tokenizer and
   `contentless_delete` (SQLite 3.43 or later). Without them a refresh fails, says so,
   and filter scans.

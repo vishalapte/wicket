@@ -126,7 +126,8 @@ EVENTS: dict[str, tuple[str, ...]] = {
     "ingest.busy": ("lock_pid", "left"),  # api (warning; account= the busy account)
     # The search index (docs/INDEX.md). A refresh's end (sqlindex), or outcome=busy|failed
     # for one ingest started and could not finish (api, warning); a search's use of it:
-    # manifests the index answered, scanned, why every one was (why=), and per manifest.
+    # manifests the index answered, read whole (every row a candidate), scanned, why every one
+    # was (why=), and per manifest.
     "index.refresh": (
         "outcome",
         "built",
@@ -137,7 +138,15 @@ EVENTS: dict[str, tuple[str, ...]] = {
         "skipped",
         "ms",
     ),
-    "filter.index": ("indexed", "scanned", "why", "stale", "not_indexed", "changed"),
+    "filter.index": (
+        "indexed",
+        "whole",
+        "scanned",
+        "why",
+        "stale",
+        "not_indexed",
+        "changed",
+    ),
     "halt.set": ("cause",),  # auth, account log
     "halt.clear": (),  # auth, account log
     # Every request's end: outcome=ok (info) and refused (error) from errors.refusals,

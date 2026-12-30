@@ -32,7 +32,7 @@ import sqlite3
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -290,8 +290,9 @@ class Search:
     use: bool = True
     why: str | None = None
     indexed: int = 0
+    whole: int = 0
     scanned: Counter[str] = field(default_factory=Counter)
-    _shards: dict[tuple[str, int], tuple[str, list[Span]]] | None = None
+    _shards: dict[tuple[str, int], tuple[str, list[Span] | None]] | None = None
 
     def _load(self) -> None:
         self._shards = {}
@@ -321,7 +322,8 @@ class Search:
 
     def rows(self, account: str, year: int, path: Path) -> list[Candidate] | None:
         """The shard's candidate lines and their rows, in line order, when the database
-        vouches for the file as it is; None when it must be scanned (the reason counted).
+        vouches for the file as it is; None when it must be scanned (the reason counted),
+        or when its every row is a candidate (counted in ``whole``).
         """
         if self._shards is None:
             self._load()
@@ -333,7 +335,11 @@ class Search:
         if found is None:
             self.scanned["not_indexed"] += 1
             return None
-        rows, reason = _read(path, *found)
+        gen, spans = found
+        rows, reason = _read(path, gen, spans or [])
+        if spans is None and rows is not None:  # every row a candidate: no fault
+            self.whole += 1
+            return None
         if rows is None:
             self.scanned[reason] += 1
             return None
@@ -348,6 +354,7 @@ class Search:
         record = event(
             "filter.index",
             indexed=self.indexed,
+            whole=self.whole or None,
             scanned=scanned,
             why=self.why,
             stale=self.scanned["stale"] or None,
@@ -381,31 +388,54 @@ class Search:
 
 def _candidates(
     conn: sqlite3.Connection, plan: Plan, accounts: Sequence[str]
-) -> dict[tuple[str, int], tuple[str, list[Span]]]:
+) -> dict[tuple[str, int], tuple[str, list[Span] | None]]:
     """Each indexed shard of ``accounts`` by (account, year): its generation and its
-    candidate lines in offset order, read in one transaction (one snapshot)."""
-    marks = ",".join("?" * len(accounts))
-    shards: dict[tuple[str, int], tuple[str, list[Span]]] = {}
+    candidate lines in offset order, read in one transaction (one snapshot). A shard whose
+    every row is a candidate (the count equals ``row_count``) has None: the scan reads it
+    once, cheaper than its every line one by one, and its answer is the same."""
+    shards: dict[tuple[str, int], tuple[str, list[Span] | None]] = {}
     conn.execute("BEGIN")
     try:
-        for name, year, gen in conn.execute(
-            "SELECT a.name, f.year, f.source_generation FROM manifests f "
-            f"JOIN accounts a ON a.id = f.account_id WHERE a.name IN ({marks})",
+        ids: dict[int, tuple[str, int]] = {}
+        totals: dict[int, int] = {}
+        for manifest_id, name, year, gen, row_count in conn.execute(
+            "SELECT f.id, a.name, f.year, f.source_generation, f.row_count "
+            "FROM manifests f JOIN accounts a ON a.id = f.account_id "
+            f"WHERE a.name IN ({_marks(accounts)})",
             tuple(accounts),
         ):
+            ids[manifest_id], totals[manifest_id] = (name, year), row_count
             shards[(name, year)] = (gen, [])
-        for name, year, offset, length, source_id in conn.execute(
-            "SELECT a.name, f.year, m.source_offset, m.source_length, m.source_id "
-            "FROM messages m JOIN manifests f ON f.id = m.manifest_id "
-            "JOIN accounts a ON a.id = f.account_id "
-            f"WHERE m.id IN ({plan.sql}) AND a.name IN ({marks}) "
-            "ORDER BY m.manifest_id, m.source_offset",
-            (*plan.params, *accounts),
+        partial = []
+        for manifest_id, count in conn.execute(
+            "SELECT m.manifest_id, count(*) FROM messages m "
+            f"WHERE m.id IN ({plan.sql}) AND m.manifest_id IN ({_marks(ids)}) "
+            "GROUP BY m.manifest_id",
+            (*plan.params, *ids),
         ):
-            shards[(name, year)][1].append((offset, length, source_id))
+            if count == totals[manifest_id]:
+                shards[ids[manifest_id]] = (shards[ids[manifest_id]][0], None)
+            else:
+                partial.append(manifest_id)
+        if partial:
+            for manifest_id, offset, length, source_id in conn.execute(
+                "SELECT m.manifest_id, m.source_offset, m.source_length, m.source_id "
+                f"FROM messages m WHERE m.id IN ({plan.sql}) "
+                f"AND m.manifest_id IN ({_marks(partial)}) "
+                "ORDER BY m.manifest_id, m.source_offset",
+                (*plan.params, *partial),
+            ):
+                spans = shards[ids[manifest_id]][1]
+                assert spans is not None
+                spans.append((offset, length, source_id))
     finally:
         conn.execute("COMMIT")
     return shards
+
+
+def _marks(values: Collection[object]) -> str:
+    """One ``?`` per value, comma-joined: an ``IN (...)`` of them."""
+    return ",".join("?" * len(values))
 
 
 def _read(

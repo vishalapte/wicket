@@ -232,8 +232,8 @@ def test_the_index_answers_as_the_scan_does(
         assert indexed[0] == 2 and not _events(caplog, "filter.index")
         return
     used = _events(caplog, "filter.index")[0]
-    if query in NARROWED:
-        assert used["indexed"] and used.get("why") is None
+    if query in NARROWED:  # answered by offset, or read whole: every row a candidate
+        assert (used["indexed"] or used.get("whole")) and used.get("why") is None
     else:
         assert used["why"] == "query" and not used.get("indexed")
 
@@ -254,6 +254,25 @@ def test_the_index_answers_the_field_flags_and_one_account(
     ):
         indexed, scanned = _both(run, *argv)
         assert indexed == scanned and indexed[0] == 0
+
+
+def test_a_manifest_whose_every_row_is_a_candidate_is_scanned_whole(
+    mail: Path, run: Run, caplog: pytest.LogCaptureFixture
+) -> None:
+    """2025 (both accounts): every row in range, read whole by the scan; 2024: two of its
+    three lines (one has no date), read by offset. The answer is the scan's."""
+    sqlindex.refresh()
+    caplog.set_level(logging.INFO, logger=env.LOGGER_NAME)
+    indexed, scanned = _both(run, "--query", "after:2024-01-01 before:2026-01-01")
+    assert indexed == scanned and indexed[0] == 0 and json.loads(indexed[1])["data"]
+    used = _events(caplog, "filter.index")[0]
+    assert (used["indexed"], used["whole"], used["scanned"]) == (1, 2, 0)
+    write_shard(shard_path(mail / "accounts" / BUCKET / "manifest", 2025), {})
+    caplog.clear()
+    indexed, scanned = _both(run, "--query", "after:2024-01-01 before:2026-01-01")
+    assert indexed == scanned
+    used = _events(caplog, "filter.index")[0]
+    assert (used["indexed"], used["whole"], used["stale"]) == (1, 1, 1)
 
 
 def test_duplicates_keep_their_multiplicity(mail: Path, run: Run) -> None:
