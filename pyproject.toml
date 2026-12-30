@@ -48,12 +48,13 @@ where = ["src"]
 include = ["wicket*"]
 
 # Ship the PEP 561 marker so consumers (meridian, factotum) type-check against
-# wicket under mypy --strict instead of treating it as untyped, and the refusal codes
-# `wicket.errors` reads at import.
+# wicket under mypy --strict instead of treating it as untyped, the refusal codes
+# `wicket.errors` reads at import, and the case table `wicket.search` reads at import.
 [tool.setuptools.package-data]
 wicket = [
     "py.typed",
     "error-codes.jsonl",
+    "case-table.json",
     "admin/templates/*.html",
     "admin/static/*",
     "admin/static/fonts/*",
@@ -188,5 +189,5 @@ layers = [
   "wicket.auth | wicket.domains | wicket.message | wicket.manifest | wicket.maps | wicket.exclusions",
   "wicket.errors",
   "wicket.log",
-  "wicket.env | wicket.schema | wicket.lib | wicket.provider | wicket.records",
+  "wicket.env | wicket.schema | wicket.lib | wicket.provider | wicket.records | wicket.casetable",
 ]

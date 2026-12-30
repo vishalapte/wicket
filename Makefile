@@ -66,4 +66,10 @@ dist: ## Build dist/wicket-<os>-<arch>.tar.gz + .sha256 from HEAD (PLATFORMS="li
 test-install-linux: ## Run install.sh on linux-arm64 and linux-amd64 in a throwaway Lima VM (macOS)
 	sh scripts/test_install_linux.sh
 
-.PHONY: dev-system-deps dist test-install-linux
+# The code points Python's case rules take for each character, which filter's prefilter reads
+# from src/wicket/case-table.json at import instead of scanning every code point at each start.
+# tests/test_casetable.py fails when the running Python's case rules differ from the file.
+case-table: ## Rewrite src/wicket/case-table.json from this Python's str.lower and str.upper
+	$(RC_PYTHON) -c 'from wicket.casetable import write; write()'
+
+.PHONY: dev-system-deps dist test-install-linux case-table
