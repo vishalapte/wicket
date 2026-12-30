@@ -100,8 +100,10 @@ def table_block(
     rows: Sequence[Mapping[str, object]],
     columns: list[templates.Column],
     actions: Buttons | None = None,
+    note: Callable[[Mapping[str, object]], templates.Cell] | None = None,
 ) -> Block:
-    return {"table": templates.table(rows, columns, actions)}
+    """``rows`` as a table block (`templates.table`)."""
+    return {"table": templates.table(rows, columns, actions, note)}
 
 
 def _advanced(query: Query) -> bool:
@@ -118,6 +120,17 @@ def since(value: object) -> templates.Cell:
     """A time as its age, with its exact UTC time beside it."""
     iso = value if isinstance(value, str) and value else None
     return templates.stamp(words.ago(iso, _now()), words.exact(iso))
+
+
+@templates.time_show
+def aged(value: object) -> templates.Cell:
+    """A time as its age alone, its exact UTC time shown on hover."""
+    iso = value if isinstance(value, str) and value else None
+    return (
+        {"text": words.ago(iso, _now()), "title": words.exact(iso)}
+        if iso
+        else {"text": ""}
+    )
 
 
 @templates.time_show
@@ -215,13 +228,31 @@ _TO_JOBS = ("/cron/", "Open Jobs")
 _TO_MAILJOBS = ("/mailjobs/", "Open Mailjobs")
 
 
-def _status_cell(row: object) -> templates.Cell:
-    """An account's state as its badge, then its sentence."""
+def _state_badge(row: object) -> templates.Cell:
+    """An account's state as its badge alone."""
     if not isinstance(row, Mapping):
         return {"text": ""}
     word, tone = STATE_BADGES.get(str(row.get("state")), ("unknown", "warning"))
+    return {"text": word, "badge": tone}
+
+
+def _status_cell(row: object) -> templates.Cell:
+    """An account's state as its badge, then its sentence."""
+    cell = _state_badge(row)
+    if isinstance(row, Mapping):
+        cell["words"] = words.status(cast(health_results.HealthAccount, row), _now())
+    return cell
+
+
+def _set_at(row: Mapping[str, object]) -> str:
+    """When an account's HALT was set, in UTC (``Set 2026-12-30 07:38 UTC.``)."""
+    return f"Set {words.exact(str(row['paused_at']))}."
+
+
+def _account_note(row: Mapping[str, object]) -> templates.Cell:
+    """An account's state sentence, the line under its row; a pause's set time on hover."""
     sentence = words.status(cast(health_results.HealthAccount, row), _now())
-    return {"text": word, "badge": tone, "words": sentence}
+    return {"text": sentence, "title": _set_at(row) if row.get("paused_at") else ""}
 
 
 def _link_of(item: Mapping[str, object]) -> tuple[str, str] | None:
@@ -334,7 +365,9 @@ def _figures(health: Result) -> list[dict[str, object]]:
     ]
 
 
-def _count_columns(advanced: bool) -> list[templates.Column]:
+def _count_columns(
+    advanced: bool, stamp: Callable[[object], "str | templates.Cell"] = since
+) -> list[templates.Column]:
     columns: list[templates.Column] = [
         ("downloaded", "Downloaded", None),
         ("not_downloaded", "Not downloaded", None),
@@ -344,7 +377,7 @@ def _count_columns(advanced: bool) -> list[templates.Column]:
             ("cataloged", "Cataloged", None),
             ("excluded", "Excluded", None),
             ("deleted_on_server", "Deleted on server", None),
-            ("counted_at", "Counted", since),
+            ("counted_at", "Counted", stamp),
         ]
     return columns
 
@@ -379,7 +412,7 @@ def _home(query: Query, token: str) -> str:
             f"{a['account']}: {words.status(cast(health_results.HealthAccount, a), now)}",
             None,
             buttons=[_resume_button(str(a["account"]), "/")],
-            more=f"Set {words.exact(str(a['paused_at']))}.",
+            more=_set_at(a),
         )
         for a in templates.rows_of(health, "accounts")
         if a.get("state") == "paused"
@@ -493,9 +526,9 @@ def _accounts_view(health: Result, listed: Result, advanced: bool) -> Block:
         }
         for a in templates.rows_of(health, "accounts")
     ]
-    columns = _account_columns(advanced, any(r.get("paused_at") for r in rows))
+    columns = _account_columns(advanced)
     block: Block = (
-        table_block(rows, columns, _account_buttons)
+        table_block(rows, columns, _account_buttons, _account_note)
         if rows
         else empty("No accounts yet.", INIT)
     )
@@ -510,22 +543,22 @@ def _accounts_view(health: Result, listed: Result, advanced: bool) -> Block:
     )
 
 
-def _account_columns(advanced: bool, paused: bool) -> list[templates.Column]:
-    """The Accounts columns; "Paused since" only while a HALT is in force."""
+def _account_columns(advanced: bool) -> list[templates.Column]:
+    """The Accounts columns, one fact a cell: the state's badge (its sentence is the
+    row's note) and each time as its age."""
     columns: list[templates.Column] = [
         ("account", "Account", None),
         ("kind", "Kind", None),
-        (templates.ROW, "Status", _status_cell),
-        *([("paused_at", "Paused since", since)] if paused else []),
-        ("last_success", "Last successful check", since),
-        ("last_downloaded", "Last download", since),
+        (templates.ROW, "Status", _state_badge),
+        ("last_success", "Last successful check", aged),
+        ("last_downloaded", "Last download", aged),
         *_count_columns(False),
     ]
     if advanced:
         columns += [
             ("provider", "Provider", None),
             ("config", "Linked imap.json folder", templates.home),
-            *_count_columns(True)[2:],
+            *_count_columns(True, aged)[2:],
         ]
     return columns
 

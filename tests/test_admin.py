@@ -733,15 +733,38 @@ def test_a_time_with_an_offset_is_shown_in_utc() -> None:
     assert templates.when("") == ""
 
 
-# racecar: pins-existing the page showed UTC before; it now renders a known time
-def test_a_halts_set_time_is_labelled_and_shown_in_utc(
+def test_a_halts_set_time_is_in_its_rows_note_on_hover_and_in_utc(
     server: admin_server.AdminServer,
 ) -> None:
     halt = _halt(ME)
     stamp = datetime(2026, 12, 28, 4, 40, tzinfo=timezone.utc).timestamp()
     os.utime(halt, (stamp, stamp))
     text = admin_request(server, "GET", "/account/")[2]
-    assert ">Paused since</th>" in text and ">2026-12-28 04:40 UTC<" in text
+    assert "Paused since" not in text
+    note = re.search(r'<tr class="row-note"><td colspan="(\d+)"[^>]*data-note>', text)
+    assert note and 'title="Set 2026-12-28 04:40 UTC."' in note[0]
+    head = text[text.index("<thead>") : text.index("</tr>", text.index("<thead>"))]
+    assert int(note[1]) == len(re.findall(r"<th[ >]", head))
+
+
+def test_each_accounts_cell_holds_one_fact(
+    server: admin_server.AdminServer, tmp_path: Path
+) -> None:
+    """Status is the badge alone, its sentence the line under the row; a time is its age,
+    its UTC time on hover, never beside it."""
+    stored(tmp_path / "mail", ME, "1", stem="a")
+    summary_api.refresh_summary()
+    _halt(ME)
+    for path in ("/account/", "/account/?advanced=1"):
+        text = admin_request(server, "GET", path)[2]
+        table = text[text.index("<table") : text.index("</table>")]
+        assert "data-exact" not in table and "table-grouped" in table
+        group = table[table.index(f"<tbody><tr><td>{ME}</td>") :]
+        group = group[: group.index("</tbody>")]
+        row, note = group.split('<tr class="row-note">')
+        assert '<span class="badge text-bg-secondary">paused</span></td>' in row
+        assert "Paused " in note and "Paused " not in row
+        assert re.search(r'<span class="text-nowrap" title="\d{4}-\d\d-\d\d', row)
 
 
 def _primary_only_on_buttons(text: str) -> bool:

@@ -193,9 +193,12 @@ def table(
     rows: Sequence[Mapping[str, object]],
     columns: Sequence[Column],
     actions: Callable[[Mapping[str, object]], list[dict[str, object]]] | None = None,
+    note: Callable[[Mapping[str, object]], Cell] | None = None,
 ) -> dict[str, object]:
     """``rows`` as the table a template draws: each column's heading and whether it is
     numeric, each row's cells, and ``actions``' buttons for each row, in a last column.
+    With ``note``, each row also has one line under it across every column (its text, and
+    a ``title`` shown on hover), and the table is ``grouped``: a row and its note are one.
     """
     numeric = [_numeric(rows, key, show) for key, _, show in columns]
     body = []
@@ -207,13 +210,20 @@ def table(
             cell: Cell = dict(shown) if isinstance(shown, dict) else {"text": shown}
             cell["num"] = num
             cells.append(cell)
-        body.append({"cells": cells, "actions": actions(row) if actions else []})
+        drawn: dict[str, object] = {
+            "cells": cells,
+            "actions": actions(row) if actions else [],
+        }
+        if note:
+            drawn["note"] = note(row)
+        body.append(drawn)
     return {
         "head": [
             {"label": label, "num": num} for (_, label, _), num in zip(columns, numeric)
         ],
         "rows": body,
         "actions": actions is not None,
+        "grouped": note is not None,
     }
 
 

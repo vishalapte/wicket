@@ -1,5 +1,5 @@
 /* wicket's own rules beside Bootstrap 5.3.9, matched to wicket.xcv.org: its colours
-   over Bootstrap's variables, Newsreader for headings, Inter for text and Monaco, then
+   over Bootstrap's variables, Newsreader for the page title, Inter for text and Monaco, then
    Courier Prime, for code (all but Monaco shipped in fonts/), 1px rules, no shadows. The
    body keeps the admin page's own 13px. Every corner is rounded-1 (.25rem) at most: the
    controls, the visuals (cards, chips, badges, alerts, lists) and the switch alike; every
@@ -90,7 +90,7 @@
 
 body, table, input, select, button { font-variant-numeric: tabular-nums; }
 b, strong { font-weight: 600; }
-h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .navbar-brand {
+h1, .h1, .navbar-brand {
   font-family: "Newsreader", Georgia, serif;
   font-weight: 600;
   line-height: 1.1;
@@ -149,6 +149,15 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6, .navbar-brand {
   border-right-width: 0;
 }
 .table thead th { color: var(--bs-secondary-color); font-weight: 600; }
+
+/* A table whose rows each carry a note line (Accounts): each row and its note are one
+   <tbody>, striped as one band, with no rule between them. */
+.table-grouped > tbody:nth-of-type(odd) > tr > * {
+  --bs-table-bg-type: var(--bs-table-striped-bg);
+  --bs-table-color-type: var(--bs-table-striped-color);
+}
+.table-grouped > tbody > tr:not(:last-child) > * { border-bottom-width: 0; }
+.table-grouped > tbody > tr.row-note > td { padding-top: 0; }
 
 /* A long table scrolls inside its own box, its head (and add row) kept in view. */
 .table-scroll { max-height: 70vh; overflow-y: auto; }

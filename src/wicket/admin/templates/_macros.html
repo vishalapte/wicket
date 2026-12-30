@@ -1,5 +1,5 @@
 {% macro heading(title) %}
-    <h2 class="h6 text-uppercase text-body-secondary mt-4 mb-2">{{ title }}</h2>
+    <h2 class="h6 text-uppercase text-body-secondary my-3">{{ title }}</h2>
 {% endmacro %}
 
 {% macro refused(message) %}
@@ -43,6 +43,8 @@
         {% for ch in c.chips %}{{ chip(ch, token) }}{% endfor %}
     {%- elif c.href is defined -%}
         <a href="{{ c.href }}">{{ c.text }}</a>
+    {%- elif c.title is defined -%}
+        <span class="text-nowrap"{% if c.title %} title="{{ c.title }}"{% endif %}>{{ c.text }}</span>
     {%- elif c.exact is defined -%}
         <span class="text-nowrap">{{ c.text }}</span> <span class="text-body-secondary text-nowrap ms-1" data-exact>{{ c.exact }}</span>
     {%- else -%}
@@ -53,18 +55,20 @@
 {% macro table(t, token) %}
     <div class="table-responsive table-scroll">
         {% if t.add is defined %}<form id="{{ t.add.id }}" method="post" action="{{ t.add.action }}">{{ hidden(token, {}) }}</form>{% endif %}
-        <table class="table table-striped table-sm align-middle">
+        <table class="table {{ 'table-grouped' if t.grouped else 'table-striped' }} table-sm align-middle">
             <thead><tr>{% for h in t.head %}<th{% if h.num %} class="text-end text-nowrap"{% endif %}>{{ h.label }}</th>{% endfor %}{% if t.actions %}<th class="text-end text-nowrap"></th>{% endif %}</tr>
                 {% if t.add is defined %}{{ add_row(t.add) }}{% endif %}
             </thead>
-            <tbody>
-                {% if t.none is defined and not t.rows %}
-                    <tr><td colspan="{{ t.head | length + (1 if t.actions else 0) }}" class="text-center text-body-secondary py-3" data-none>{{ t.none }}{% if t.command %} Run <code>{{ t.command }}</code>.{% endif %}</td></tr>
-                {% endif %}
-                {% for r in t.rows %}
-                    <tr>{% for c in r.cells %}<td{% if c.num %} class="text-end text-nowrap"{% endif %}>{{ cell(c, token) }}</td>{% endfor %}{% if t.actions %}<td class="text-end text-nowrap"><div class="d-flex justify-content-end gap-2">{% for b in r.actions %}{{ button(b, token) }}{% endfor %}</div></td>{% endif %}</tr>
-                {% endfor %}
-            </tbody>
+            {% set span = t.head | length + (1 if t.actions else 0) %}
+            {% if not t.grouped %}<tbody>{% endif %}
+            {% if t.none is defined and not t.rows %}
+                {% if t.grouped %}<tbody>{% endif %}<tr><td colspan="{{ span }}" class="text-center text-body-secondary py-3" data-none>{{ t.none }}{% if t.command %} Run <code>{{ t.command }}</code>.{% endif %}</td></tr>{% if t.grouped %}</tbody>{% endif %}
+            {% endif %}
+            {% for r in t.rows %}
+                {% if t.grouped %}<tbody>{% endif %}<tr>{% for c in r.cells %}<td{% if c.num %} class="text-end text-nowrap"{% endif %}>{{ cell(c, token) }}</td>{% endfor %}{% if t.actions %}<td class="text-end text-nowrap"><div class="d-flex justify-content-end gap-2">{% for b in r.actions %}{{ button(b, token) }}{% endfor %}</div></td>{% endif %}</tr>
+                {% if r.note is defined %}<tr class="row-note"><td colspan="{{ span }}" class="small text-body-secondary"{% if r.note.title %} title="{{ r.note.title }}"{% endif %} data-note>{{ r.note.text }}</td></tr>{% endif %}{% if t.grouped %}</tbody>{% endif %}
+            {% endfor %}
+            {% if not t.grouped %}</tbody>{% endif %}
         </table>
     </div>
 {% endmacro %}
