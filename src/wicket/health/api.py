@@ -158,11 +158,12 @@ def check_health() -> CheckHealth:
         caught(exc, read="wicket.log")
         lines, unreadable = None, True
     runs: dict[str, list[evidence.JobRun]] | None
+    cron_unreadable = False
     try:
         runs = evidence.job_runs(resolve_cron_log_path(), jobs.NAMES, COMMANDS)
     except OSError as exc:
         caught(exc, read="cron.log")
-        runs = {}
+        runs, cron_unreadable = None, True
     first = last_start(FAILURES_LAST, now.astimezone(timezone.utc).date()).isoformat()
     with refusing(ValueError):
         accounts = _accounts()
@@ -182,6 +183,7 @@ def check_health() -> CheckHealth:
             jobs=planned,
             evidence=found,
             log_unreadable=unreadable,
+            cron_log_unreadable=cron_unreadable,
             runs=runs,
             due=due,
             fetch_on=fetch_on,

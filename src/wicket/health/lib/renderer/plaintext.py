@@ -182,6 +182,8 @@ def problem(p: HealthProblem, now: datetime, label: Label = _plain) -> str:
             f"Mailjobs: a handler of {p['app']} (row {p['row_index']}) failed {when}: "
             f"{p['reason']}."
         )
+    if kind == "cron_log_unreadable":
+        return "cron.log cannot be read, so no job's runs can be assessed."
     return "wicket.log cannot be read, so no check can be assessed."
 
 

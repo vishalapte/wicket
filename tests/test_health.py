@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import redirect_stdout
@@ -228,6 +229,26 @@ def test_a_missing_status_source_is_a_gap_never_a_pass(logs: Logs) -> None:
     assert row["state"] == "unknown" and row["last_check"] is None
     assert {"no_log", "no_cron_log"} <= set(_kinds(result["gaps"]))
     assert result["verdict"] == "no_failures"
+
+
+def test_an_unreadable_cron_log_needs_you_never_a_pass(logs: Logs) -> None:
+    """A cron.log that cannot be read is no evidence, as an unreadable wicket.log is: a
+    problem, so the verdict is never healthy, and it is said in words."""
+    logs.check(RECENT)
+    logs.write()
+    cron_log = env.resolve_cron_log_path()
+    cron_log.chmod(0)
+    try:
+        if os.access(cron_log, os.R_OK):
+            pytest.skip("this user reads a file of mode 000 (root)")
+        result = health_api.check_health()  # not _ask: it writes cron.log again
+    finally:
+        cron_log.chmod(0o600)
+    assert _kinds(result["problems"]) == ["cron_log_unreadable"]
+    assert "no_cron_log" not in _kinds(result["gaps"])
+    assert result["verdict"] == "attention"
+    assert all(j["outcome"] == "never" for j in result["jobs"])
+    assert words.problem(result["problems"][0], NOW).startswith("cron.log cannot")
 
 
 def test_a_handler_failure_after_a_successful_dispatch_needs_you(logs: Logs) -> None:

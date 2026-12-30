@@ -77,13 +77,15 @@ class Inputs:  # pylint: disable=too-many-instance-attributes
     """What the api gathered. ``evidence`` is None when wicket.log is absent; ``due`` is
     the newest time an on fetch job fired that is older than the grace, None when none
     can say; ``custom`` names each on fetch job whose time is not a plain one; ``runs`` is
-    each job's last runs in cron.log, None when cron.log is absent."""
+    each job's last runs in cron.log, None when cron.log is absent or cannot be read
+    (``cron_log_unreadable``)."""
 
     now: datetime
     accounts: Sequence[Account]
     jobs: Sequence[Job]
     evidence: Evidence | None
     log_unreadable: bool
+    cron_log_unreadable: bool
     runs: Mapping[str, Sequence[JobRun]] | None
     due: datetime | None
     fetch_on: bool
@@ -416,7 +418,9 @@ def assess(inputs: Inputs) -> CheckHealth:
         found.problem("log_unreadable")
     elif inputs.evidence is None:
         found.gap("no_log")
-    if inputs.runs is None:
+    if inputs.cron_log_unreadable:
+        found.problem("cron_log_unreadable")
+    elif inputs.runs is None:
         found.gap("no_cron_log")
     if not inputs.fetch_on and any(a.mailbox for a in inputs.accounts):
         found.gap("not_scheduled")
