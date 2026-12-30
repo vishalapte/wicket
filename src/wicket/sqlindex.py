@@ -20,6 +20,10 @@ integrity check.
 Pure stdlib (``sqlite3``). No IMAP, no credentials, no network.
 """
 
+# The database's one writer and one reader stay in one module; the deep check (`_deep`),
+# which reads every row back, took it past pylint's 1000 lines.
+# pylint: disable=too-many-lines
+
 from __future__ import annotations
 
 import fcntl
@@ -873,7 +877,9 @@ class Checked:  # pylint: disable=too-many-instance-attributes
     """What `check` found. ``state`` is ``absent``, ``incompatible``, ``damaged`` or
     ``ok``; ``problems`` each failed check's line (empty when ``ok``); the counts compare
     every shard on disk with the database: ``current`` (same generation), ``stale``,
-    ``not_indexed`` (on disk, no rows) and ``gone`` (rows, no shard)."""
+    ``not_indexed`` (on disk, no rows) and ``gone`` (rows, no shard). With ``deep``,
+    ``deep`` is how many current shards were compared row by row (`_deep`); else None.
+    """
 
     database: Path
     state: str
@@ -882,16 +888,20 @@ class Checked:  # pylint: disable=too-many-instance-attributes
     stale: int = 0
     not_indexed: int = 0
     gone: int = 0
+    deep: int | None = None
 
 
-def check() -> Checked:
+def check(deep: bool = False) -> Checked:
     """Check the published database: SQLite's ``integrity_check`` and
     ``foreign_key_check``, each shard's stored row count against its messages, and every
-    shard's generation against the file. Read-only; requires the mail root."""
+    shard's generation against the file. With ``deep``, and when those find no problem,
+    also re-derive each current shard's rows from the shard and compare them with the
+    stored ones (`_deep`). Read-only; requires the mail root."""
     root = require_mail_root()
     path = database_path()
     if not path.exists():
         return Checked(path, "absent")
+    sources = _sources()
     try:
         conn = _open_published(path)
         try:
@@ -899,12 +909,26 @@ def check() -> Checked:
                 return Checked(path, "incompatible")
             done = Checked(path, "ok", _problems(conn))
             stored = {
-                (name, year): gen
-                for name, year, gen in conn.execute(
-                    "SELECT a.name, f.year, f.source_generation FROM manifests f "
+                (name, year): (manifest_id, gen)
+                for manifest_id, name, year, gen in conn.execute(
+                    "SELECT f.id, a.name, f.year, f.source_generation FROM manifests f "
                     "JOIN accounts a ON a.id = f.account_id"
                 )
             }
+            current = {}
+            for key, shard in sources.items():
+                if key not in stored:
+                    done.not_indexed += 1
+                elif stored[key][1] == _gen(shard):
+                    done.current += 1
+                    current[key] = (shard, *stored[key])
+                else:
+                    done.stale += 1
+            done.gone = len(set(stored) - set(sources))
+            if deep and not done.problems:
+                done.problems, changed = _deep(conn, current)
+                done.deep = len(current) - changed
+                done.current, done.stale = done.current - changed, done.stale + changed
         finally:
             conn.close()
     except sqlite3.Error as exc:
@@ -912,18 +936,137 @@ def check() -> Checked:
         return Checked(
             path, "damaged", [f"the database cannot be read: {type(exc).__name__}"]
         )
-    sources = _sources()
-    for key, shard in sources.items():
-        if key not in stored:
-            done.not_indexed += 1
-        elif stored[key] == _gen(shard):
-            done.current += 1
-        else:
-            done.stale += 1
-    done.gone = len(set(stored) - set(sources))
     if done.problems:
         done.state = "damaged"
     return done
+
+
+#: A message's subject rows, as `_digest_add` sums them: how many trigram instances,
+#: and the sum (mod 2**64) of each one's hash of (trigram, offset).
+Digest = tuple[int, int]
+_DIGEST_MASK = (1 << 64) - 1
+
+
+def _digest_add(digest: Digest, term: str, offset: int) -> Digest:
+    """``digest`` with one more trigram instance: order does not matter, and both sides
+    are summed in one process, so `hash` is the same function for both."""
+    return digest[0] + 1, (digest[1] + hash((term, offset))) & _DIGEST_MASK
+
+
+def _trigrams_digest(text: str) -> Digest:
+    """The digest of the instances the trigram tokenizer (``case_sensitive 1``) makes of
+    ``text``: each run of three code points, at its code point offset."""
+    digest: Digest = (0, 0)
+    for at in range(len(text) - 2):
+        digest = _digest_add(digest, text[at : at + 3], at)
+    return digest
+
+
+def _deep(
+    conn: sqlite3.Connection, current: dict[tuple[str, int], tuple[Path, int, str]]
+) -> tuple[list[str], int]:
+    """Compare each current shard's stored rows with the rows its lines derive (`_lines`,
+    `_derive`, as a refresh derives them): its messages (offset, length, row id, date), its
+    addresses, and its subjects (a row exactly when the subject is not empty, holding the
+    subject's trigrams). Returns one problem line naming each shard that differs, with how
+    many of each differ, and how many shards changed since they were found current (stale
+    now, so not compared). A shard whose lines cannot be derived as indexed differs.
+    Writes nothing: the subjects' instances are read through a ``fts5vocab`` table in the
+    in-memory temp schema."""
+    subjects = {rowid for (rowid,) in conn.execute("SELECT rowid FROM subjects")}
+    conn.execute(
+        "CREATE VIRTUAL TABLE temp.subject_terms USING fts5vocab(main, subjects, instance)"
+    )
+    try:
+        digests: dict[int, Digest] = {}
+        for doc, term, offset in conn.execute(
+            "SELECT doc, term, offset FROM temp.subject_terms"
+        ):
+            digests[doc] = _digest_add(digests.get(doc, (0, 0)), term, offset)
+    finally:
+        conn.execute("DROP TABLE temp.subject_terms")
+    problems, changed = [], 0
+    for (account, year), (shard, manifest_id, gen) in sorted(current.items()):
+        read = _read_whole(shard)
+        if read is None or read[1] != gen:  # rewritten since: stale, not compared
+            changed += 1
+            continue
+        differ = _differences(conn, read[0], manifest_id, subjects, digests)
+        if differ is None:
+            problems.append(
+                f"deep: {account} {year}: its lines cannot be read as indexed"
+            )
+        elif any(differ.values()):
+            said = ", ".join(f"{what} {n}" for what, n in differ.items() if n)
+            problems.append(f"deep: {account} {year}: {said} differ")
+    return problems, changed
+
+
+def _differences(
+    conn: sqlite3.Connection,
+    data: bytes,
+    manifest_id: int,
+    subjects: set[int],
+    digests: dict[int, Digest],
+) -> dict[str, int] | None:
+    """How many messages, addresses and subjects of one shard (its bytes ``data``) differ
+    between the database and the rows its lines derive; None when they cannot be derived
+    as a refresh derives them."""
+    lines = _lines(data)
+    if lines is None:
+        return None
+    try:
+        derived = {line.offset: line for line in (_derive(*found) for found in lines)}
+    except (TypeError, UnicodeEncodeError) as exc:
+        caught(exc)
+        return None
+    stored = {
+        offset: (message_id, length, source_id, received_at)
+        for message_id, offset, length, source_id, received_at in conn.execute(
+            "SELECT id, source_offset, source_length, source_id, received_at "
+            "FROM messages WHERE manifest_id = ?",
+            (manifest_id,),
+        )
+    }
+    messages = sum(
+        1
+        for offset in derived.keys() | stored.keys()
+        if offset not in derived
+        or offset not in stored
+        or stored[offset][1:]
+        != (
+            derived[offset].length,
+            derived[offset].source_id,
+            derived[offset].received_at,
+        )
+    )
+    want = Counter(
+        (line.offset, *address)
+        for line in derived.values()
+        for address in line.addresses
+    )
+    have = Counter(
+        conn.execute(
+            "SELECT m.source_offset, a.field, a.local_part, d.name FROM addresses a "
+            "JOIN messages m ON m.id = a.message_id JOIN domains d ON d.id = a.domain_id "
+            "WHERE m.manifest_id = ?",
+            (manifest_id,),
+        ).fetchall()
+    )
+    subject_rows = 0
+    for offset, line in derived.items():
+        message_id = stored[offset][0] if offset in stored else None
+        if message_id is None or message_id not in subjects:
+            subject_rows += bool(line.subject)
+        elif not line.subject or digests.get(message_id, (0, 0)) != _trigrams_digest(
+            line.subject
+        ):
+            subject_rows += 1  # a row for no subject, or not holding its trigrams
+    return {
+        "messages": messages,
+        "addresses": sum(((want - have) + (have - want)).values()),
+        "subjects": subject_rows,
+    }
 
 
 def _problems(conn: sqlite3.Connection) -> list[str]:

@@ -38,6 +38,8 @@ def print_check(result: CheckIndex) -> None:
             f"  {result['current']} current, {result['stale']} stale, "
             f"{result['not_indexed']} not indexed, {result['gone']} gone"
         )
+        if result["deep"] is not None:
+            print(f"  {result['deep']} current manifests match their rows")
 
 
 def error(message: str) -> None:

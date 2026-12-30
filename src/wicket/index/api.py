@@ -49,12 +49,14 @@ def refresh_index() -> RefreshIndex:
 
 
 @refusals
-def check_index() -> CheckIndex:
+def check_index(deep: bool = False) -> CheckIndex:
     """Check the search index: SQLite's integrity_check and foreign_key_check, each
-    manifest's row count, and each manifest's generation against its file. Read-only.
-    Refuses ``index_damaged`` when a check fails, and when the mail root is absent."""
+    manifest's row count, and each manifest's generation against its file; with ``deep``,
+    also each current manifest's rows, re-derived from the manifest and compared with the
+    ones the index holds (never inside a search). Read-only. Refuses ``index_damaged``
+    when a check fails, and when the mail root is absent."""
     with refusing():
-        done = check()
+        done = check(deep=deep)
     if done.state == "damaged":
         raise ApiError(
             f"the search index at {done.database} is damaged: "
@@ -71,6 +73,7 @@ def check_index() -> CheckIndex:
             "stale": done.stale,
             "not_indexed": done.not_indexed,
             "gone": done.gone,
+            "deep": done.deep,
         },
     )
 

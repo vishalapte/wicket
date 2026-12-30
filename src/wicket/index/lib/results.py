@@ -41,7 +41,9 @@ class CheckIndex(TypedDict):
     schema, mail root or derivation: the next refresh rebuilds it) or ``ok``; a damaged
     database is a refusal (``index_damaged``). The counts compare every manifest on disk
     with the database: ``current``, ``stale`` (changed since it was indexed),
-    ``not_indexed`` (no rows) and ``gone`` (rows, no manifest)."""
+    ``not_indexed`` (no rows) and ``gone`` (rows, no manifest). ``deep`` is, with
+    ``--deep``, how many current manifests were compared row by row and matched; None
+    without it."""
 
     object: Literal["index_check"]
     database: str
@@ -50,3 +52,4 @@ class CheckIndex(TypedDict):
     stale: int
     not_indexed: int
     gone: int
+    deep: int | None

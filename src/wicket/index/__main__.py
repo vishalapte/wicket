@@ -41,7 +41,7 @@ def _cmd_refresh(args: argparse.Namespace) -> int:
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
-    result = api.check_index()
+    result = api.check_index(deep=args.deep)
     return json_renderer.show(args, result, plaintext.print_check)
 
 
@@ -60,7 +60,8 @@ def subcommands() -> list[tuple[str, str]]:
             "check",
             (
                 "Check the search index: SQLite's integrity and foreign key checks, each "
-                "manifest's row count, and which manifests are current or stale."
+                "manifest's row count, and which manifests are current or stale; with "
+                "--deep, each current manifest's rows against the manifest."
             ),
         ),
     ]
@@ -81,6 +82,15 @@ def parser() -> argparse.ArgumentParser:
     p_refresh = sub.add_parser("refresh")
     p_refresh.set_defaults(func=_cmd_refresh)
     p_check = sub.add_parser("check")
+    p_check.add_argument(
+        "--deep",
+        action="store_true",
+        help=(
+            "Also re-derive each current manifest's rows from the manifest (messages, "
+            "dates, addresses, subjects) and compare them with the ones the index holds; "
+            "a manifest that differs fails the check. Read-only; slower."
+        ),
+    )
     p_check.set_defaults(func=_cmd_check)
 
     for verb_parser in sub.choices.values():

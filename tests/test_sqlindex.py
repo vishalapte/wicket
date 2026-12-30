@@ -579,6 +579,125 @@ def test_check_says_absent_stale_and_refuses_damage(mail: Path, run: Run) -> Non
     assert (code, out) == (1, "") and "foreign_key_check" in err
 
 
+# --- check --deep: the rows against the manifests ----------------------------------------------
+
+
+def _write(sql: str, *params: object) -> None:
+    """Change the published database by hand: a damage no refresh makes."""
+    os.chmod(_db(), 0o600)
+    with sqlite3.connect(_db()) as conn:
+        conn.execute(sql, params)
+
+
+def _drop_message() -> None:
+    """One message (r13: one address, a subject) gone with its rows, and its shard's row
+    count made to agree: the base check passes it."""
+    message_id = _subject_id()
+    _write("DELETE FROM subjects WHERE rowid = ?", message_id)
+    _write("DELETE FROM addresses WHERE message_id = ?", message_id)
+    _write("DELETE FROM messages WHERE id = ?", message_id)
+    _write(
+        "UPDATE manifests SET row_count = row_count - 1 WHERE id = "
+        "(SELECT manifest_id FROM messages WHERE source_id = 'r5')"
+    )
+
+
+def _subject_id() -> int:
+    return int(
+        sqlite3.connect(_db())
+        .execute("SELECT id FROM messages WHERE source_id = 'r13'")
+        .fetchone()[0]
+    )
+
+
+@pytest.mark.parametrize(
+    ("damage", "differ"),
+    [
+        pytest.param(
+            _drop_message, "messages 1, addresses 1, subjects 1", id="message-gone"
+        ),
+        pytest.param(
+            lambda: _write(
+                "UPDATE addresses SET local_part = 'mallory' WHERE local_part = 'bob' "
+                "AND field = 'from'"
+            ),
+            "addresses 2",
+            id="wrong-address",
+        ),
+        pytest.param(
+            lambda: _write(
+                "UPDATE messages SET source_offset = source_offset + 1 "
+                "WHERE source_id = 'r5'"
+            ),
+            "messages 2, addresses 4",
+            id="wrong-offset",
+        ),
+        pytest.param(
+            lambda: _write(
+                "UPDATE messages SET received_at = '1999-01-01T00:00:00+00:00' "
+                "WHERE source_id = 'r5'"
+            ),
+            "messages 1",
+            id="wrong-date",
+        ),
+        pytest.param(
+            lambda: _write("DELETE FROM subjects WHERE rowid = ?", _subject_id()),
+            "subjects 1",
+            id="subject-gone",
+        ),
+        pytest.param(
+            lambda: (
+                _write("DELETE FROM subjects WHERE rowid = ?", _subject_id()),
+                _write(
+                    "INSERT INTO subjects (rowid, subject) VALUES (?, 'invoicf')",
+                    _subject_id(),
+                ),
+            ),
+            "subjects 1",
+            id="wrong-subject",
+        ),
+        pytest.param(
+            lambda: _write(
+                "INSERT INTO subjects (rowid, subject) SELECT id, 'x' FROM messages "
+                "WHERE source_id = 'r5'"
+            ),
+            "subjects 1",
+            id="subject-for-none",
+        ),
+    ],
+)
+def test_check_deep_names_a_manifest_whose_rows_differ(
+    mail: Path, run: Run, damage: Callable[[], None], differ: str
+) -> None:
+    del mail
+    sqlindex.refresh()
+    damage()
+    code, out, _err = run(index_cli.main, "check", "--json")
+    assert code == 0 and json.loads(out)["deep"] is None  # the base check passes it
+    code, out, err = run(index_cli.main, "check", "--deep")
+    assert (code, out) == (1, "")
+    assert f"deep: {ME} 2026: {differ}" in err and err.count("deep: ") == 1
+
+
+def test_check_deep_passes_a_correct_index_after_an_update(
+    mail: Path, run: Run
+) -> None:
+    """A refresh that drops and re-indexes a shard (subject rows deleted, ids reused) still
+    matches its manifests row by row."""
+    sqlindex.refresh()
+    code, out, _err = run(index_cli.main, "check", "--deep", "--json")
+    assert code == 0 and json.loads(out)["deep"] == 4
+    _stale(mail)
+    shard_path(mail / "accounts" / BUCKET / "manifest", 2025).unlink()
+    assert sqlindex.refresh().built == "updated"
+    data = _db().read_bytes()
+    code, out, _err = run(index_cli.main, "check", "--deep", "--json")
+    checked = json.loads(out)
+    assert code == 0 and (checked["deep"], checked["current"]) == (3, 3)
+    assert _db().read_bytes() == data  # it writes nothing
+    assert "3 current manifests match" in run(index_cli.main, "check", "--deep")[1]
+
+
 # --- ingest refreshes once ---------------------------------------------------------------------
 
 

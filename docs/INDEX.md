@@ -77,6 +77,16 @@ index stale: filter applies them when it searches.
 compares each shard's row count, and counts the shards `current`, `stale`, `not_indexed`
 and `gone`. A failed check refuses (`index_damaged`, exit 1). It writes nothing.
 
+`python -m wicket.index check --deep` also re-derives, from each current shard, what the
+database should hold for it, as a refresh derives it, and compares that with what it holds:
+one message row per line (its offset, length, row id and `date`), the address rows, and the
+subject rows (a row exactly when the subject is not empty, holding its trigrams, read back
+through an `fts5vocab` table in memory). Each shard that differs is one line of the
+refusal, with how many messages, addresses and subjects differ; a shard whose lines can no
+longer be read as a refresh reads them differs too, and one rewritten while the check reads
+it counts as stale. It reads every shard and the whole subject table, so it takes seconds,
+and it is run by hand or on a schedule, never by a search.
+
 ## How filter uses it
 
 Filter opens the published database read-only and immutable (no lock, no journal), reads
@@ -123,7 +133,10 @@ refresh that sets it right.
   APFS; possible on some FUSE mounts) would pass a stale shard; the id check on each
   candidate line still catches a line that moved.
 - A damaged database that SQLite still reads, and whose rows are wrong but consistent, is
-  caught only where a candidate line's id differs. `index check` and a refresh after
-  deleting the database are the remedy.
+  caught by a search only where a candidate line's id differs; `index check --deep` finds
+  it, and a refresh after deleting the database is the remedy. The deep check proves that
+  the rows are the ones a refresh derives from the shards, not that a refresh derives what
+  the search reads; the differential tests (filter with the index and with `--no-index`)
+  hold that.
 - A search that reads the index pays for one candidate query; a search the index cannot
   narrow pays only for the event.
