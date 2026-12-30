@@ -59,10 +59,11 @@ class Account:
 
 
 @dataclass(frozen=True)
-class Job:
+class Job:  # pylint: disable=too-many-instance-attributes
     """One cron job as the job files say, and how its runs are read: ``fetch`` (its steps
     in wicket.log, whose fetch carries ``args``) or ``line`` (its exit line in cron.log).
-    """
+    ``owed_since`` is when it was switched on, once a run has been owed since (its first
+    time after that, and one interval more, have passed); None otherwise."""
 
     name: str
     state: str
@@ -70,6 +71,7 @@ class Job:
     schedule: str | None
     kind: Literal["fetch", "line"]
     args: str = ""
+    owed_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -362,7 +364,8 @@ def _run(job: Job, run: JobRun, inputs: Inputs) -> tuple[HealthRun, bool]:
 
 def _job(job: Job, inputs: Inputs, found: _Found) -> HealthJob:
     """A job's row, adding its problems: its last run failed or never ended (unless an
-    account's state already says so), it cannot run, or it is not set up (a gap)."""
+    account's state already says so), it never ran though a run is owed, it cannot run,
+    or it is not set up (a gap)."""
     pairs = [_run(job, r, inputs) for r in (inputs.runs or {}).get(job.name, [])]
     pairs.reverse()
     runs = [row for row, _ in pairs]
@@ -378,6 +381,8 @@ def _job(job: Job, inputs: Inputs, found: _Found) -> HealthJob:
             at=last["ended"] or last["start"],
             reason=last["reason"],
         )
+    if last is None and inputs.runs is not None and job.owed_since is not None:
+        found.problem("job_never_ran", job=job.name, at=job.owed_since)
     if job.cause in CANNOT_RUN:
         found.problem("job_cannot_run", job=job.name, reason=job.cause)
     elif job.cause in NOT_SET_UP:

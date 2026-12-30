@@ -43,6 +43,7 @@ ProblemKind = Literal[
     "handler_failed",
     "log_unreadable",
     "cron_log_unreadable",
+    "job_never_ran",
 ]
 
 #: What the verdict needs and cannot read: none is a failure, each blocks "healthy".

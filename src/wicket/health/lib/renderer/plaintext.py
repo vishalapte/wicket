@@ -182,6 +182,11 @@ def problem(p: HealthProblem, now: datetime, label: Label = _plain) -> str:
             f"Mailjobs: a handler of {p['app']} (row {p['row_index']}) failed {when}: "
             f"{p['reason']}."
         )
+    if kind == "job_never_ran":
+        return (
+            f"{label(p['job'] or '')}: switched on {when}, and cron.log records no run "
+            "since, though one was due."
+        )
     if kind == "cron_log_unreadable":
         return "cron.log cannot be read, so no job's runs can be assessed."
     return "wicket.log cannot be read, so no check can be assessed."

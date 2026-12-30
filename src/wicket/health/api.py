@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from wicket.auth import list_halts
 from wicket.cron.lib import crontab, jobs, schedule
+from wicket.cron.lib.results import CronJob
 from wicket.cron.lib.run import FETCH_LAST, RESUME_AFTER_MIN
 from wicket.env import (
     ACCOUNTS_DIRNAME,
@@ -95,6 +96,29 @@ def _accounts() -> list[assess.Account]:
     ]
 
 
+def _owed_since(name: str, plan_row: CronJob, now: datetime) -> datetime | None:
+    """When a job that is on was switched on (its file's modified time: `cron set` and
+    `wicket init` write it, and no log records a switch), if its first scheduled time
+    after that, and one interval more, have passed by ``now`` less the grace: a run was
+    owed by then. None when not yet, for a custom time, or with no file."""
+    if plan_row["state"] != "on":
+        return None
+    latest = schedule.last_fire(
+        plan_row["schedule"], now - timedelta(minutes=GRACE_MIN)
+    )
+    if latest is None:
+        return None
+    try:
+        switched = datetime.fromtimestamp(
+            (resolve_cronjobs_dir() / name).stat().st_mtime, now.tzinfo
+        )
+    except OSError as exc:
+        caught(exc, read="job file")
+        return None
+    before = schedule.last_fire(plan_row["schedule"], latest - timedelta(seconds=1))
+    return switched if before is not None and before > switched else None
+
+
 def _jobs(now: datetime) -> tuple[list[assess.Job], datetime | None, list[str], bool]:
     """Each cron job, the time a scheduled check was due by, the on fetch jobs whose time
     is not a plain one, and whether any fetch job is on."""
@@ -114,6 +138,7 @@ def _jobs(now: datetime) -> tuple[list[assess.Job], datetime | None, list[str], 
                 row["schedule"],
                 "fetch" if name in FETCH_ARGS else "line",
                 FETCH_ARGS.get(name, ""),
+                _owed_since(name, row, now),
             )
         )
         if name in FETCH_ARGS and row["state"] == "on":

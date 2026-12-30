@@ -579,7 +579,9 @@ the cron job files. Last download is not last successful check: a mailbox with n
 is checked and downloads nothing. A check is healthy only on a recorded, successful, on-time
 fetch and filing for every mailbox that is not paused; a missing log or a mailbox with no
 record is "not known", never healthy, and a log that cannot be read (`wicket.log` or
-`cron.log`) needs you. A pause you set is no failure. A pause wicket set (an
+`cron.log`) needs you, as does a job that is on and has no run in `cron.log` once its first
+time after it was switched on (its job file's modified time), and one interval more, have
+passed. A pause you set is no failure. A pause wicket set (an
 app password refused, for example) needs you.
 
 Every page calls the same api functions the CLI verbs call, and every button posts to one, so a

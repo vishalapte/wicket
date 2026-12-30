@@ -251,6 +251,35 @@ def test_an_unreadable_cron_log_needs_you_never_a_pass(logs: Logs) -> None:
     assert words.problem(result["problems"][0], NOW).startswith("cron.log cannot")
 
 
+@pytest.mark.parametrize(
+    ("switched_on", "schedule", "never_ran"),
+    [
+        (timedelta(days=30), "40 * * * *", True),
+        (timedelta(minutes=1), "40 * * * *", False),
+        # A custom time says no interval: lateness cannot assess it.
+        (timedelta(days=30), "40 */3 * * *", False),
+    ],
+)
+def test_a_job_switched_on_long_ago_that_never_ran_needs_you(
+    logs: Logs, switched_on: timedelta, schedule: str, never_ran: bool
+) -> None:
+    """A job that is on with no run in cron.log is a problem once its first time after it
+    was switched on (its file's modified time), and one interval more, have passed."""
+    logs.check(RECENT)
+    job = env.resolve_cronjobs_dir() / "summary"
+    job.write_text(
+        jobs.DEFAULTS["summary"].replace("40 * * * *", schedule), encoding="utf-8"
+    )
+    then = (datetime.now(timezone.utc) - switched_on).timestamp()
+    os.utime(job, (then, then))
+    result, _ = _ask(logs)
+    found = [p for p in result["problems"] if p["kind"] == "job_never_ran"]
+    assert [p["job"] for p in found] == (["summary"] if never_ran else [])
+    if never_ran:
+        assert result["verdict"] == "attention"
+        assert words.problem(found[0], NOW).startswith("summary: switched on")
+
+
 def test_a_handler_failure_after_a_successful_dispatch_needs_you(logs: Logs) -> None:
     logs.check(RECENT)
     logs.wicket.append(
