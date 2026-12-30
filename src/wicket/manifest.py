@@ -200,16 +200,18 @@ def scan_account(
     manifest_dir: Path,
     lines: Callable[[bytes], set[int] | None],
     years: Callable[[int], bool] | None = None,
-    indexed: Callable[[int, Path], list[Row] | None] | None = None,
+    indexed: Callable[[int, Path], list[tuple[bytes, Row]] | None] | None = None,
 ) -> Iterator[tuple[int, Row]]:
     """Each row on a line ``lines`` picks, with its shard's UTC year, oldest shard first.
 
     ``lines`` is given the whole shard, lower-cased as bytes, and returns the offset
     where each line it picks starts, or None for every line; no other line is decoded
     (`wicket.search.shard_lines`). With ``years``, a shard whose year it refuses is not
-    read (`wicket.search.shard_years`). With ``indexed``, a shard it gives rows for (its
-    year and path in, its candidate rows in line order out) is not read here: those rows
-    are the shard's; None reads it as above (`wicket.sqlindex.Search.rows`).
+    read (`wicket.search.shard_years`). With ``indexed``, a shard it gives lines for (its
+    year and path in, its candidate lines and their rows in line order out) is not read
+    here: each of those lines ``lines`` picks is the shard's, so a line the index proposes
+    passes the same text search as a scanned one; None reads the shard as above
+    (`wicket.sqlindex.Search.rows`).
     """
     for path in manifest_shards(manifest_dir):
         year = int(path.stem)
@@ -217,8 +219,10 @@ def scan_account(
             continue
         given = None if indexed is None else indexed(year, path)
         if given is not None:
-            for row in given:
-                yield year, row
+            for line, row in given:
+                kept = lines(line.lower())
+                if kept is None or kept:
+                    yield year, row
             continue
         data = path.read_bytes()
         picked = lines(data.lower())

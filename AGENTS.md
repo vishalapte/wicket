@@ -30,8 +30,8 @@ config folder in `~/.config/wicket/accounts` (it holds an `imap.json` link; a bu
 none) and its data folder in `<mail-root>/accounts/`, and
 `python -m wicket.summary refresh` rewrites each account's `summary.txt`, which a plain
 `report` reads, and `python -m wicket.index refresh` brings the search index up to date (a
-SQLite database of where each address sits in the manifests, which `filter` reads to skip
-scanning them and answers the same without; docs/INDEX.md; `ingest` refreshes it once), and `python -m wicket.pin` sets, clears and checks the user-immutable
+SQLite database of the manifests' addresses, dates and subjects, which
+`filter` reads to skip scanning them and answers the same without; docs/INDEX.md; `ingest` refreshes it once), and `python -m wicket.pin` sets, clears and checks the user-immutable
 flag on a Message-ID's stored file (the one write wicket makes to a stored file, its
 flags, never its bytes), and `python -m wicket.mailjobs` starts the handlers of the
 packages `~/.config/wicket/mailjobs/settings.json` lists, detached, on the mail wicket filed

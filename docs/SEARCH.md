@@ -171,8 +171,11 @@ of that shard's candidate lines in place of the text search, and step 3 decodes 
 exactly those lines. A term the index can narrow is an address (`from:john@delta.com`), a
 domain (`from:delta.com`, `from:@delta.com`) or a domain and its subdomains
 (`from:*.delta.com`), in any field or in every field (a bare `@delta.com` is text, not a
-term the index narrows); a local part pattern narrows by its domain alone. An `AND` is
+term the index narrows); a local part pattern narrows by its domain alone; and so do
+`after:`, `before:` and `subject:` of three characters or more (an attachment term is
+scanned). An `AND` is
 narrowed by every part that can be; an `OR` only when every branch can be; a `NOT` never.
 Every other term, and every shard the index does not hold as it is, takes step 2 as
-written above. Steps 3 and 4 are unchanged, so the rows returned are the same.
+written above. Each candidate line still takes step 2's text search, and steps 3 and 4,
+so the rows returned are the same.
 `wicket filter --no-index` skips the index.

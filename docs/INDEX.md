@@ -8,16 +8,17 @@ bearing: contract
 
 `wicket filter` searches the manifests ([`SEARCH.md`](SEARCH.md)). With no help it reads
 every shard of every account it searches. The search index is a SQLite database of where
-each address sits in those shards: for each message, the shard's line that holds it (its
-offset and length) and the addresses in its `from`, `to`, `cc` and `bcc`. A search by
-address or domain asks the database for the lines that could match, then reads, decodes
-and tests only those lines, by the same code as the scan. The code is `wicket.sqlindex`.
+each message sits in those shards (the shard's line that holds it: its offset and length)
+and what a search asks of it: the addresses in its `from`, `to`, `cc` and `bcc`, its
+`date` and its lower-cased subject. A search asks the database for the
+lines that could match, then reads only those lines, and each passes the scan's own text
+search, decode and test. The code is `wicket.sqlindex`.
 
 ## The one rule
 
 **Filter answers the same with the index, without it, and with a broken one.** The
-database only proposes lines; the manifest line is still read and tested by the scan's own
-test (`search.row_test`), exclusions and the file check are applied as the scan applies
+database only proposes lines; each manifest line it proposes still passes the scan's own
+text search (`search.shard_lines`) and test (`search.row_test`), exclusions and the file check are applied as the scan applies
 them, and the scan reads every shard the database cannot vouch for. No error from the
 index reaches filter's result or its exit code. `wicket filter --no-index` skips the index
 and is the reference it is checked against.
@@ -38,8 +39,12 @@ the mail root, inside the vault, by default.
 ## What it holds
 
 One row per account, per shard (with its generation and row count), per message (its
-shard, row id, line offset and length), per domain, and per address (message, field,
-domain, local part), all lower-cased as the manifest's text is. `PRAGMA application_id`
+shard, row id, line offset and length, and its `date` string), per domain, and per
+address (message, field, domain, local part). The lower-cased subjects are in an
+FTS5 table with the trigram tokenizer (`case_sensitive 1`), which finds any substring of
+three characters or more; it keeps the index of the text, not the text itself.
+Each value is worked out as `search` works it out from the row, so the database never
+holds a reading of a row the scan would not make. `PRAGMA application_id`
 and `user_version` name the format; `index_metadata` holds the mail root it was built
 for and the wicket and Python versions that built it. A database whose format, mail root
 or versions differ is not read, and the next refresh builds a new one.
@@ -64,8 +69,9 @@ beside it, re-indexes each changed shard and drops each gone one, then fsyncs it
 renames it into place: a search sees the old database or the new one, never half of
 one. A database that cannot be read is built anew from the manifests. A shard that
 changes while it is read, or holds a line that is no row, a raw carriage return or an id
-that is no string, is left out (`skipped`), and filter scans it. The map edits
-(aliases, exclusions) never make the index stale: filter applies them when it searches.
+that is no string, is left out (`skipped`), and filter scans it. A line the database
+cannot hold (a lone surrogate in its text) leaves its shard out the same way. The map edits (aliases, exclusions) never make the
+index stale: filter applies them when it searches.
 
 `python -m wicket.index check` runs SQLite's `integrity_check` and `foreign_key_check`,
 compares each shard's row count, and counts the shards `current`, `stale`, `not_indexed`
@@ -80,7 +86,9 @@ closes it. Then, per shard:
 1. A shard the database holds at its present generation gives only its candidate lines.
    Each is read at its offset (`pread`) through one open file, and must decode to a row
    with the id it was indexed with; the file's generation must be the same after the
-   reads. Then each row takes steps 3 and 4 of the scan.
+   reads. Then each line takes steps 2, 3 and 4 of the scan: the text search on that line,
+   the decoded row's test, and the file check. So a row the scan's text search would drop
+   (a hand-written line it cannot find) is dropped here too.
 2. Every other shard is scanned, as with no index.
 
 **Every fallback is reported.** The search logs one `filter.index` event: `indexed` (the
@@ -92,8 +100,17 @@ refresh that sets it right.
 
 ## Limits
 
-- The index narrows by address and domain only. Text, local part, subject, attachment and
-  date terms are scanned.
+- The index narrows by address, domain, date and subject (three characters or more).
+  A plain word, a local part with no domain (`john@*`), an attachment term, `NOT`, an
+  `OR` with a branch it cannot narrow, and a shorter subject are scanned. Attachments are
+  not indexed: `has:attachment` and `attachment:pdf` match tens of thousands of messages,
+  and reading each candidate line measured slower than the scan.
+- A date range that holds most of the archive is slower through the index than the scan
+  (measured: `after:` the first year, 7.9 s against 5.8 s): each candidate line is read
+  and tested one by one. A range of a month or two is faster (101 ms against 190 ms).
+- Building the database needs SQLite with FTS5, the trigram tokenizer and
+  `contentless_delete` (SQLite 3.43 or later). Without them a refresh fails, says so,
+  and filter scans.
 - The generation trusts the file system's inode and change time. A file system that
   reuses an inode and keeps the size and both times across a rewrite (none known on
   APFS; possible on some FUSE mounts) would pass a stale shard; the id check on each

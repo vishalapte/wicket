@@ -1,13 +1,15 @@
-"""The search index: a SQLite database of where each address sits in the manifests.
+"""The search index: a SQLite database of the manifests' addresses, dates and subjects,
+and where each line sits.
 
 docs/INDEX.md is its home. The manifest stays the only source: the database holds, for each
 line of each year shard, the shard's generation (`manifest.generation`), the line's offset,
-length and row ``id``, and the addresses `message.addresses` reads from the row. A search
-asks it for the lines that could match (`Search`), re-reads each from its shard and tests it
-with `wicket.search.row_test` as a scanned line is tested; a shard it cannot vouch for is
-scanned (`Search.rows` says why). `wicket.search.index_plan` turns a query tree into a `Plan`
-from the builders here (`address`, `domain`, `below`, `every_of`, `any_of`), so the schema
-has one home.
+length and row ``id``, and what `wicket.search` reads from the row (`_derive`): the addresses
+`message.addresses` reads, the ``date`` string and the lower-cased subject (FTS5 trigram).
+A search asks it for the lines that could match (`Search`) and re-reads each from its shard;
+`manifest.scan_account` passes each through the scan's text search and
+`wicket.search.row_test` tests it, as a scanned line is tested; a shard it cannot vouch
+for is scanned (`Search.rows` says why). `wicket.search.index_plan` turns a query tree into
+a `Plan` from the builders here, so the schema has one home.
 
 `refresh` is the one writer. It never changes a published database in place: it copies it to
 a temporary file beside it (or builds a new one), updates the shards whose generation changed
@@ -49,7 +51,7 @@ logger = logging.getLogger(__name__)
 #: ``PRAGMA application_id``: this file is wicket's search index ("WICK").
 APPLICATION_ID = 0x5749434B
 #: ``PRAGMA user_version``: the schema below. A database of another is rebuilt.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 #: The address fields indexed, the fields `wicket.search` reads addresses from.
 FIELDS = ("from", "to", "cc", "bcc")
 #: The lock a refresh holds, in the database's folder.
@@ -96,8 +98,10 @@ CREATE TABLE messages (
     source_id TEXT NOT NULL,
     source_offset INTEGER NOT NULL CHECK (source_offset >= 0),
     source_length INTEGER NOT NULL CHECK (source_length > 0),
+    received_at TEXT,
     UNIQUE (manifest_id, source_offset)
 );
+CREATE INDEX message_received ON messages(received_at);
 CREATE TABLE domains (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
@@ -110,7 +114,12 @@ CREATE TABLE addresses (
     PRIMARY KEY (message_id, field, domain_id, local_part)
 ) WITHOUT ROWID;
 CREATE INDEX address_lookup ON addresses(domain_id, local_part, field);
+CREATE VIRTUAL TABLE subjects USING fts5(
+    subject, content='', contentless_delete=1, tokenize='trigram case_sensitive 1'
+);
 """
+#: The shortest ``subject:`` value the trigram table can find; a shorter one is scanned.
+SHORTEST_SUBJECT = 3
 
 
 class IndexBusy(RuntimeError):
@@ -120,10 +129,13 @@ class IndexBusy(RuntimeError):
 
 
 def derivation() -> str:
-    """What the rows were derived by: wicket's version and Python's. A database from any
-    other is rebuilt, so a change to how a row's addresses are read (`message.addresses`,
+    """What the rows were derived by: wicket's, Python's and SQLite's versions. A database
+    from any other is rebuilt, so a change to how a row's addresses are read (`message.addresses`,
     ``email.utils``) never leaves rows from the old rule."""
-    return f"wicket {running_version()}; python {platform.python_version()}"
+    return (
+        f"wicket {running_version()}; python {platform.python_version()}; "
+        f"sqlite {sqlite3.sqlite_version}"
+    )
 
 
 def mail_root_identity(root: Path) -> str:
@@ -175,6 +187,26 @@ def below(field_: str | None, name: str) -> Plan:
         "a.domain_id IN (SELECT id FROM domains WHERE substr(name, -?) = ?)",
         (len(name) + 1, "." + name),
         field_,
+    )
+
+
+def received(after: str | None, before: str | None) -> Plan:
+    """Messages whose ``date`` string is at or after ``after`` and before ``before`` (either
+    or both), compared as `search` compares them: as strings. One range, so the index on
+    ``received_at`` reads only it."""
+    where = [
+        w for w, v in (("received_at >= ?", after), ("received_at < ?", before)) if v
+    ]
+    params = tuple(v for v in (after, before) if v)
+    return Plan(f"SELECT id FROM messages WHERE {' AND '.join(where)}", params)
+
+
+def subject(value: str) -> Plan:
+    """Messages whose lower-cased subject holds ``value`` (at least `SHORTEST_SUBJECT`
+    characters): one phrase in the trigram table, which matches a substring."""
+    return Plan(
+        "SELECT rowid FROM subjects WHERE subjects MATCH ?",
+        ('"' + value.replace('"', '""') + '"',),
     )
 
 
@@ -241,6 +273,7 @@ WHOLE_FAULTS = {
 }
 
 Span = tuple[int, int, str]  # a line's offset, length and row id
+Candidate = tuple[bytes, Row]  # a line as the shard holds it, and its row
 
 
 @dataclass
@@ -286,9 +319,10 @@ class Search:
             caught(exc)
             self.why, self._shards = "damaged", {}
 
-    def rows(self, account: str, year: int, path: Path) -> list[Row] | None:
-        """The shard's candidate rows, in line order, when the database vouches for the file
-        as it is; None when it must be scanned (the reason counted)."""
+    def rows(self, account: str, year: int, path: Path) -> list[Candidate] | None:
+        """The shard's candidate lines and their rows, in line order, when the database
+        vouches for the file as it is; None when it must be scanned (the reason counted).
+        """
         if self._shards is None:
             self._load()
         assert self._shards is not None
@@ -374,7 +408,9 @@ def _candidates(
     return shards
 
 
-def _read(path: Path, gen: str, spans: list[Span]) -> tuple[list[Row] | None, str]:
+def _read(
+    path: Path, gen: str, spans: list[Span]
+) -> tuple[list[Candidate] | None, str]:
     """The rows on ``spans`` of the shard at ``path``, when its generation is ``gen``
     before and after the read and every line holds the id it was indexed with; else None
     and the reason."""
@@ -385,12 +421,15 @@ def _read(path: Path, gen: str, spans: list[Span]) -> tuple[list[Row] | None, st
         try:
             if generation(os.fstat(fd)) != gen:
                 return None, "stale"
-            rows: list[Row] = []
+            with os.fdopen(fd, "rb", closefd=False) as source:
+                data = source.read()  # one read: cheaper than a read per line, measured
+            rows: list[Candidate] = []
             for offset, length, source_id in spans:
-                row = json.loads(os.pread(fd, length, offset))
+                line = data[offset : offset + length]
+                row = json.loads(line) if len(line) == length else None
                 if not isinstance(row, dict) or row.get("id") != source_id:
                     return None, "changed"
-                rows.append(cast(Row, row))
+                rows.append((line, cast(Row, row)))
             if generation(os.fstat(fd)) != gen:
                 return None, "changed"
             return rows, ""
@@ -623,7 +662,15 @@ def _create(conn: sqlite3.Connection, root: Path) -> None:
 
 
 def _drop(conn: sqlite3.Connection, key: tuple[str, int]) -> None:
-    """Delete a shard's rows (its messages and their addresses go with it, by cascade)."""
+    """Delete a shard's rows: its subjects (a virtual table, which no foreign key
+    reaches), then the shard, whose messages and addresses go by cascade.
+    """
+    conn.execute(
+        "DELETE FROM subjects WHERE rowid IN (SELECT m.id FROM messages m "
+        "JOIN manifests f ON f.id = m.manifest_id JOIN accounts a ON a.id = f.account_id "
+        "WHERE f.year = ? AND a.name = ?)",
+        (key[1], key[0]),
+    )
     conn.execute(
         "DELETE FROM manifests WHERE year = ? AND account_id = "
         "(SELECT id FROM accounts WHERE name = ?)",
@@ -631,15 +678,62 @@ def _drop(conn: sqlite3.Connection, key: tuple[str, int]) -> None:
     )
 
 
+@dataclass(frozen=True)
+class _Derived:
+    """What one manifest line puts in the database, worked out before any of it is
+    written, so a line that cannot be indexed leaves its whole shard out."""
+
+    offset: int
+    length: int
+    source_id: str
+    received_at: str | None
+    subject: str
+    addresses: tuple[tuple[str, str, str], ...]
+
+
+def _derive(offset: int, length: int, row: Row) -> _Derived:
+    """One line's rows, each read as `search` reads it: the ``date`` string, the
+    lower-cased subject, and each address (`message.addresses`) split at its last ``@``.
+    Raises UnicodeEncodeError for text SQLite cannot hold (a lone surrogate)."""
+    date = row.get("date")
+    found = {
+        (field_, *_split(found))
+        for field_ in FIELDS
+        for found in addresses(row.get(field_))
+    }
+    derived = _Derived(
+        offset=offset,
+        length=length,
+        source_id=row["id"],
+        received_at=date if isinstance(date, str) else None,
+        subject=str(row.get("subject") or "").lower(),
+        addresses=tuple(sorted(found)),
+    )
+    for text in (
+        derived.source_id,
+        derived.received_at or "",
+        derived.subject,
+        *(part for address in derived.addresses for part in address),
+    ):
+        text.encode("utf-8")
+    return derived
+
+
 def _index_shard(conn: sqlite3.Connection, key: tuple[str, int], shard: Path) -> str:
-    """Index one shard as it is now: its generation, each line and its addresses. Returns
-    "" when indexed, else why it was left out (it then has no rows)."""
+    """Index one shard as it is now: its generation, and each line's date, subject and
+    addresses. Returns "" when indexed, else why it was left out (it then has
+    no rows, and filter scans it)."""
     read = _read_whole(shard)
     if read is None:
         return "changed"
     data, gen = read
     lines = _lines(data)
     if lines is None:
+        return "unreadable"
+    try:
+        derived = [_derive(offset, length, row) for offset, length, row in lines]
+    except (TypeError, UnicodeEncodeError) as exc:  # the scan reads it, or raises
+        caught(exc)
         return "unreadable"
     account, year = key
     conn.execute("INSERT OR IGNORE INTO accounts (name) VALUES (?)", (account,))
@@ -649,26 +743,32 @@ def _index_shard(conn: sqlite3.Connection, key: tuple[str, int], shard: Path) ->
     manifest_id = conn.execute(
         "INSERT INTO manifests (account_id, year, source_generation, row_count, "
         "indexed_at) VALUES (?, ?, ?, ?, ?)",
-        (account_id, year, gen, len(lines), _now()),
+        (account_id, year, gen, len(derived), _now()),
     ).lastrowid
     domains: dict[str, int] = {}
-    for offset, length, row in lines:
+    for line in derived:
         message_id = conn.execute(
-            "INSERT INTO messages (manifest_id, source_id, source_offset, source_length) "
-            "VALUES (?, ?, ?, ?)",
-            (manifest_id, row["id"], offset, length),
+            "INSERT INTO messages (manifest_id, source_id, source_offset, source_length, "
+            "received_at) VALUES (?, ?, ?, ?, ?)",
+            (
+                manifest_id,
+                line.source_id,
+                line.offset,
+                line.length,
+                line.received_at,
+            ),
         ).lastrowid
-        found = {
-            (field_, *_split(found))
-            for field_ in FIELDS
-            for found in addresses(row.get(field_))
-        }
+        if line.subject:
+            conn.execute(
+                "INSERT INTO subjects (rowid, subject) VALUES (?, ?)",
+                (message_id, line.subject),
+            )
         conn.executemany(
             "INSERT INTO addresses (message_id, field, domain_id, local_part) "
             "VALUES (?, ?, ?, ?)",
             [
                 (message_id, field_, _domain_id(conn, domains, name), local)
-                for field_, local, name in sorted(found)
+                for field_, local, name in line.addresses
             ],
         )
     return ""
@@ -813,4 +913,9 @@ def _problems(conn: sqlite3.Connection) -> list[str]:
         problems.append(
             f"row counts: {counts} manifest(s) hold other than row_count messages"
         )
+    orphans = conn.execute(
+        "SELECT count(*) FROM subjects WHERE rowid NOT IN (SELECT id FROM messages)"
+    ).fetchone()[0]
+    if orphans:
+        problems.append(f"subjects: {orphans} row(s) of no message")
     return problems

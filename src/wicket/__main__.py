@@ -102,8 +102,8 @@ def commands() -> list[tuple[str, str]]:
         (
             "index",
             (
-                "The search index: a SQLite database of where each address sits in the "
-                "manifests, which wicket filter reads to skip scanning them."
+                "The search index: a SQLite database of the manifests' addresses, dates "
+                "and subjects, which wicket filter reads to skip scanning them."
             ),
         ),
         (

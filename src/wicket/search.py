@@ -38,12 +38,14 @@ from wicket.exclusions import account_excluded, is_excluded
 from wicket.manifest import row_file, scan_account, year_files
 from wicket.message import addresses
 from wicket.records import Row
-from wicket.sqlindex import Plan, Search
+from wicket.sqlindex import SHORTEST_SUBJECT, Plan, Search
 from wicket.sqlindex import address as address_plan
 from wicket.sqlindex import any_of
 from wicket.sqlindex import below as below_plan
 from wicket.sqlindex import domain as domain_plan
 from wicket.sqlindex import every_of
+from wicket.sqlindex import received as received_plan
+from wicket.sqlindex import subject as subject_plan
 
 ADDRESS_FIELDS = ("from", "to", "cc", "bcc")
 TEXT_FIELDS = (*ADDRESS_FIELDS, "subject", "attachments")
@@ -589,7 +591,10 @@ def index_plan(tree: Query) -> Plan | None:
     could hold a row `row_test` keeps, or None when the index cannot narrow the tree.
 
     An address, domain or below-domain term is its messages (a local part pattern is
-    narrowed by its domain alone, and `row_test` tests the pattern). ``AND`` is the
+    narrowed by its domain alone, and `row_test` tests the pattern), and so is a date and a
+    subject of three characters or more; an attachment term is not (measured slower than
+    the scan). The dates of an ``AND`` are one range (their latest ``after`` and earliest
+    ``before``). ``AND`` is the
     messages all its narrowed parts name (a part the index cannot narrow narrows nothing),
     ``OR`` the messages any part names, None when one part cannot be narrowed, and ``NOT``
     None: a set of candidates is never negated.
@@ -598,20 +603,51 @@ def index_plan(tree: Query) -> Plan | None:
         return _term_plan(tree)
     if tree.op == "not":
         return None
-    plans = [index_plan(part) for part in tree.parts]
     if tree.op == "and":
-        known = [plan for plan in plans if plan is not None]
+        dates = [p for p in tree.parts if isinstance(p, Term) and p.field == "date"]
+        known = [
+            plan
+            for plan in (index_plan(p) for p in tree.parts if p not in dates)
+            if plan is not None
+        ]
+        if dates:  # one range for every date of the AND: the strings' max and min
+            afters = [d.value for d in dates if d.kind == "after"]
+            befores = [d.value for d in dates if d.kind == "before"]
+            known.append(
+                received_plan(max(afters, default=None), min(befores, default=None))
+            )
         return every_of(known) if known else None
+    plans = [index_plan(part) for part in tree.parts]
     if any(plan is None for plan in plans):
         return None
     return any_of([plan for plan in plans if plan is not None])
 
 
 def _term_plan(term: Term) -> Plan | None:
-    """An address, domain or below term's plan, split as `_matches` reads an address (at
-    its last ``@``); None for every other term."""
-    if term.field is not None and term.field not in ADDRESS_FIELDS:
+    """The messages a term can match, read as `_matches` reads the row: an address split at
+    its last ``@``, a domain or below term, a date compared as a string, a subject of at
+    least `sqlindex.SHORTEST_SUBJECT` characters. None for every other term (text, local
+    part, every domain, a shorter subject, an attachment), and for a
+    value SQLite cannot take as a parameter (a NUL or a lone surrogate): the scan tests it.
+    """
+    plan: Plan | None = None
+    if any(char == "\x00" or "\ud800" <= char <= "\udfff" for char in term.value):
         return None
+    if term.field == "date":
+        plan = received_plan(
+            term.value if term.kind == "after" else None,
+            term.value if term.kind == "before" else None,
+        )
+    elif term.kind == "subject":
+        if len(term.value) >= SHORTEST_SUBJECT:
+            plan = subject_plan(term.value)
+    elif term.field is None or term.field in ADDRESS_FIELDS:
+        plan = _address_plan(term)
+    return plan
+
+
+def _address_plan(term: Term) -> Plan | None:
+    """An address, domain or below term's messages; None for a local part or any domain."""
     if term.kind == "address":
         local, _at, name = term.value.rpartition("@")
         return address_plan(term.field, local, name)
@@ -762,10 +798,10 @@ def held(
         lines, keep_row, years = shard_lines(tree), row_test(tree), shard_years(tree)
     if stems is not None:
         lines, keep_row = _stem_lines(stems, lines), _stem_test(stems, keep_row)
-    indexed: Callable[[int, Path], list[Row] | None] | None = None
+    indexed: Callable[[int, Path], list[tuple[bytes, Row]] | None] | None = None
     if index is not None:
 
-        def indexed(year: int, path: Path) -> list[Row] | None:
+        def indexed(year: int, path: Path) -> list[tuple[bytes, Row]] | None:
             return index.rows(account, year, path)
 
     for year, row in scan_account(resolve_manifest_dir(account), lines, years, indexed):

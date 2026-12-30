@@ -35,11 +35,12 @@ BUCKET = "travel"
 ALIASES = {"delta.com": ["delta.org", "*.delta.com"]}
 
 
-def _row(row_id: str, date: str, stem: str, **fields: object) -> Row:
-    """A stored row: downloaded, its stem, its date; ``fields`` on top (any key)."""
+def _row(row_id: str, when: str, stem: str, **fields: object) -> Row:
+    """A stored row: downloaded, its stem, its date ``when``; ``fields`` on top (any key,
+    ``date`` among them)."""
     row: dict[str, object] = {
         "id": row_id,
-        "date": date,
+        "date": when,
         "downloaded": True,
         "stem": stem,
     }
@@ -80,7 +81,9 @@ def _fixture(mail: Path) -> None:
              "to": "dup@acme.com, Dup <dup@acme.com>"}),  # fmt: skip
         _row("r5", d26, "a05", **{"from": "z@corp.delta.com", "to": [ME]}),
         _row("r6", d26, "a06", **{"from": "alice@acme.com", "downloaded": False}),
-        _row("r7", d26, "a07", **{"from": "alice@acme.com", "list_id": "news.acme.com"}),
+        _row(
+            "r7", d26, "a07", **{"from": "alice@acme.com", "list_id": "news.acme.com"}
+        ),
         _row("r8", d26, "a08", **{"from": "alice@acme.com"}),  # no file
         _row("r9", d26, "a09", **{"from": "alice@acme.com"}),  # file in another month
         _row("r10", d26, "a10", to=[ME]),  # no from
@@ -88,20 +91,40 @@ def _fixture(mail: Path) -> None:
         _row("r12", d26, "a12", **{"from": ""}),
         _row("r13", d26, "a13", **{"from": "bob@acme.com", "subject": "Invoice",
              "attachments": ["x.pdf"]}),  # fmt: skip
+        # Subjects, dates and attachments the index must read as the scan does.
+        _row(
+            "r15",
+            d26,
+            "a15",
+            subject='Re: "Ünïcode" Íñvoice',
+            attachments=["A.TAR.GZ", 7],
+        ),
+        _row(
+            "r16",
+            "2026-07-06T09:00:00.500000+00:00",
+            "a16",
+            subject=12345,
+            attachments=["noext"],
+        ),
+        _row("r18", d26, "a18", subject="", attachments=["report.", "Q3.XLSX"]),
     ]
     _shard(mail, ME, 2025, rows25)
     _shard(mail, ME, 2026, rows26)
     for row in [*rows25, *rows26]:
         if row["id"] not in ("r6", "r8", "r9"):
-            _file(mail, ME, str(row["date"]), str(row["stem"]))
+            _file(mail, ME, str(row["date"] or d26), str(row["stem"]))
     _file(mail, ME, "2026-01-01T00:00:00+00:00", "a09")
     # A hand-written shard holding one id twice: the scan yields both lines.
     dup = {"id": "d1", "date": "2024-01-02T00:00:00+00:00", "downloaded": True,
            "stem": "a20", "from": "alice@acme.com"}  # fmt: skip
+    # And a row no writer makes: no date, a string of attachments.
+    odd = {"id": "r17", "date": None, "downloaded": True, "stem": "a17",
+           "subject": "invoice due", "attachments": "x.pdf"}  # fmt: skip
     path = shard_path(mail / "accounts" / ME / "manifest", 2024)
     line = json.dumps(dup, sort_keys=True) + "\n"
-    path.write_text(line + "\n" + line)
+    path.write_text(line + "\n" + line + json.dumps(odd) + "\n")
     _file(mail, ME, "2024-01-02T00:00:00+00:00", "a20")
+    _file(mail, ME, "2024-01-02T00:00:00+00:00", "a17")
     _shard(mail, BUCKET, 2025, [_row("r1", d25, "b01", **{"from": "alice@acme.com"})])
     _file(mail, BUCKET, d25, "b01")
 
@@ -157,13 +180,36 @@ QUERIES = [
     "from:nobody@nowhere.com",
     "@acme.com",
     "subject:invoice",
+    # Phase 1B: dates and subjects (indexed) and attachments (scanned).
+    "subject:INVOICE",
+    "subject:in",
+    'subject:"ünïcode"',
+    "subject:íñv",
+    "subject:234",
+    "subject:voice",
+    "has:attachment",
+    "NOT has:attachment",
+    "attachment:pdf",
+    "attachment:gz",
+    "attachment:tar.gz",
+    "attachment:xlsx",
+    "attachment:noext",
+    "after:2026-01-01",
+    "before:2025-06-01",
+    "after:2025-03-04T05:06:07Z",
+    "before:2026-07-06T03:30:00Z",
+    "after:2026-07-06 subject:invoice has:attachment",
+    "from:alice@acme.com OR subject:in",
 ]
 # A query the grammar refuses is refused alike, before the index is opened.
-REFUSED = {"from:ünï@exämple.com"}
-# The queries the index narrows (an address, domain or below term, alone or in an AND).
+REFUSED = {"from:ünï@exämple.com", 'subject:"\\"ünï"'}
+# The queries the index narrows (an address, domain, below, date or subject term, alone or
+# in an AND; an attachment term is scanned).
 NARROWED = {q for q in QUERIES if q not in (
-    "from:alice@acme.com OR subject:invoice", "NOT from:alice@acme.com", "@acme.com",
-    "subject:invoice", *REFUSED)}  # fmt: skip
+    "NOT from:alice@acme.com", "@acme.com", "subject:in", "NOT has:attachment",
+    "from:alice@acme.com OR subject:in", "has:attachment", "attachment:pdf",
+    "attachment:gz", "attachment:tar.gz", "attachment:xlsx", "attachment:noext",
+    *REFUSED)}  # fmt: skip
 
 
 def _both(run: Run, *argv: str) -> tuple[tuple[int, str], tuple[int, str]]:
@@ -201,6 +247,10 @@ def test_the_index_answers_the_field_flags_and_one_account(
         ["--from", "alice@acme.com", "--mail-account", BUCKET],
         ["--from", "alice@acme.com", "--from", "@delta.com"],
         ["--to", "dup@acme.com", "--after", "2026-01-01"],
+        ["--subject", '"ünïcode"'],
+        ["--subject", 're: "ü'],
+        ["--attachment", "--after", "2026-01-01"],
+        ["--attachment", ".PDF"],
     ):
         indexed, scanned = _both(run, *argv)
         assert indexed == scanned and indexed[0] == 0
@@ -364,6 +414,21 @@ def test_an_unreadable_manifest_is_left_out_and_refused_as_before(
     assert with_index[:2] == without[:2] and with_index[0] == 2
 
 
+def test_a_line_the_database_cannot_hold_leaves_its_shard_out(
+    mail: Path, run: Run
+) -> None:
+    path = shard_path(mail / "accounts" / ME / "manifest", 2022)
+    path.write_text(
+        '{"id": "s1", "date": "2022-01-01T00:00:00+00:00", "subject": "x\\udc80 invoice"}\n'
+        '{"id": "s2", "date": "2022-01-02T00:00:00+00:00", "attachments": 5}\n'
+    )
+    code, out, _ = run(index_cli.main, "refresh", "--json")
+    assert code == 0 and [s["year"] for s in json.loads(out)["skipped"]] == [2022]
+    for query in ("subject:invoice", "from:alice@acme.com"):
+        indexed, scanned = _both(run, "--query", query)
+        assert indexed == scanned
+
+
 # --- the plan: what the index may narrow ------------------------------------------------------
 
 
@@ -378,10 +443,20 @@ def test_an_unreadable_manifest_is_left_out_and_refused_as_before(
         ("from:a@b.com OR from:c@d.com", True),
         ("NOT from:a@b.com", False),
         ("from:a@b.com OR subject:x", False),
+        ("from:a@b.com OR subject:xyz", True),
+        ("subject:xy", False),
+        ("subject:xyz", True),
+        ("has:attachment", False),
+        ("NOT has:attachment", False),
+        ("attachment:pdf", False),
+        ("after:2026-01-01 before:2026-02-01", True),
+        ("NOT after:2026-01-01", False),
+        ("subject:ab\x00c", False),
+        ("subject:ab\udc80c", False),
         ("from:a@*", False),
         ("from:/x/@*", False),
         ("b.com", False),
-        ("after:2026-01-01", False),
+        ("after:2026-01-01", True),
     ],
 )
 def test_index_plan_never_negates_and_covers_every_or_branch(
@@ -430,7 +505,7 @@ def test_refresh_reindexes_a_changed_shard_and_drops_a_gone_one(mail: Path) -> N
     with sqlite3.connect(f"{_db().as_uri()}?mode=ro", uri=True) as conn:
         assert conn.execute("SELECT name FROM accounts").fetchall() == [(ME,)]
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("SELECT count(*) FROM messages").fetchone()[0] == 2 + 3 + 11
+        assert conn.execute("SELECT count(*) FROM messages").fetchone()[0] == 3 + 3 + 14
 
 
 def test_refresh_fails_closed_without_a_mail_root(
@@ -550,3 +625,15 @@ def test_a_failed_refresh_leaves_ingest_as_it_was(
     code, out, err = run(root.main, "ingest", "--src", str(src), "--no-delete")
     assert code == 0 and "added 1" in out
     assert err.startswith("index: the refresh failed (OSError)")
+
+
+def test_an_and_of_dates_is_one_range() -> None:
+    tree = search.parse_query(
+        "after:2026-01-01 after:2026-02-01 before:2026-05-01 from:a@b.com", {}
+    )
+    plan = search.index_plan(tree)
+    assert plan is not None and plan.sql.count("received_at") == 2
+    assert plan.params[-2:] == (
+        "2026-02-01T00:00:00+00:00",
+        "2026-05-01T00:00:00+00:00",
+    )

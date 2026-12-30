@@ -120,12 +120,13 @@ racecar's `arch-python/PYTHON.md` first; do not restate it here.
     the repeatable `--mail-account` (absent: every account); `wicket.lib.search_flags` is the
     one home of those flags, which `wicket filter` and `wicket contacts harvest` both take.
   - `sqlindex.py` (one layer below `search`, above the shared modules): the search index
-    (docs/INDEX.md), one SQLite database (`sqlindex.database_path`) of where each address
-    sits in the manifests. It is the one writer of the database (`refresh`, by copy, update
+    (docs/INDEX.md), one SQLite database (`sqlindex.database_path`) of where each message
+    sits in the manifests and its addresses, date and lower-cased subject (FTS5 trigram), each derived as `search` derives it. It is the one writer of the database (`refresh`, by copy, update
     and rename, under its own lock) and the one reader (`Search`: a shard's candidate lines,
     read by offset and checked by id, or None to scan it). `search.index_plan` turns a tree
     into its query, None for a tree the index cannot narrow (any `NOT`, an `OR` with such a
-    branch). The index only proposes lines: `search.held` still tests each with `row_test`,
+    branch). The index only proposes lines: `manifest.scan_account` passes each through
+    `shard_lines`, and `search.held` tests it with `row_test`,
     the exclusions and the file check, so filter answers the same with it, without it
     (`--no-index`) and with a broken one; no index error reaches filter's result or exit
     code, and every scan it falls back to is logged (`filter.index`) and said on stderr.

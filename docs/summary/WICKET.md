@@ -205,8 +205,8 @@ know about, and a plain report is only as fresh as the last `summary refresh`. I
 has no full-text search — it reads rows, not bodies.
 
 **The search index.** `wicket filter` may read a SQLite database at the mail root
-(`<mail-root>/.index/search.sqlite3`) of where each address sits in the manifests, so an
-address or domain search reads only its candidate lines instead of every shard. It is a
+(`<mail-root>/.index/search.sqlite3`) of the manifests' addresses, dates and subjects, so a
+search by address, domain, date or subject reads only its candidate lines. It is a
 derived copy, never a record: `ingest` refreshes it once after it files, the manifest line
 is still read and tested by the scan's own code, and a database that is absent, damaged,
 stale or of another version only sends filter back to the scan, with the same result and
@@ -434,7 +434,7 @@ consequence attached:
   messages is then filed in that account's `messages/` by its own date.
 - **Unrouted** — a thread no account claims. It is *not* filed, and its source file
   is left alone.
-- **Search index** — a SQLite database of where each address sits in the manifests,
+- **Search index** — a SQLite database of the manifests' addresses, dates and subjects,
   derived from them and rebuilt at will. It only narrows which lines `filter` reads; the
   manifest stays the record.
 

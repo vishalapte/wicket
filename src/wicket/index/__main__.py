@@ -1,9 +1,9 @@
 """CLI entry: python -m wicket.index
 
 The search index (docs/INDEX.md): one SQLite database per mail root, by default
-<mail-root>/.index/search.sqlite3, of where each address sits in the manifests. wicket
-filter reads it to skip scanning them, and scans any manifest it cannot vouch for. No verb
-here opens an IMAP connection.
+<mail-root>/.index/search.sqlite3, of the manifests' addresses, dates and subjects.
+wicket filter reads it to skip scanning them, and scans any manifest it
+cannot vouch for. No verb here opens an IMAP connection.
 
 A thin surface over ``api``: each verb is one ``_cmd_<verb>`` that calls one api function
 and hands its result to a renderer. It decides nothing and prints nothing itself. Every
@@ -71,8 +71,8 @@ def parser() -> argparse.ArgumentParser:
     p = NounParser(
         module="wicket.index",
         description=(
-            "The search index: a SQLite database of where each address sits in the "
-            "manifests, which wicket filter reads to skip scanning them."
+            "The search index: a SQLite database of the manifests' addresses, dates "
+            "and subjects, which wicket filter reads to skip scanning them."
         ),
         nodes=commands(),
     )
